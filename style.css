@@ -2129,14 +2129,16 @@ input[type="search"]::-webkit-search-results-decoration {
     z-index: 50;
     margin-left: 0 !important;
     opacity: 1 !important;
-    pointer-events: auto !important;
+    pointer-events: none;
     transform: translateX(-100%);
-    transition: transform 260ms var(--ease-standard);
-    box-shadow: var(--md-elev-3);
+    transition: transform 260ms var(--ease-standard), box-shadow 260ms var(--ease-standard);
+    box-shadow: none;
   }
 
   .app-shell.sidebar-open .sidebar {
     transform: translateX(0);
+    pointer-events: auto;
+    box-shadow: var(--md-elev-3);
   }
 
   .app-shell.sidebar-open .sidebar-backdrop {
@@ -4893,10 +4895,9 @@ button.badge {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  row-gap: 4px;
-  column-gap: 10px;
-  min-height: 26px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 28px;
 }
 
 .composer-active-chips {
@@ -4904,15 +4905,16 @@ button.badge {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .composer-meta-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: 26px;
   padding: 0 10px;
   border: none;
   outline: none;
@@ -4923,7 +4925,10 @@ button.badge {
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 160px;
+  flex: 0 1 auto;
+  overflow: hidden;
   cursor: pointer;
   transition:
     background-color 150ms var(--ease-standard),
@@ -4931,6 +4936,17 @@ button.badge {
     filter 140ms var(--ease-standard),
     transform 160ms var(--spring-spatial),
     box-shadow 140ms var(--ease-standard);
+}
+
+.composer-meta-chip > svg {
+  flex-shrink: 0;
+}
+
+.composer-meta-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .composer-meta-chip:focus-visible {
@@ -5028,7 +5044,7 @@ button.badge {
   margin-left: auto;
   min-width: 0;
   max-width: 100%;
-  flex-shrink: 0;
+  flex: 0 1 auto;
 }
 
 .quota-ring-btn {
@@ -5365,6 +5381,16 @@ button.badge {
   font-weight: 500;
   max-width: 175px;
   min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.composer-meta-model .model-chip-dot {
+  flex-shrink: 0;
+}
+
+.composer-meta-model .model-chip-text {
+  min-width: 0;
 }
 
 .composer-meta-model:hover {
@@ -5442,17 +5468,44 @@ button.badge {
   }
 
   .composer-meta-row {
+    padding: 0 4px;
+    margin-top: 6px;
+    gap: 4px;
+    min-height: 24px;
+  }
+
+  .composer-active-chips {
+    gap: 4px;
+  }
+
+  .composer-meta-chip {
+    height: 24px;
     padding: 0 8px;
-    margin-top: 5px;
+    gap: 4px;
+    font-size: 11px;
+    max-width: 118px;
+  }
+
+  .composer-meta-right {
+    gap: 2px;
+  }
+
+  .quota-ring-btn {
+    width: 24px;
+    height: 24px;
   }
 
   .composer-meta-model {
-    max-width: 145px;
-    font-size: 12px;
+    height: 24px;
+    padding: 0 6px;
+    max-width: 132px;
+    font-size: 11.5px;
   }
 
   .composer-meta-mode {
-    font-size: 12px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11.5px;
   }
 }
 
