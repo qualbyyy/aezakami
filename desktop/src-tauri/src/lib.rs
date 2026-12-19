@@ -1,9 +1,10 @@
 use serde::Serialize;
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_READ_BYTES: usize = 40_000;
@@ -16,7 +17,7 @@ const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "build", 
 
 #[derive(Default)]
 struct AppState {
-    workspace_root: Mutex<Option<PathBuf>>,
+    workspace_root: Arc<Mutex<Option<PathBuf>>>,
 }
 
 #[derive(Serialize)]
@@ -132,9 +133,14 @@ fn resolve_writable_in_workspace(root: &Path, raw_path: &str) -> Result<(PathBuf
     if trimmed.is_empty() {
         return Err("Не указан путь файла".to_string());
     }
-    let target = if Path::new(trimmed).is_absolute() {
-        let abs = PathBuf::from(trimmed);
+
+    let raw = Path::new(trimmed);
+    let target = if raw.is_absolute() {
+        let abs = PathBuf::from(raw);
         if !abs.starts_with(&canonical_root) {
+            return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
+        }
+        if abs.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
         }
         abs
@@ -142,30 +148,82 @@ fn resolve_writable_in_workspace(root: &Path, raw_path: &str) -> Result<(PathBuf
         canonical_root.join(normalize_relative(trimmed)?)
     };
 
-    if target.exists() {
-        let canonical = target
-            .canonicalize()
-            .map_err(|e| format!("Не удалось проверить путь: {e}"))?;
-        if !canonical.starts_with(&canonical_root) {
-            return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
+    // Inspect the target itself first, without following a final symlink.
+    match fs::symlink_metadata(&target) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                let canonical = target
+                    .canonicalize()
+                    .map_err(|_| "Симлинк указывает в несуществующий путь".to_string())?;
+                if !canonical.starts_with(&canonical_root) {
+                    return Err("Симлинк выходит за пределы выбранной рабочей папки".to_string());
+                }
+                if canonical.is_dir() {
+                    return Err("Указанный путь является директорией".to_string());
+                }
+                return Ok((canonical_root, canonical));
+            }
+            if meta.is_dir() {
+                return Err("Указанный путь является директорией".to_string());
+            }
+            let canonical = target
+                .canonicalize()
+                .map_err(|e| format!("Не удалось проверить путь: {e}"))?;
+            if !canonical.starts_with(&canonical_root) {
+                return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
+            }
+            Ok((canonical_root, canonical))
         }
-        return Ok((canonical_root, canonical));
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            // New file: walk up to the nearest existing ancestor or symlink and verify it.
+            let mut ancestor = target.as_path();
+            loop {
+                match fs::symlink_metadata(ancestor) {
+                    Ok(meta) => {
+                        if meta.file_type().is_symlink() {
+                            let canonical = ancestor.canonicalize().map_err(|_| {
+                                "Симлинк в родительской папке указывает в несуществующий путь"
+                                    .to_string()
+                            })?;
+                            if !canonical.starts_with(&canonical_root) {
+                                return Err(
+                                    "Симлинк в родительской папке выходит за пределы выбранной рабочей папки"
+                                        .to_string(),
+                                );
+                            }
+                            if !canonical.is_dir() {
+                                return Err("Родительский путь не является директорией".to_string());
+                            }
+                            let tail = target
+                                .strip_prefix(ancestor)
+                                .map_err(|_| "Некорректный путь файла".to_string())?;
+                            return Ok((canonical_root, canonical.join(tail)));
+                        }
+                        if !meta.is_dir() {
+                            return Err("Родительский путь не является директорией".to_string());
+                        }
+                        let canonical = ancestor
+                            .canonicalize()
+                            .map_err(|e| format!("Не удалось проверить каталог: {e}"))?;
+                        if !canonical.starts_with(&canonical_root) {
+                            return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
+                        }
+                        let tail = target
+                            .strip_prefix(ancestor)
+                            .map_err(|_| "Некорректный путь файла".to_string())?;
+                        return Ok((canonical_root, canonical.join(tail)));
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => {
+                        ancestor = ancestor
+                            .parent()
+                            .ok_or_else(|| "Некорректный путь файла".to_string())?;
+                    }
+                    Err(e) => return Err(format!("Не удалось проверить путь: {e}")),
+                }
+            }
+        }
+        Err(e) => return Err(format!("Не удалось проверить путь: {e}")),
     }
-
-    // For new files, verify nearest existing ancestor is within workspace root
-    let mut ancestor = target.as_path();
-    while !ancestor.exists() {
-        ancestor = ancestor
-            .parent()
-            .ok_or_else(|| "Некорректный путь файла".to_string())?;
-    }
-    let canonical_ancestor = ancestor
-        .canonicalize()
-        .map_err(|e| format!("Не удалось проверить каталог: {e}"))?;
-    if !canonical_ancestor.starts_with(&canonical_root) {
-        return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
-    }
-    Ok((canonical_root, target))
 }
 
 fn rel_display(root: &Path, target: &Path) -> String {
@@ -185,6 +243,15 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> (String, bool) {
         end -= 1;
     }
     (s[..end].to_string(), true)
+}
+
+fn convert_eol(text: &str, eol: &str) -> String {
+    let lf = text.replace("\r\n", "\n");
+    if eol == "\r\n" {
+        lf.replace('\n', "\r\n")
+    } else {
+        lf
+    }
 }
 
 fn build_compact_diff(path_label: &str, before: &str, after: &str) -> String {
@@ -262,49 +329,64 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
     let Some(folder) = picked else {
         return Ok(None);
     };
-    let canonical = folder
-        .canonicalize()
-        .map_err(|e| format!("Не удалось открыть папку: {e}"))?;
-    let info = make_workspace_info(&canonical);
-    let mut guard = state
-        .workspace_root
-        .lock()
-        .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
-    *guard = Some(canonical);
+
+    let ws_handle = state.workspace_root.clone();
+    let info = tauri::async_runtime::spawn_blocking(move || -> Result<WorkspaceInfo, String> {
+        let canonical = folder
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть папку: {e}"))?;
+        if !canonical.is_dir() {
+            return Err("Указанный путь не является папкой".to_string());
+        }
+        let info = make_workspace_info(&canonical);
+        let mut guard = ws_handle
+            .lock()
+            .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
+        *guard = Some(canonical);
+        Ok(info)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))??;
     Ok(Some(info))
 }
 
 #[tauri::command]
-fn set_workspace_root(path: String, state: tauri::State<'_, AppState>) -> Result<WorkspaceInfo, String> {
-    let p = PathBuf::from(path.trim());
-    let canonical = p
-        .canonicalize()
-        .map_err(|e| format!("Папка недоступна: {e}"))?;
-    if !canonical.is_dir() {
-        return Err("Указанный путь не является папкой".to_string());
-    }
-    let info = make_workspace_info(&canonical);
-    let mut guard = state
-        .workspace_root
-        .lock()
-        .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
-    *guard = Some(canonical);
-    Ok(info)
+async fn set_workspace_root(path: String, state: tauri::State<'_, AppState>) -> Result<WorkspaceInfo, String> {
+    let ws_handle = state.workspace_root.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<WorkspaceInfo, String> {
+        let p = PathBuf::from(path.trim());
+        let canonical = p
+            .canonicalize()
+            .map_err(|e| format!("Папка недоступна: {e}"))?;
+        if !canonical.is_dir() {
+            return Err("Указанный путь не является папкой".to_string());
+        }
+        let info = make_workspace_info(&canonical);
+        let mut guard = ws_handle
+            .lock()
+            .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
+        *guard = Some(canonical);
+        Ok(info)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
 }
 
 #[tauri::command]
-fn clear_workspace_root(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state
-        .workspace_root
-        .lock()
-        .map_err(|_| "Не удалось сбросить рабочую папку".to_string())?;
-    *guard = None;
-    Ok(())
+async fn clear_workspace_root(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let ws_handle = state.workspace_root.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let mut guard = ws_handle
+            .lock()
+            .map_err(|_| "Не удалось сбросить рабочую папку".to_string())?;
+        *guard = None;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
 }
 
-#[tauri::command]
-fn list_dir(path: Option<String>, state: tauri::State<'_, AppState>) -> Result<Vec<DirEntryInfo>, String> {
-    let root = get_workspace_root(&state)?;
+fn list_dir_sync(root: PathBuf, path: Option<String>) -> Result<Vec<DirEntryInfo>, String> {
     let canonical_root = root
         .canonicalize()
         .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
@@ -348,13 +430,19 @@ fn list_dir(path: Option<String>, state: tauri::State<'_, AppState>) -> Result<V
 }
 
 #[tauri::command]
-fn read_file(
+async fn list_dir(path: Option<String>, state: tauri::State<'_, AppState>) -> Result<Vec<DirEntryInfo>, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || list_dir_sync(root, path))
+        .await
+        .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn read_file_sync(
+    root: PathBuf,
     path: String,
     start_line: Option<usize>,
     end_line: Option<usize>,
-    state: tauri::State<'_, AppState>,
 ) -> Result<ReadFileResult, String> {
-    let root = get_workspace_root(&state)?;
     let canonical_root = root
         .canonicalize()
         .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
@@ -363,23 +451,58 @@ fn read_file(
         return Err("Указанный путь не является файлом".to_string());
     }
 
-    let raw = fs::read(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-    let text = String::from_utf8(raw)
-        .map_err(|_| "Файл не является текстовым UTF-8 (бинарный файл)".to_string())?;
+    let file = fs::File::open(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    let mut raw = Vec::new();
+    let mut limited = file.take((MAX_READ_BYTES as u64) + 1);
+    limited
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    let byte_capped = raw.len() > MAX_READ_BYTES;
+
+    let text = if byte_capped {
+        raw.truncate(MAX_READ_BYTES);
+        let mut end = raw.len();
+        loop {
+            match std::str::from_utf8(&raw[..end]) {
+                Ok(s) => break s.to_string(),
+                Err(err) => {
+                    if err.error_len().is_some() {
+                        return Err("Файл не является текстовым UTF-8 (бинарный файл)".to_string());
+                    }
+                    end = err.valid_up_to();
+                    if end == 0 {
+                        return Err("Файл не является текстовым UTF-8 (бинарный файл)".to_string());
+                    }
+                }
+            }
+        }
+    } else {
+        String::from_utf8(raw)
+            .map_err(|_| "Файл не является текстовым UTF-8 (бинарный файл)".to_string())?
+    };
 
     let all_lines: Vec<&str> = text.lines().collect();
     let total_lines = all_lines.len();
-    let start = start_line.unwrap_or(1).max(1).saturating_sub(1).min(total_lines);
-    let end = end_line
-        .unwrap_or_else(|| (start + MAX_READ_LINES).min(total_lines))
-        .min(total_lines)
-        .min(start + MAX_READ_LINES);
+    // start_line/end_line are 1-indexed; end_line is inclusive.
+    let start_idx = start_line
+        .unwrap_or(1)
+        .max(1)
+        .saturating_sub(1)
+        .min(total_lines);
+    let window_end = (start_idx + MAX_READ_LINES).min(total_lines);
+    let end_idx = match end_line {
+        Some(n) => n
+            .max(1)
+            .min(total_lines)
+            .min(start_idx + MAX_READ_LINES),
+        None => window_end,
+    };
 
-    let slice = if start < end {
-        all_lines[start..end]
+    let slice = if end_idx > start_idx {
+        all_lines[start_idx..end_idx]
             .iter()
             .enumerate()
-            .map(|(i, line)| format!("{}: {line}", start + i + 1))
+            .map(|(i, line)| format!("{}: {line}", start_idx + i + 1))
             .collect::<Vec<_>>()
             .join("\n")
     } else {
@@ -387,7 +510,7 @@ fn read_file(
     };
 
     let (content, byte_trunc) = truncate_utf8(&slice, MAX_READ_BYTES);
-    let truncated = byte_trunc || end < total_lines || start > 0;
+    let truncated = byte_capped || byte_trunc || end_idx < total_lines || start_idx > 0;
     Ok(ReadFileResult {
         path: rel_display(&canonical_root, &target),
         content,
@@ -397,14 +520,26 @@ fn read_file(
 }
 
 #[tauri::command]
-fn edit_file(
+async fn read_file(
+    path: String,
+    start_line: Option<usize>,
+    end_line: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<ReadFileResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || read_file_sync(root, path, start_line, end_line))
+        .await
+        .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn edit_file_sync(
+    root: PathBuf,
     path: String,
     target: Option<String>,
     replacement: Option<String>,
     content: Option<String>,
-    state: tauri::State<'_, AppState>,
+    replace_all: Option<bool>,
 ) -> Result<EditFileResult, String> {
-    let root = get_workspace_root(&state)?;
     let (canonical_root, file_path) = resolve_writable_in_workspace(&root, &path)?;
     let existed = file_path.exists();
     let before = if existed {
@@ -414,6 +549,10 @@ fn edit_file(
         String::new()
     };
 
+    let uses_crlf = before.contains("\r\n");
+    let eol = if uses_crlf { "\r\n" } else { "\n" };
+    let replace_all = replace_all.unwrap_or(false);
+
     let (after, replacements) = if let Some(tgt) = target.as_deref() {
         if !existed {
             return Err("Файл не существует — передай content, чтобы создать его".to_string());
@@ -421,14 +560,51 @@ fn edit_file(
         if tgt.is_empty() {
             return Err("Поле target пустое".to_string());
         }
-        let count = before.matches(tgt).count();
-        if count == 0 {
-            return Err("Фрагмент target не найден в файле (проверь пробелы и переводы строк)".to_string());
-        }
         let rep = replacement.as_deref().unwrap_or("");
-        (before.replace(tgt, rep), count)
+        let direct_count = before.matches(tgt).count();
+        if direct_count > 0 {
+            let fixed_replacement = convert_eol(rep, eol);
+            let after = if replace_all {
+                before.replace(tgt, &fixed_replacement)
+            } else {
+                before.replacen(tgt, &fixed_replacement, 1)
+            };
+            let replacements = if replace_all { direct_count } else { 1 };
+            (after, replacements)
+        } else {
+            // CRLF vs LF mismatch: match on LF-normalized text, then restore the file's EOL.
+            let normalized_before = before.replace("\r\n", "\n");
+            let normalized_target = tgt.replace("\r\n", "\n");
+            if normalized_target.is_empty() {
+                return Err("Поле target пустое".to_string());
+            }
+            let count = normalized_before.matches(&normalized_target).count();
+            if count == 0 {
+                return Err(
+                    "Фрагмент target не найден в файле (проверь пробелы и переводы строк)".to_string(),
+                );
+            }
+            let normalized_replacement = rep.replace("\r\n", "\n");
+            let replaced = if replace_all {
+                normalized_before.replace(&normalized_target, &normalized_replacement)
+            } else {
+                normalized_before.replacen(&normalized_target, &normalized_replacement, 1)
+            };
+            let after = if uses_crlf {
+                convert_eol(&replaced, "\r\n")
+            } else {
+                replaced
+            };
+            let replacements = if replace_all { count } else { 1 };
+            (after, replacements)
+        }
     } else if let Some(full) = content {
-        (full, 1)
+        let after = if existed {
+            convert_eol(&full, eol)
+        } else {
+            full
+        };
+        (after, 1)
     } else {
         return Err("Нужно указать либо target + replacement, либо content".to_string());
     };
@@ -449,22 +625,93 @@ fn edit_file(
     })
 }
 
-fn read_pipe_capped(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+#[tauri::command]
+async fn edit_file(
+    path: String,
+    target: Option<String>,
+    replacement: Option<String>,
+    content: Option<String>,
+    replace_all: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<EditFileResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        edit_file_sync(root, path, target, replacement, content, replace_all)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Vec<u8>>) {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let mut chunk = [0u8; 4096];
-        while let Ok(n) = pipe.read(&mut chunk) {
-            if n == 0 {
-                break;
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let remaining = (MAX_CMD_BYTES * 2).saturating_sub(buf.len());
+                    if remaining > 0 {
+                        buf.extend_from_slice(&chunk[..n.min(remaining)]);
+                    }
+                }
+                Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => break,
             }
-            let remaining = (MAX_CMD_BYTES * 2).saturating_sub(buf.len());
-            if remaining == 0 {
-                continue;
-            }
-            buf.extend_from_slice(&chunk[..n.min(remaining)]);
         }
-        buf
-    })
+        let _ = tx.send(buf);
+    });
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        let _ = Command::new("kill")
+            .args(["-9", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        return Command::new("cmd")
+            .raw_arg("/C")
+            .raw_arg(cmd_str)
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить команду: {e}"));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let (shell_path, shell_flag) = if Path::new("/bin/zsh").exists() {
+            ("/bin/zsh", "-lc")
+        } else {
+            ("/bin/sh", "-c")
+        };
+        let mut cmd = Command::new(shell_path);
+        cmd.arg(shell_flag)
+            .arg(cmd_str)
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Не удалось запустить команду: {e}"))
+    }
 }
 
 #[tauri::command]
@@ -476,25 +723,18 @@ async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Resu
     let root = get_workspace_root(&state)?;
 
     tauri::async_runtime::spawn_blocking(move || {
-        let shell = if cfg!(target_os = "windows") {
-            ("cmd", "/C")
-        } else if Path::new("/bin/zsh").exists() {
-            ("/bin/zsh", "-lc")
-        } else {
-            ("/bin/sh", "-c")
-        };
+        let mut child = spawn_shell_command(&root, &cmd_str)?;
 
-        let mut child = Command::new(shell.0)
-            .arg(shell.1)
-            .arg(&cmd_str)
-            .current_dir(&root)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Не удалось запустить команду: {e}"))?;
-
-        let out_handle = child.stdout.take().map(read_pipe_capped);
-        let err_handle = child.stderr.take().map(read_pipe_capped);
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
+        let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
+        match child.stdout.take() {
+            Some(pipe) => spawn_capped_reader(pipe, out_tx),
+            None => drop(out_tx),
+        }
+        match child.stderr.take() {
+            Some(pipe) => spawn_capped_reader(pipe, err_tx),
+            None => drop(err_tx),
+        }
 
         let start = Instant::now();
         let mut timed_out = false;
@@ -504,18 +744,23 @@ async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Resu
                 Ok(None) => {
                     if start.elapsed() >= CMD_TIMEOUT {
                         timed_out = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        kill_process_tree(&mut child);
                         break None;
                     }
                     std::thread::sleep(Duration::from_millis(60));
                 }
-                Err(e) => return Err(format!("Ошибка ожидания команды: {e}")),
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Ошибка ожидания команды: {e}"));
+                }
             }
         };
 
-        let stdout_bytes = out_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-        let stderr_bytes = err_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        // Never block forever on pipe readers: descendants may keep descriptors open.
+        let drain_timeout = Duration::from_secs(2);
+        let stdout_bytes = out_rx.recv_timeout(drain_timeout).unwrap_or_default();
+        let stderr_bytes = err_rx.recv_timeout(drain_timeout).unwrap_or_default();
 
         let mut combined = String::new();
         let out_str = String::from_utf8_lossy(&stdout_bytes);

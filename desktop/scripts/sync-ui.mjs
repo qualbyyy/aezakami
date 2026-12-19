@@ -41,34 +41,93 @@ for (const name of filesToCopy) {
 fs.copyFileSync(path.join(srcDir, "desktop-agent.css"), path.join(distDir, "desktop-agent.css"));
 fs.copyFileSync(path.join(srcDir, "desktop-agent.js"), path.join(distDir, "desktop-agent.js"));
 
+const warnings = [];
+const failures = [];
+
 // Inject desktop-agent.css and desktop-agent.js cleanly into dist/index.html
 const indexPath = path.join(distDir, "index.html");
 let html = fs.readFileSync(indexPath, "utf8");
 
-// Remove service worker manifest/SW registration issues inside Tauri WebView
+// Desktop never runs inside Telegram: strip the Mini App script.
+if (!/telegram\.org\/js\/telegram-web-app\.js/i.test(html)) {
+  warnings.push("telegram-web-app.js script tag not found in index.html");
+}
 html = html.replace(
-  "</head>",
-  '  <link rel="stylesheet" href="desktop-agent.css">\n</head>'
+  /\s*<script\s+src=["']https:\/\/telegram\.org\/js\/telegram-web-app\.js["']\s*><\/script>\s*/gi,
+  "\n"
 );
 
-// Load desktop-agent.js right after providers.js and BEFORE app.js so it can hook sendChat cleanly
+// Tauri's tauri.conf.json CSP must govern the WebView: drop the web CSP meta.
+if (!/<meta\s+http-equiv=["']Content-Security-Policy["']/i.test(html)) {
+  warnings.push("Content-Security-Policy meta tag not found in index.html");
+}
 html = html.replace(
-  /<script src="providers\.js(?:\?v=\d+)?"><\/script>/,
-  '<script src="providers.js"></script>\n  <script src="desktop-agent.js"></script>'
+  /\s*<meta\s+http-equiv=["']Content-Security-Policy["'][^>]*>\s*/gi,
+  "\n"
 );
+
+// Inject desktop-agent.css before </head>
+if (!/<\/head>/i.test(html)) {
+  failures.push("index.html has no </head> — desktop-agent.css was not injected");
+} else {
+  html = html.replace(
+    /<\/head>/i,
+    '  <link rel="stylesheet" href="desktop-agent.css">\n</head>'
+  );
+}
+
+// Load desktop-agent.js right after providers.js and BEFORE app.js so it can hook sendChat cleanly
+const providersScriptRe =
+  /<script\s+src=["']providers\.js(?:\?v=\d+)?["']\s*><\/script>/i;
+if (!providersScriptRe.test(html)) {
+  failures.push("providers.js script tag not found — desktop-agent.js was not injected");
+} else {
+  html = html.replace(
+    providersScriptRe,
+    '<script src="providers.js"></script>\n  <script src="desktop-agent.js"></script>'
+  );
+}
+
 // Strip cache-busting query strings for bundled local assets
-html = html.replace(/(href="style\.css)\?v=\d+"/g, '$1"');
-html = html.replace(/(src="app\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(href=["']style\.css)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']app\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']providers\.js)\?v=\d+"/g, '$1"');
+
+// Verify critical injections actually landed in the final HTML
+if (!/<link\s+rel=["']stylesheet["']\s+href=["']desktop-agent\.css["']/i.test(html)) {
+  failures.push("desktop-agent.css failed to inject into index.html");
+}
+if (!/<script\s+src=["']desktop-agent\.js["']\s*><\/script>/i.test(html)) {
+  failures.push("desktop-agent.js failed to inject into index.html");
+}
+if (/telegram\.org\/js\/telegram-web-app\.js/i.test(html)) {
+  failures.push("telegram-web-app.js script tag is still present in index.html");
+}
+if (/<meta\s+http-equiv=["']Content-Security-Policy["']/i.test(html)) {
+  failures.push("Content-Security-Policy meta tag is still present in index.html");
+}
+
+if (failures.length > 0) {
+  for (const failure of failures) console.error("sync-ui error:", failure);
+  process.exit(1);
+}
+for (const warning of warnings) console.warn("sync-ui warning:", warning);
 
 fs.writeFileSync(indexPath, html, "utf8");
 
 // Skip serviceWorker registration inside desktop WebView
 const appPath = path.join(distDir, "app.js");
 let appJs = fs.readFileSync(appPath, "utf8");
-appJs = appJs.replace(
-  'if ("serviceWorker" in navigator && window.location.protocol !== "file:") {',
-  'if (!window.__TAURI__ && "serviceWorker" in navigator && window.location.protocol !== "file:") {'
-);
+const swGuardNeedle =
+  'if ("serviceWorker" in navigator && window.location.protocol !== "file:") {';
+if (appJs.includes(swGuardNeedle)) {
+  appJs = appJs.replace(
+    swGuardNeedle,
+    'if (!window.__TAURI__ && "serviceWorker" in navigator && window.location.protocol !== "file:") {'
+  );
+} else if (!appJs.includes("window.__TAURI__")) {
+  warnings.push("serviceWorker guard in app.js was not patched (pattern changed)");
+}
 fs.writeFileSync(appPath, appJs, "utf8");
 
 console.log("Synced AezakamiAI UI ->", distDir);
