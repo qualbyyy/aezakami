@@ -1874,30 +1874,24 @@
     }
 
     if (els.quotaRingBtn && els.quotaRingFill) {
-      const showRing = Boolean(webStatus?.quota || isLinked || builtin || isSyncedProviderMode());
+      const maxCtx = getActiveContextLimit();
+      const showRing = Boolean(maxCtx || webStatus?.quota || isLinked || builtin || isSyncedProviderMode());
       els.quotaRingBtn.hidden = !showRing;
       if (showRing) {
-        const maxCtx = getActiveContextLimit();
         const validCount = chat
           ? chat.messages.filter(
               (m) => !m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))
             ).length
           : 0;
-        const safeLimit = Math.max(1, dayLimit);
-        const leftRatio = builtin
-          ? Math.min(1, Math.max(0, 1 - dayUsed / safeLimit))
-          : maxCtx
-            ? Math.min(1, Math.max(0, 1 - Math.min(validCount, maxCtx) / maxCtx))
-            : Math.min(1, Math.max(0, 1 - dayUsed / safeLimit));
+        const ctxUsedCount = maxCtx ? Math.min(validCount, maxCtx) : validCount;
+        const usedRatio = maxCtx ? Math.min(1, Math.max(0, ctxUsedCount / maxCtx)) : 0;
         const circ = 56.55; // 2 * PI * 9
-        els.quotaRingFill.style.strokeDashoffset = (circ * (1 - leftRatio)).toFixed(2);
+        els.quotaRingFill.style.strokeDashoffset = (circ * (1 - usedRatio)).toFixed(2);
         els.quotaRingBtn.classList.remove("is-warn", "is-full");
-        const leftPct = Math.round(leftRatio * 100);
-        els.quotaRingBtn.title = builtin
-          ? `Осталось ${leftPct}% лимита сообщений`
-          : maxCtx
-            ? `Контекст: осталось ${leftPct}%`
-            : `Лимиты: осталось ${leftPct}%`;
+        const usedPct = Math.round(usedRatio * 100);
+        els.quotaRingBtn.title = maxCtx
+          ? `Контекст: ${ctxUsedCount} / ${maxCtx} сообщ. (${usedPct}%)`
+          : `Контекст: ${validCount} сообщ. (без лимита)`;
         els.quotaRingBtn.setAttribute("aria-label", els.quotaRingBtn.title);
       }
       if (els.usagePopover && !els.usagePopover.hidden) {
