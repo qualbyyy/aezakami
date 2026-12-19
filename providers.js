@@ -6,6 +6,7 @@
   "use strict";
 
   const DEFAULT_CFG = (typeof window !== "undefined" && window.QCHAT_DEFAULTS) || {};
+  let knownWebIsPro = null;
 
   const PRESETS = [
     {
@@ -204,22 +205,33 @@
 
   async function fetchViaProxy(targetUrl, settings, init, hasBody = true) {
     const req = resolveRequest(targetUrl, settings, hasBody);
+    const fallbackProxy = normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl || "");
+    const hasCustomProxy = Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
+    const canFallback =
+      req.usedProxy && !hasCustomProxy && fallbackProxy && fallbackProxy !== req.url;
+
+    async function retryOnFallback() {
+      const fbReq = resolveRequest(targetUrl, settings, hasBody, fallbackProxy);
+      try {
+        return await fetch(fbReq.url, { ...init, headers: fbReq.headers });
+      } catch (fbErr) {
+        throw wrapFetchError(fbErr, fbReq.errorTarget);
+      }
+    }
+
+    let res;
     try {
-      return await fetch(req.url, { ...init, headers: req.headers });
+      res = await fetch(req.url, { ...init, headers: req.headers });
     } catch (err) {
       if (err?.name === "AbortError") throw err;
-      const fallbackProxy = normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl || "");
-      const hasCustomProxy = Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
-      if (req.usedProxy && !hasCustomProxy && fallbackProxy && fallbackProxy !== req.url) {
-        const fbReq = resolveRequest(targetUrl, settings, hasBody, fallbackProxy);
-        try {
-          return await fetch(fbReq.url, { ...init, headers: fbReq.headers });
-        } catch (fbErr) {
-          throw wrapFetchError(fbErr, fbReq.errorTarget);
-        }
-      }
+      if (canFallback) return retryOnFallback();
       throw wrapFetchError(err, req.errorTarget);
     }
+
+    if (canFallback && (res.status === 502 || res.status === 503 || res.status === 504)) {
+      return retryOnFallback();
+    }
+    return res;
   }
 
   async function fetchModels(settings) {
@@ -342,6 +354,27 @@
     return normalizeBaseUrl(settings?.webApiUrl || DEFAULT_CFG.webApiUrl || "");
   }
 
+  function requireWebApiUrl(settings) {
+    const webApiUrl = getWebApiUrl(settings);
+    if (!webApiUrl) throw new Error("Не задан адрес сервера");
+    return webApiUrl;
+  }
+
+  async function fetchWebJson(settings, path, init = {}, hasBody = false) {
+    const webApiUrl = requireWebApiUrl(settings);
+    let res;
+    try {
+      res = await fetch(`${webApiUrl}${path}`, {
+        ...init,
+        headers: buildWebHeaders(settings, hasBody),
+      });
+    } catch (err) {
+      throw wrapFetchError(err, webApiUrl);
+    }
+    if (!res.ok) throw new Error(await extractErrorMessage(res));
+    return res.json();
+  }
+
   function getTelegramInitData() {
     try {
       return String(window?.Telegram?.WebApp?.initData || "").trim();
@@ -384,12 +417,13 @@
     if (!res.ok) {
       throw new Error(await extractErrorMessage(res));
     }
-    return res.json();
+    const data = await res.json();
+    if (typeof data?.isPro === "boolean") knownWebIsPro = data.isPro;
+    return data;
   }
 
   async function requestWebPro(settings) {
-    const webApiUrl = getWebApiUrl(settings);
-    if (!webApiUrl) throw new Error("Не задан адрес сервера");
+    const webApiUrl = requireWebApiUrl(settings);
 
     let res;
     try {
@@ -408,27 +442,16 @@
     return res.json();
   }
 
+  async function createWebStarsInvoice(settings) {
+    return fetchWebJson(settings, "/stars-invoice", { method: "POST", body: "{}" }, true);
+  }
+
   async function revokeWebToken(settings) {
-    const webApiUrl = getWebApiUrl(settings);
-    if (!webApiUrl) throw new Error("Не задан адрес сервера");
-    const res = await fetch(`${webApiUrl}/revoke`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: "{}",
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(settings, "/revoke", { method: "POST", body: "{}" }, true);
   }
 
   async function fetchWebChats(settings) {
-    const webApiUrl = getWebApiUrl(settings);
-    if (!webApiUrl) return [];
-    const res = await fetch(`${webApiUrl}/chats`, {
-      method: "GET",
-      headers: buildWebHeaders(settings, false),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    const data = await res.json();
+    const data = await fetchWebJson(settings, "/chats", { method: "GET" }, false);
     return Array.isArray(data?.chats) ? data.chats : [];
   }
 
@@ -540,113 +563,85 @@
   }
 
   async function createWebPersona(settings, name, systemPrompt) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/personas`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: JSON.stringify({ name, systemPrompt }),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      "/personas",
+      { method: "POST", body: JSON.stringify({ name, systemPrompt }) },
+      true
+    );
   }
 
   async function updateWebPersona(settings, id, name, systemPrompt) {
-    const webApiUrl = getWebApiUrl(settings);
     const cleanId = String(id || "").replace(/^tg:/, "");
-    const res = await fetch(`${webApiUrl}/personas/${encodeURIComponent(cleanId)}`, {
-      method: "PATCH",
-      headers: buildWebHeaders(settings, true),
-      body: JSON.stringify({ name, systemPrompt }),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      `/personas/${encodeURIComponent(cleanId)}`,
+      { method: "PATCH", body: JSON.stringify({ name, systemPrompt }) },
+      true
+    );
   }
 
   async function deleteWebPersona(settings, id) {
-    const webApiUrl = getWebApiUrl(settings);
     const cleanId = String(id || "").replace(/^tg:/, "");
-    const res = await fetch(`${webApiUrl}/personas/${encodeURIComponent(cleanId)}`, {
-      method: "DELETE",
-      headers: buildWebHeaders(settings, false),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      `/personas/${encodeURIComponent(cleanId)}`,
+      { method: "DELETE" },
+      false
+    );
   }
 
   async function resetWebPersonas(settings) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/personas/reset`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: "{}",
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(settings, "/personas/reset", { method: "POST", body: "{}" }, true);
   }
 
   async function fetchWebProjects(settings) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/projects`, {
-      method: "GET",
-      headers: buildWebHeaders(settings, false),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(settings, "/projects", { method: "GET" }, false);
   }
 
   async function createWebProject(settings, name) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/projects`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      "/projects",
+      { method: "POST", body: JSON.stringify({ name }) },
+      true
+    );
   }
 
   async function deleteWebProject(settings, projectId) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/projects/${encodeURIComponent(projectId)}`, {
-      method: "DELETE",
-      headers: buildWebHeaders(settings, false),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      `/projects/${encodeURIComponent(projectId)}`,
+      { method: "DELETE" },
+      false
+    );
   }
 
   async function fetchWebProjectSources(settings, projectId) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/projects/${encodeURIComponent(projectId)}/sources`, {
-      method: "GET",
-      headers: buildWebHeaders(settings, false),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      `/projects/${encodeURIComponent(projectId)}/sources`,
+      { method: "GET" },
+      false
+    );
   }
 
   async function addWebProjectSource(settings, projectId, payload) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(`${webApiUrl}/projects/${encodeURIComponent(projectId)}/sources`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
+    return fetchWebJson(
+      settings,
+      `/projects/${encodeURIComponent(projectId)}/sources`,
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    );
   }
 
   async function deleteWebProjectSource(settings, projectId, sourceId) {
-    const webApiUrl = getWebApiUrl(settings);
-    const res = await fetch(
-      `${webApiUrl}/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}`,
-      {
-        method: "DELETE",
-        headers: buildWebHeaders(settings, false),
-      }
+    return fetchWebJson(
+      settings,
+      `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}`,
+      { method: "DELETE" },
+      false
     );
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
-    return res.json();
   }
 
   const EXPLICIT_SEARCH_CMD_RE =
@@ -772,7 +767,7 @@
     return hasMeaningfulSearchTokens(stripSearchWrappers(clean));
   }
 
-  async function sendChat({ settings, messages, signal, onDelta, webSearch = false }) {
+  async function sendChat({ settings, messages, signal, onDelta, onReasoning, webSearch = false }) {
     const preset = getPreset(settings.providerId);
     const stream = Boolean(settings.stream);
     const baseSystemPrompt = String(settings.systemPrompt || "").trim();
@@ -860,6 +855,7 @@
         stream,
         signal,
         onDelta,
+        onReasoning,
       });
       return { text, sources, searchQuery: searchQueryUsed };
     }
@@ -875,17 +871,23 @@
       stream,
       signal,
       onDelta,
+      sources,
       useOpenRouterWebTool,
     });
     return { text, sources, searchQuery: searchQueryUsed };
   }
 
-  function buildOpenAIMessageContent(m) {
+  function buildOpenAIMessageContent(m, { includeTextFiles = true, stripFileBlocks = false } = {}) {
     const attachments = Array.isArray(m.attachments) ? m.attachments : [];
-    const textFiles = attachments.filter((a) => a.kind === "text" && a.text);
+    const textFiles = includeTextFiles
+      ? attachments.filter((a) => a.kind === "text" && a.text)
+      : [];
     const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
 
     let fullText = String(m.content || "");
+    if (stripFileBlocks) {
+      fullText = fullText.replace(/<file name="[^"]*">[\s\S]*?<\/file>/g, "").trim();
+    }
     if (textFiles.length > 0) {
       const blocks = textFiles.map((f) => `<file name="${f.name}">\n${f.text}\n</file>`);
       fullText = [blocks.join("\n\n"), fullText].filter(Boolean).join("\n\n");
@@ -955,10 +957,18 @@
     if (lastUser && Array.isArray(lastUser.attachments)) {
       hasTextFiles = lastUser.attachments.some((a) => a.kind === "text" && a.text);
     }
+    const isPro = settings.isPro === true || knownWebIsPro === true;
 
     for (const m of messages) {
       if (m.role === "user" || m.role === "assistant") {
-        apiMessages.push({ role: m.role, content: buildOpenAIMessageContent(m) });
+        const stripHistoricalFiles = !isPro && m.role === "user" && m !== lastUser;
+        apiMessages.push({
+          role: m.role,
+          content: buildOpenAIMessageContent(m, {
+            includeTextFiles: !stripHistoricalFiles,
+            stripFileBlocks: stripHistoricalFiles,
+          }),
+        });
       }
     }
 
@@ -993,6 +1003,9 @@
     }
 
     const quotaUpdate = readQuotaHeaders(res.headers);
+    if (quotaUpdate && typeof quotaUpdate.isPro === "boolean") {
+      knownWebIsPro = quotaUpdate.isPro;
+    }
 
     if (!stream || !res.body) {
       const data = await res.json();
@@ -1006,12 +1019,13 @@
   }
 
   function readQuotaHeaders(headers) {
+    const parseNum = (raw) => (raw == null || raw === "" ? undefined : Number(raw));
     const tier = headers.get("X-QChat-Tier");
-    const dayUsed = Number(headers.get("X-QChat-Day-Used"));
-    const dayLimit = Number(headers.get("X-QChat-Day-Limit"));
-    const rpmLimit = Number(headers.get("X-QChat-Rpm-Limit"));
-    const imgUsed = Number(headers.get("X-QChat-Img-Used"));
-    const imgLimit = Number(headers.get("X-QChat-Img-Limit"));
+    const dayUsed = parseNum(headers.get("X-QChat-Day-Used"));
+    const dayLimit = parseNum(headers.get("X-QChat-Day-Limit"));
+    const rpmLimit = parseNum(headers.get("X-QChat-Rpm-Limit"));
+    const imgUsed = parseNum(headers.get("X-QChat-Img-Used"));
+    const imgLimit = parseNum(headers.get("X-QChat-Img-Limit"));
     if (!tier || !Number.isFinite(dayUsed) || !Number.isFinite(dayLimit)) return null;
     return {
       tier,
@@ -1024,53 +1038,91 @@
     };
   }
 
-  async function readOpenAISseStream(bodyStream, onDelta) {
+  function collectUrlCitations(container, sources) {
+    if (!Array.isArray(sources)) return;
+    const annotations = Array.isArray(container?.annotations) ? container.annotations : [];
+    for (const ann of annotations) {
+      if (ann?.type && ann.type !== "url_citation" && !ann?.url_citation) continue;
+      const citation = ann?.url_citation || ann;
+      const url = String(citation?.url || "").trim();
+      if (!url || sources.some((s) => s && s.url === url)) continue;
+      sources.push({
+        title: String(citation?.title || url).trim(),
+        url,
+        snippet: String(citation?.content || citation?.snippet || "").trim().slice(0, 600),
+      });
+    }
+  }
+
+  async function readOpenAISseStream(bodyStream, onDelta, { sources } = {}) {
     const reader = bodyStream.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let fullText = "";
     let reasoningOpen = false;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    const handleEvent = (_, dataStr) => {
+      if (dataStr === "[DONE]") return;
+      let json;
+      try {
+        json = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+      if (json?.error?.message || typeof json?.error === "string") {
+        const errText = json.error.message || json.error;
+        throw new Error(String(errText));
+      }
+      collectUrlCitations(json?.choices?.[0]?.delta, sources);
+      collectUrlCitations(json?.choices?.[0]?.message, sources);
+      collectUrlCitations(json?.choices?.[0], sources);
 
-      buffer = parseSseBuffer(buffer, (_, dataStr) => {
-        if (dataStr === "[DONE]") return;
-        let json;
-        try {
-          json = JSON.parse(dataStr);
-        } catch {
-          return;
-        }
-        if (json?.error?.message || typeof json?.error === "string") {
-          const errText = json.error.message || json.error;
-          throw new Error(String(errText));
-        }
-        const delta = json?.choices?.[0]?.delta;
-        if (!delta) return;
+      const delta = json?.choices?.[0]?.delta;
+      if (!delta) return;
 
-        // Поддержка reasoning_content (DeepSeek R1 / OpenRouter)
-        const reasoning = delta.reasoning_content || delta.reasoning;
-        if (reasoning) {
-          if (!reasoningOpen) {
-            fullText += "<think>";
-            reasoningOpen = true;
-          }
-          fullText += reasoning;
-          onDelta(fullText);
+      // Поддержка reasoning_content (DeepSeek R1 / OpenRouter)
+      const reasoning = delta.reasoning_content || delta.reasoning;
+      if (reasoning) {
+        if (!reasoningOpen) {
+          fullText += "<think>";
+          reasoningOpen = true;
         }
+        fullText += reasoning;
+        onDelta(fullText);
+      }
 
-        if (delta.content) {
-          if (reasoningOpen) {
-            fullText += "</think>\n\n";
-            reasoningOpen = false;
-          }
-          fullText += delta.content;
-          onDelta(fullText);
+      if (delta.content) {
+        if (reasoningOpen) {
+          fullText += "</think>\n\n";
+          reasoningOpen = false;
         }
-      });
+        fullText += delta.content;
+        onDelta(fullText);
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = parseSseBuffer(buffer, handleEvent);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        parseSseBuffer(`${buffer}\n\n`, handleEvent);
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // поток уже закрыт
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // lock уже снят
+      }
     }
 
     if (reasoningOpen) {
@@ -1092,6 +1144,7 @@
     stream,
     signal,
     onDelta,
+    sources,
     useOpenRouterWebTool = false,
   }) {
     const apiMessages = [];
@@ -1145,12 +1198,14 @@
 
     if (!stream || !res.body) {
       const data = await res.json();
+      collectUrlCitations(data?.choices?.[0]?.message, sources);
+      collectUrlCitations(data?.choices?.[0], sources);
       const text = data?.choices?.[0]?.message?.content || "";
       if (text) onDelta(text);
       return text;
     }
 
-    return readOpenAISseStream(res.body, onDelta);
+    return readOpenAISseStream(res.body, onDelta, { sources });
   }
 
   async function sendAnthropic({
@@ -1164,10 +1219,27 @@
     stream,
     signal,
     onDelta,
+    onReasoning,
   }) {
-    const apiMessages = messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({ role: m.role, content: buildAnthropicMessageContent(m) }));
+    const apiMessages = [];
+    for (const m of messages) {
+      if (m.role !== "user" && m.role !== "assistant") continue;
+      const entry = { role: m.role, content: buildAnthropicMessageContent(m) };
+      const prev = apiMessages[apiMessages.length - 1];
+      if (prev && prev.role === entry.role) {
+        const prevBlocks =
+          typeof prev.content === "string"
+            ? [{ type: "text", text: prev.content }]
+            : prev.content;
+        const nextBlocks =
+          typeof entry.content === "string"
+            ? [{ type: "text", text: entry.content }]
+            : entry.content;
+        prev.content = [...prevBlocks, ...nextBlocks];
+      } else {
+        apiMessages.push(entry);
+      }
+    }
 
     const body = {
       model,
@@ -1204,23 +1276,53 @@
     let buffer = "";
     let fullText = "";
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    const handleEvent = (eventName, dataStr) => {
+      let json;
+      try {
+        json = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+      if (eventName === "error" || json?.type === "error") {
+        const errText =
+          json?.error?.message ||
+          (typeof json?.error === "string" ? json.error : "") ||
+          json?.message ||
+          "Ошибка потока Anthropic";
+        throw new Error(String(errText));
+      }
+      if (eventName !== "content_block_delta") return;
+      const delta = json?.delta;
+      if (delta?.type === "text_delta") {
+        fullText += delta.text || "";
+        onDelta(fullText);
+      } else if (delta?.type === "thinking_delta" && typeof onReasoning === "function") {
+        onReasoning(delta.thinking || "");
+      }
+    };
 
-      buffer = parseSseBuffer(buffer, (eventName, dataStr) => {
-        let json;
-        try {
-          json = JSON.parse(dataStr);
-        } catch {
-          return;
-        }
-        if (eventName === "content_block_delta" && json?.delta?.type === "text_delta") {
-          fullText += json.delta.text || "";
-          onDelta(fullText);
-        }
-      });
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = parseSseBuffer(buffer, handleEvent);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        parseSseBuffer(`${buffer}\n\n`, handleEvent);
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // поток уже закрыт
+      }
+      try {
+        reader.releaseLock();
+      } catch {
+        // lock уже снят
+      }
     }
 
     return fullText;
@@ -1236,6 +1338,7 @@
     testConnection,
     fetchWebStatus,
     requestWebPro,
+    createWebStarsInvoice,
     revokeWebToken,
     fetchWebChats,
     saveWebChat,

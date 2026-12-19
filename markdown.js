@@ -15,14 +15,6 @@
       .replace(/'/g, "&#39;");
   }
 
-  function safeUrl(raw) {
-    const trimmed = String(raw || "").trim();
-    if (/^https?:\/\//i.test(trimmed)) {
-      return escapeHtml(trimmed);
-    }
-    return "#";
-  }
-
   function renderInline(raw) {
     const codes = [];
     const links = [];
@@ -217,21 +209,32 @@
     return out.join("");
   }
 
+  function maskCodeSegments(text) {
+    let masked = text.replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " "));
+    masked = masked.replace(/```[\s\S]*$/g, (m) => m.replace(/[^\n]/g, " "));
+    masked = masked.replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length));
+    return masked;
+  }
+
   function splitThinkBlocks(raw) {
     const text = String(raw || "");
+    const masked = maskCodeSegments(text);
     const parts = [];
     const regex = /<think>([\s\S]*?)(<\/think>|$)/gi;
     let lastIndex = 0;
     let match;
 
-    while ((match = regex.exec(text)) !== null) {
+    while ((match = regex.exec(masked)) !== null) {
       if (match.index > lastIndex) {
         const before = text.slice(lastIndex, match.index);
         if (before.trim()) parts.push({ type: "text", value: before });
       }
+      const closingLen = match[2] ? match[2].length : 0;
+      const contentStart = match.index + "<think>".length;
+      const contentEnd = match.index + match[0].length - closingLen;
       parts.push({
         type: "think",
-        value: match[1].trim(),
+        value: text.slice(contentStart, contentEnd).trim(),
         closed: match[2].toLowerCase() === "</think>",
       });
       lastIndex = regex.lastIndex;

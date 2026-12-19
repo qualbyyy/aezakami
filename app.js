@@ -17,6 +17,7 @@
     testConnection,
     fetchWebStatus,
     requestWebPro,
+    createWebStarsInvoice,
     revokeWebToken,
     fetchWebChats,
     saveWebChat,
@@ -278,6 +279,7 @@
     tariffTokenExpiryHint: $("tariffTokenExpiryHint"),
     tariffLinkStatus: $("tariffLinkStatus"),
     openBotWebBtn: $("openBotWebBtn"),
+    buyPlusStarsBtn: $("buyPlusStarsBtn"),
     requestPlusBtn: $("requestPlusBtn"),
     settingsModalActions: $("settingsModalActions"),
     providerSelect: $("providerSelect"),
@@ -460,13 +462,18 @@
 
   function getAuthCacheKey() {
     if (isTelegramMiniApp()) return "tma";
-    return String(settings.webAccessToken || "").trim() ? "token" : "anon";
+    const tok = String(settings.webAccessToken || "").trim();
+    if (!tok) return "anon";
+    return `token:${tok.slice(0, 8)}:${tok.slice(-6)}:${tok.length}`;
   }
+
+  const WEB_STATUS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
   function loadCachedWebStatus() {
     const cached = safeParse(localStorage.getItem(STORAGE_KEYS.webStatus), null);
     if (!cached || typeof cached !== "object") return null;
     if (cached._authKey && cached._authKey !== getAuthCacheKey()) return null;
+    if (cached.savedAt && Date.now() - Number(cached.savedAt) > WEB_STATUS_CACHE_TTL_MS) return null;
     return cached.data || null;
   }
 
@@ -565,25 +572,62 @@
     return list.find((p) => p.id === id) || list[0];
   }
 
+  let attachmentsBusy = false;
+
+  function safeStorageSet(storage, key, value) {
+    try {
+      storage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function saveSettingsToStorage() {
     const toPersist = {
       ...settings,
       keysByProvider: settings.persistKey ? { ...settings.keysByProvider } : {},
       tavilyKey: settings.persistKey ? settings.tavilyKey : "",
     };
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(toPersist));
+    const ok = safeStorageSet(localStorage, STORAGE_KEYS.settings, JSON.stringify(toPersist));
+    if (!ok) {
+      showToast("Недостаточно места в браузере для сохранения настроек", "error");
+    }
 
-    if (settings.persistKey) {
-      sessionStorage.removeItem(STORAGE_KEYS.sessionKeyPrefix);
-      sessionStorage.removeItem(STORAGE_KEYS.sessionTavilyKey);
-    } else {
-      sessionStorage.setItem(STORAGE_KEYS.sessionKeyPrefix, JSON.stringify(settings.keysByProvider));
-      sessionStorage.setItem(STORAGE_KEYS.sessionTavilyKey, settings.tavilyKey || "");
+    try {
+      if (settings.persistKey) {
+        sessionStorage.removeItem(STORAGE_KEYS.sessionKeyPrefix);
+        sessionStorage.removeItem(STORAGE_KEYS.sessionTavilyKey);
+      } else {
+        safeStorageSet(sessionStorage, STORAGE_KEYS.sessionKeyPrefix, JSON.stringify(settings.keysByProvider));
+        safeStorageSet(sessionStorage, STORAGE_KEYS.sessionTavilyKey, settings.tavilyKey || "");
+      }
+    } catch {
+      // игнорируем ограничения sessionStorage
     }
   }
 
   function getActiveApiKey(providerId = settings.providerId) {
     return String(settings.keysByProvider?.[providerId] || "").trim();
+  }
+
+  function updateThemeColorMeta(mode) {
+    const dark =
+      mode === "dark" ||
+      (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const hex = dark ? "#111214" : "#F7F6F3";
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+      if (mode === "auto") {
+        const media = m.dataset.origMedia || m.getAttribute("media") || "";
+        if (media) m.setAttribute("media", media);
+      } else {
+        if (!m.dataset.origMedia) {
+          m.dataset.origMedia = m.getAttribute("media") || "";
+        }
+        m.removeAttribute("media");
+        m.setAttribute("content", hex);
+      }
+    });
   }
 
   function applyTheme(mode) {
@@ -605,6 +649,7 @@
       els.themeIcon.innerHTML =
         `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
     }
+    updateThemeColorMeta(valid);
   }
 
   function cycleTheme() {
@@ -1625,15 +1670,18 @@
         </button>
       `;
       row.querySelector(".project-source-del").addEventListener("click", async () => {
+        const targetProjectId = projectId;
         try {
-          const res = await deleteWebProjectSource(getRuntimeSettings(), projectId, src.id);
-          projectSourcesCache[projectId] = Array.isArray(res?.sources) ? res.sources : [];
+          const res = await deleteWebProjectSource(getRuntimeSettings(), targetProjectId, src.id);
+          projectSourcesCache[targetProjectId] = Array.isArray(res?.sources) ? res.sources : [];
           if (webStatus) {
             if (Array.isArray(res?.projects)) webStatus.projects = res.projects;
             if (res?.projectQuota) webStatus.projectQuota = res.projectQuota;
             saveCachedWebStatus(webStatus);
           }
-          renderProjectModalSources(projectId);
+          if (viewingProjectId === targetProjectId) {
+            renderProjectModalSources(targetProjectId);
+          }
           renderProjectsUI();
           showToast("Источник удалён");
         } catch (err) {
@@ -1708,9 +1756,13 @@
   function setActiveChatId(id) {
     activeChatId = id;
     if (id) {
-      localStorage.setItem(STORAGE_KEYS.activeChat, id);
+      safeStorageSet(localStorage, STORAGE_KEYS.activeChat, id);
     } else {
-      localStorage.removeItem(STORAGE_KEYS.activeChat);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.activeChat);
+      } catch {
+        // игнорируем
+      }
     }
   }
 
@@ -1730,10 +1782,13 @@
     saveChats();
     if (activate) {
       editingMsgId = null;
+      pendingAttachments = [];
+      renderAttachmentTray();
       webSearchActive = Boolean(settings.webSearchDefault);
       setActiveChatId(chat.id);
       renderChatList();
       renderMessages();
+      updateComposerState();
       closeMobileSidebar();
       els.promptInput.focus();
     }
@@ -1795,8 +1850,12 @@
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand("copy");
-      showToast(successMsg);
+      const ok = document.execCommand("copy");
+      if (ok) {
+        showToast(successMsg);
+      } else {
+        showToast("Не удалось скопировать", "error");
+      }
     } catch {
       showToast("Не удалось скопировать", "error");
     }
@@ -2007,6 +2066,24 @@
 
     els.useBuiltinBtn.hidden = isBuiltinMode();
     els.tariffPlusBanner.hidden = isPlus;
+    if (els.buyPlusStarsBtn) {
+      const tg = window?.Telegram?.WebApp;
+      const starsPrice = Number(webStatus?.starsPrice ?? 180);
+      const canStars =
+        isTelegramMiniApp() &&
+        !isPlus &&
+        Number.isFinite(starsPrice) &&
+        starsPrice > 0 &&
+        typeof tg?.openInvoice === "function";
+      els.buyPlusStarsBtn.hidden = !canStars;
+      if (canStars) {
+        els.buyPlusStarsBtn.textContent = `Оплатить ${starsPrice} ⭐ Stars`;
+      }
+      if (els.requestPlusBtn) {
+        els.requestPlusBtn.classList.toggle("save-btn", !canStars);
+        els.requestPlusBtn.classList.toggle("btn-secondary", canStars);
+      }
+    }
     els.tariffLinkSection.hidden = isTelegramMiniApp();
     els.unlinkWebTokenBtn.hidden = !String(settings.webAccessToken || "").trim();
     if (els.revokeWebTokenBtn) {
@@ -2066,6 +2143,7 @@
       if (!Array.isArray(remoteChats) || remoteChats.length === 0) return;
       let changed = false;
       const byId = new Map(chats.map((c) => [c.id, c]));
+      const activeChatNow = getActiveChat();
       for (const rc of remoteChats) {
         if (!rc?.id || !Array.isArray(rc.messages)) continue;
         const local = byId.get(rc.id);
@@ -2081,9 +2159,21 @@
           });
           changed = true;
         } else if (rUpdated > (Number(local.updatedAt) || 0)) {
+          // Не перезаписываем чат, в котором прямо сейчас идёт генерация
+          if (currentAbort && activeChatNow && local.id === activeChatNow.id) continue;
+          const localById = new Map(
+            (Array.isArray(local.messages) ? local.messages : []).map((m) => [m.id, m])
+          );
+          const mergedMessages = rc.messages.map((rm) => {
+            const lm = rm?.id ? localById.get(rm.id) : null;
+            if (lm && Array.isArray(lm.attachments) && lm.attachments.length > 0 && !rm.attachments) {
+              return { ...rm, attachments: lm.attachments };
+            }
+            return rm;
+          });
           local.title = String(rc.title || local.title || "Новый чат").slice(0, 80);
           local.pinned = Boolean(rc.pinned);
-          local.messages = rc.messages;
+          local.messages = mergedMessages;
           local.updatedAt = rUpdated;
           changed = true;
         }
@@ -2116,6 +2206,13 @@
       if (data?.model?.id && isBuiltinMode()) {
         settings.model = data.model.id;
       }
+      if (els.settingsModal?.classList?.contains("active")) {
+        const prevVal = els.providerSelect.value;
+        populateProviderSelect();
+        if (prevVal && Array.from(els.providerSelect.options).some((o) => o.value === prevVal)) {
+          els.providerSelect.value = prevVal;
+        }
+      }
       renderTariffUI();
       updatePersonaUI();
       renderProjectsUI();
@@ -2126,8 +2223,21 @@
       }
       return data;
     } catch (err) {
+      const msg = String(err?.message || "");
+      const isAuthErr = /\b401\b|недейств|отозв|ист[её]к|unauthoriz/i.test(msg);
+      if (tokenOverride === undefined && isAuthErr && settings.webAccessToken) {
+        settings.webAccessToken = "";
+        webStatus = null;
+        saveSettingsToStorage();
+        saveCachedWebStatus(null);
+        renderTariffUI();
+        updatePersonaUI();
+        renderProjectsUI();
+        updateHeaderStatus();
+        updateComposerState();
+      }
       if (!silent) {
-        els.tariffLinkStatus.textContent = err?.message || "Не удалось обновить статус";
+        els.tariffLinkStatus.textContent = msg || "Не удалось обновить статус";
         els.tariffLinkStatus.className = "health-status error";
       }
       return null;
@@ -2233,7 +2343,11 @@
     const next = messageQueue.shift();
     renderQueueTray();
     if (!next) return;
-    if (next.chatId && next.chatId !== activeChatId && chats.some((c) => c.id === next.chatId)) {
+    if (next.chatId && next.chatId !== activeChatId) {
+      if (!chats.some((c) => c.id === next.chatId)) {
+        showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
+        return;
+      }
       setActiveChatId(next.chatId);
       renderChatList();
       renderMessages();
@@ -2253,9 +2367,13 @@
   function saveDraft() {
     const val = els.promptInput.value;
     if (val) {
-      localStorage.setItem(STORAGE_KEYS.draft, val);
+      safeStorageSet(localStorage, STORAGE_KEYS.draft, val);
     } else {
-      localStorage.removeItem(STORAGE_KEYS.draft);
+      try {
+        localStorage.removeItem(STORAGE_KEYS.draft);
+      } catch {
+        // игнорируем
+      }
     }
   }
 
@@ -2356,53 +2474,77 @@
     }
   }
 
+  const ALLOWED_TEXT_EXT_RE =
+    /\.(txt|md|markdown|js|mjs|cjs|ts|tsx|jsx|py|json|csv|html|htm|css|scss|xml|yaml|yml|toml|ini|env|sh|zsh|sql|log|rs|go|java|kt|c|cpp|h|hpp|php|rb|swift|svg)$/i;
+
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
-    for (const file of files) {
-      if (pendingAttachments.length >= MAX_ATTACHMENTS) {
-        showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
-        break;
-      }
+    attachmentsBusy = true;
+    try {
+      for (const file of files) {
+        if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+          showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
+          break;
+        }
 
-      if (file.type.startsWith("image/")) {
-        try {
-          const dataUrl = await compressImageToDataUrl(file);
-          pendingAttachments.push({
-            id: uid(),
-            kind: "image",
-            name: file.name || "image.jpg",
-            size: file.size || 0,
-            mime: file.type,
-            dataUrl,
-          });
-        } catch {
-          showToast(`Не удалось загрузить ${file.name}`, "error");
-        }
-      } else {
-        if (file.size > MAX_TEXT_FILE_BYTES) {
-          showToast(`${file.name} больше 120 КБ — обрежь или вставь фрагмент`, "error");
-          continue;
-        }
-        try {
-          const text = await file.text();
-          pendingAttachments.push({
-            id: uid(),
-            kind: "text",
-            name: file.name || "file.txt",
-            size: file.size || text.length,
-            mime: file.type || "text/plain",
-            text,
-          });
-        } catch {
-          showToast(`Не удалось прочитать ${file.name}`, "error");
+        if (file.type.startsWith("image/")) {
+          try {
+            const dataUrl = await compressImageToDataUrl(file);
+            if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+              showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
+              break;
+            }
+            pendingAttachments.push({
+              id: uid(),
+              kind: "image",
+              name: file.name || "image.jpg",
+              size: file.size || 0,
+              mime: file.type,
+              dataUrl,
+            });
+          } catch {
+            showToast(`Не удалось загрузить ${file.name}`, "error");
+          }
+        } else {
+          const isTextMime =
+            file.type.startsWith("text/") ||
+            file.type === "application/json" ||
+            file.type === "application/xml" ||
+            file.type === "application/javascript";
+          if (!isTextMime && !ALLOWED_TEXT_EXT_RE.test(file.name || "")) {
+            showToast(`Формат ${file.name} не поддерживается`, "error");
+            continue;
+          }
+          if (file.size > MAX_TEXT_FILE_BYTES) {
+            showToast(`${file.name} больше 120 КБ — обрежь или вставь фрагмент`, "error");
+            continue;
+          }
+          try {
+            const text = await file.text();
+            if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+              showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
+              break;
+            }
+            pendingAttachments.push({
+              id: uid(),
+              kind: "text",
+              name: file.name || "file.txt",
+              size: file.size || text.length,
+              mime: file.type || "text/plain",
+              text,
+            });
+          } catch {
+            showToast(`Не удалось прочитать ${file.name}`, "error");
+          }
         }
       }
+    } finally {
+      attachmentsBusy = false;
+      renderAttachmentTray();
+      updateComposerState();
     }
-
-    renderAttachmentTray();
-    updateComposerState();
   }
 
   function saveModelsCache(providerId, models) {
@@ -2463,9 +2605,12 @@
   }
 
   function applyModelSelection(entry) {
+    const prevProvider = settings.providerId;
     settings.providerId = entry.providerId;
     settings.model = entry.id;
-    if (!entry.isBuiltin && !String(entry.providerId).startsWith("tg:") && !settings.baseUrl) {
+    if (entry.isBuiltin || String(entry.providerId).startsWith("tg:")) {
+      settings.baseUrl = "";
+    } else if (prevProvider !== entry.providerId || !settings.baseUrl) {
       settings.baseUrl = getPreset(entry.providerId).baseUrl;
     }
     saveSettingsToStorage();
@@ -2911,6 +3056,10 @@
         `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
       delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (activeChatId === chat.id && currentAbort) {
+          stoppedByUser = true;
+          currentAbort.abort();
+        }
         chats = chats.filter((c) => c.id !== chat.id);
         saveChats();
         deleteChatFromCloud(chat.id);
@@ -2930,9 +3079,14 @@
           return;
         }
         editingMsgId = null;
+        if (activeChatId !== chat.id) {
+          pendingAttachments = [];
+          renderAttachmentTray();
+        }
         setActiveChatId(chat.id);
         renderChatList();
         renderMessages();
+        updateComposerState();
         closeMobileSidebar();
       });
 
@@ -3370,6 +3524,10 @@
 
   // ===== ОТПРАВКА И СТРИМИНГ =====
   async function sendMessage(rawText, forceSearch = null, overrideAttachments = null) {
+    if (attachmentsBusy && overrideAttachments === null && rawText === undefined) {
+      showToast("Подожди, файл ещё обрабатывается");
+      return;
+    }
     const text = String(rawText ?? els.promptInput.value).trim();
     const attachments =
       overrideAttachments !== null
@@ -3503,12 +3661,13 @@
     const lastUserForSearch = [...historyForApi].reverse().find((m) => m.role === "user");
     const willRunSearch =
       useSearch &&
-      Boolean(runtime.tavilyKey || runtime.tavilySynced) &&
+      Boolean(runtime.tavilyKey || runtime.tavilySynced || runtime.providerId === "openrouter") &&
       shouldRunWebSearch(lastUserForSearch?.content, historyForApi);
     const streamEl = createMessageElement(assistantMsg, lastIdx, chat.messages.length, {
       streaming: true,
       searching: willRunSearch,
     });
+    streamEl.classList.add("is-new");
     els.messagesList.appendChild(streamEl);
     const bubbleEl = streamEl.querySelector(".msg-bubble");
     scrollToBottom(true);
@@ -3569,9 +3728,11 @@
       bubbleEl.removeEventListener("toggle", syncOpenThinks, true);
       currentAbort = null;
       setStreamingUI(false);
-      chat.updatedAt = Date.now();
-      saveChats();
-      scheduleCloudChatSync(chat);
+      if (chats.some((c) => c.id === chat.id)) {
+        chat.updatedAt = Date.now();
+        saveChats();
+        scheduleCloudChatSync(chat);
+      }
       renderMessages();
       if (!stoppedByUser && messageQueue.length > 0) {
         setTimeout(() => drainMessageQueue(), 0);
@@ -3630,6 +3791,16 @@
       opt.value = preset.id;
       opt.textContent = preset.label;
       els.providerSelect.appendChild(opt);
+    }
+
+    if (
+      String(settings.providerId || "").startsWith("tg:") &&
+      !Array.from(els.providerSelect.options).some((o) => o.value === settings.providerId)
+    ) {
+      const fallbackOpt = document.createElement("option");
+      fallbackOpt.value = settings.providerId;
+      fallbackOpt.textContent = `${settings.providerId.slice(3)} (из Telegram)`;
+      els.providerSelect.appendChild(fallbackOpt);
     }
   }
 
@@ -3807,10 +3978,15 @@
       keysByProvider: { ...draftKeys },
     };
 
+    const prevTavily = String(settings.tavilyKey || "").trim();
+    const hadServerTavily = Boolean(webStatus?.tavilyConfigured);
     webSearchActive = form.webSearchDefault;
     saveSettingsToStorage();
-    if ((settings.webAccessToken || isTelegramMiniApp()) && form.tavilyKey) {
-      saveWebTavily(getRuntimeSettings(), form.tavilyKey)
+    if (
+      (settings.webAccessToken || isTelegramMiniApp()) &&
+      (form.tavilyKey || (prevTavily && !form.tavilyKey) || (hadServerTavily && !form.tavilyKey))
+    ) {
+      saveWebTavily(getRuntimeSettings(), form.tavilyKey || "")
         .then((res) => {
           if (webStatus) {
             webStatus.tavilyConfigured = Boolean(res?.tavilyConfigured);
@@ -3819,7 +3995,9 @@
           saveCachedWebStatus(webStatus);
           renderTariffUI();
         })
-        .catch(() => {});
+        .catch((err) => {
+          showToast(err?.message || "Не удалось обновить ключ Tavily на сервере", "error");
+        });
     }
     saveCachedWebStatus(webStatus);
     renderTariffUI();
@@ -3934,7 +4112,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // ===== СОБЫТИЯ =====
@@ -3980,17 +4158,39 @@
         okLabel: "Очистить",
       });
       if (!ok) return;
+      if (currentAbort) {
+        stoppedByUser = true;
+        currentAbort.abort();
+      }
+      for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
+      cloudSyncTimers.clear();
+      const idsToDelete = chats.map((c) => c.id);
       chats = [];
+      messageQueue = [];
+      renderQueueTray();
       saveChats();
       editingMsgId = null;
       setActiveChatId(null);
       renderChatList();
       renderMessages();
+      for (const id of idsToDelete) {
+        deleteChatFromCloud(id);
+      }
       showToast("История очищена");
     });
 
     els.messagesScroll.addEventListener("scroll", updateScrollBottomBtn);
     els.scrollBottomBtn.addEventListener("click", () => scrollToBottom(true));
+    const composerWrapEl = document.querySelector(".composer-wrap");
+    if (composerWrapEl && typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => {
+        const h = Math.round(composerWrapEl.getBoundingClientRect().height);
+        if (h > 0) {
+          els.chatStage.style.setProperty("--composer-h", `${h}px`);
+        }
+      });
+      ro.observe(composerWrapEl);
+    }
 
     els.settingsBtn.addEventListener("click", () => openSettingsModal(isBuiltinMode() ? "tariff" : "connection"));
     els.statusBadge.addEventListener("click", () => openSettingsModal(isBuiltinMode() ? "tariff" : "connection"));
@@ -4065,12 +4265,19 @@
           saveSettingsToStorage();
           saveCachedWebStatus(data);
           renderTariffUI();
+          updatePersonaUI();
+          renderProjectsUI();
           updateHeaderStatus();
+          updateComposerState();
+          pullAndMergeCloudChats();
           els.tariffLinkStatus.textContent = data.isPro
             ? "Аккаунт привязан! Тариф Plus активен."
             : "Аккаунт привязан! Тариф Стандарт.";
           els.tariffLinkStatus.className = "health-status success";
           showToast(data.isPro ? "Тариф Plus активирован!" : "Аккаунт Telegram привязан");
+        } else if (data && !data.linked) {
+          els.tariffLinkStatus.textContent = "Код доступа недействителен или истёк. Получи новый командой /web в боте.";
+          els.tariffLinkStatus.className = "health-status error";
         }
       } finally {
         els.linkWebTokenBtn.disabled = false;
@@ -4115,6 +4322,51 @@
       els.tariffLinkStatus.className = "health-status";
       showToast("Аккаунт отвязан");
     });
+
+    if (els.buyPlusStarsBtn) {
+      els.buyPlusStarsBtn.addEventListener("click", async () => {
+        const tg = window?.Telegram?.WebApp;
+        if (!isTelegramMiniApp() || typeof tg?.openInvoice !== "function") {
+          showToast("Оплата Stars доступна только внутри Telegram", "error");
+          return;
+        }
+        els.buyPlusStarsBtn.disabled = true;
+        try {
+          const res = await createWebStarsInvoice(getRuntimeSettings());
+          if (!res?.invoiceUrl) {
+            throw new Error("Не удалось получить ссылку на оплату");
+          }
+          tg.openInvoice(res.invoiceUrl, async (status) => {
+            if (status === "paid") {
+              els.tariffLinkStatus.textContent = "Оплата прошла! Активирую тариф Plus…";
+              els.tariffLinkStatus.className = "health-status success";
+              showToast("Оплата прошла! Активирую Plus…");
+              for (let i = 0; i < 4; i++) {
+                await new Promise((r) => setTimeout(r, 1500));
+                const next = await refreshWebStatus({ silent: true });
+                if (next?.isPro) {
+                  els.tariffLinkStatus.textContent = "Тариф Plus активирован!";
+                  els.tariffLinkStatus.className = "health-status success";
+                  showToast("Тариф Plus активирован!");
+                  break;
+                }
+              }
+            } else if (status === "failed") {
+              els.tariffLinkStatus.textContent = "Оплата не прошла.";
+              els.tariffLinkStatus.className = "health-status error";
+              showToast("Оплата не прошла", "error");
+            }
+          });
+        } catch (err) {
+          const msg = err?.message || "Не удалось создать счёт Telegram Stars";
+          els.tariffLinkStatus.textContent = msg;
+          els.tariffLinkStatus.className = "health-status error";
+          showToast(msg, "error");
+        } finally {
+          els.buyPlusStarsBtn.disabled = false;
+        }
+      });
+    }
 
     els.requestPlusBtn.addEventListener("click", async () => {
       const token = String(settings.webAccessToken || "").trim();
@@ -4402,8 +4654,6 @@
         setSearchMaxResults(getSearchMaxResults() + 1);
       });
     }
-    void hasLocalTavily;
-    void hasSyncedTavily;
 
     document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
@@ -4452,18 +4702,40 @@
         okLabel: "Сбросить",
       });
       if (!ok) return;
-      localStorage.removeItem(STORAGE_KEYS.settings);
-      localStorage.removeItem(STORAGE_KEYS.chats);
-      localStorage.removeItem(STORAGE_KEYS.activeChat);
-      localStorage.removeItem(STORAGE_KEYS.webStatus);
-      sessionStorage.removeItem(STORAGE_KEYS.sessionKeyPrefix);
-      sessionStorage.removeItem(STORAGE_KEYS.sessionTavilyKey);
+      if (currentAbort) {
+        stoppedByUser = true;
+        currentAbort.abort();
+      }
+      for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
+      cloudSyncTimers.clear();
+      Object.values(STORAGE_KEYS).forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {}
+      });
+      try {
+        sessionStorage.removeItem(STORAGE_KEYS.sessionKeyPrefix);
+        sessionStorage.removeItem(STORAGE_KEYS.sessionTavilyKey);
+      } catch {}
       settings = loadSettings();
+      webStatus = null;
+      localPersonas = [];
+      modelsCache = {};
       chats = [];
+      pendingAttachments = [];
+      messageQueue = [];
       editingMsgId = null;
       webSearchActive = false;
+      els.promptInput.value = "";
+      autoResizeTextarea();
       setActiveChatId(null);
+      renderAttachmentTray();
+      renderQueueTray();
+      renderTariffUI();
+      renderProjectsUI();
+      updatePersonaUI();
       updateHeaderStatus();
+      updateComposerState();
       renderChatList();
       renderMessages();
       closeModal(els.settingsModal);
@@ -4511,7 +4783,8 @@
       renderProjectsUI();
     });
     els.deleteProjectBtn.addEventListener("click", async () => {
-      if (!viewingProjectId) return;
+      const projectId = viewingProjectId;
+      if (!projectId) return;
       const ok = await askConfirm({
         title: "Удалить блокнот?",
         text: "Блокнот и все его источники будут удалены.",
@@ -4520,19 +4793,21 @@
       if (!ok) return;
       els.deleteProjectBtn.disabled = true;
       try {
-        const res = await deleteWebProject(getRuntimeSettings(), viewingProjectId);
-        if (settings.activeProjectId === viewingProjectId) {
+        const res = await deleteWebProject(getRuntimeSettings(), projectId);
+        if (settings.activeProjectId === projectId) {
           settings.activeProjectId = "";
           saveSettingsToStorage();
         }
-        delete projectSourcesCache[viewingProjectId];
+        delete projectSourcesCache[projectId];
         if (webStatus) {
           if (Array.isArray(res?.projects)) webStatus.projects = res.projects;
           if (res?.projectQuota) webStatus.projectQuota = res.projectQuota;
           saveCachedWebStatus(webStatus);
         }
-        viewingProjectId = null;
-        closeModal(els.projectModal);
+        if (viewingProjectId === projectId) {
+          viewingProjectId = null;
+          closeModal(els.projectModal);
+        }
         renderProjectsUI();
         showToast("Блокнот удалён");
       } catch (err) {
@@ -4549,7 +4824,8 @@
         : "Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)";
     });
     els.addProjectSourceBtn.addEventListener("click", async () => {
-      if (!viewingProjectId) return;
+      const projectId = viewingProjectId;
+      if (!projectId || els.addProjectSourceBtn.disabled) return;
       const payload = {};
       if (activeProjectSourceTab === "text") {
         const text = els.projectSourceTextInput.value.trim();
@@ -4575,36 +4851,35 @@
           showToast("Файл больше 6 МБ", "error");
           return;
         }
-        try {
+      }
+
+      els.addProjectSourceBtn.disabled = true;
+      els.addProjectSourceBtn.textContent = "Добавляю…";
+      try {
+        if (activeProjectSourceTab === "file") {
           const base64 = await blobToBase64(pendingProjectFile);
           payload.file = {
             name: pendingProjectFile.name,
             mimeType: pendingProjectFile.type || "application/octet-stream",
             base64,
           };
-        } catch {
-          showToast("Не удалось прочитать файл", "error");
-          return;
         }
-      }
-
-      els.addProjectSourceBtn.disabled = true;
-      els.addProjectSourceBtn.textContent = "Добавляю…";
-      try {
-        const res = await addWebProjectSource(getRuntimeSettings(), viewingProjectId, payload);
-        projectSourcesCache[viewingProjectId] = Array.isArray(res?.sources) ? res.sources : [];
+        const res = await addWebProjectSource(getRuntimeSettings(), projectId, payload);
+        projectSourcesCache[projectId] = Array.isArray(res?.sources) ? res.sources : [];
         if (webStatus) {
           if (Array.isArray(res?.projects)) webStatus.projects = res.projects;
           if (res?.projectQuota) webStatus.projectQuota = res.projectQuota;
           saveCachedWebStatus(webStatus);
         }
-        els.projectSourceTitleInput.value = "";
-        els.projectSourceTextInput.value = "";
-        els.projectSourceUrlInput.value = "";
-        els.projectSourceFileInput.value = "";
-        pendingProjectFile = null;
-        els.projectSourceFileLabel.textContent = "Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)";
-        renderProjectModalSources(viewingProjectId);
+        if (viewingProjectId === projectId) {
+          els.projectSourceTitleInput.value = "";
+          els.projectSourceTextInput.value = "";
+          els.projectSourceUrlInput.value = "";
+          els.projectSourceFileInput.value = "";
+          pendingProjectFile = null;
+          els.projectSourceFileLabel.textContent = "Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)";
+          renderProjectModalSources(projectId);
+        }
         renderProjectsUI();
         showToast(res?.truncated ? "Источник добавлен (обрезан по лимиту 60 КБ)" : "Источник добавлен");
       } catch (err) {
@@ -4769,6 +5044,10 @@
         if (els.artifactModal.classList.contains("active")) return closeArtifactPreview();
         if (!els.modelPopover.hidden) return closeModelPopover();
         if (els.confirmModal.classList.contains("active")) return settleConfirm(false);
+        if (els.projectModal.classList.contains("active")) {
+          viewingProjectId = null;
+          return closeModal(els.projectModal);
+        }
         if (els.personaModal.classList.contains("active")) return closeModal(els.personaModal);
         if (els.settingsModal.classList.contains("active")) return closeModal(els.settingsModal);
         if (els.exportModal.classList.contains("active")) return closeModal(els.exportModal);
