@@ -1797,8 +1797,7 @@
             : Math.min(1, Math.max(0, 1 - dayUsed / safeLimit));
         const circ = 56.55; // 2 * PI * 9
         els.quotaRingFill.style.strokeDashoffset = (circ * (1 - leftRatio)).toFixed(2);
-        els.quotaRingBtn.classList.toggle("is-warn", leftRatio <= 0.25 && leftRatio > 0.05);
-        els.quotaRingBtn.classList.toggle("is-full", leftRatio <= 0.05);
+        els.quotaRingBtn.classList.remove("is-warn", "is-full");
         const leftPct = Math.round(leftRatio * 100);
         els.quotaRingBtn.title = builtin
           ? `Осталось ${leftPct}% лимита сообщений`
@@ -4807,7 +4806,26 @@
     const msgLeftRatio = Math.max(0, 1 - dayUsed / dayLimit);
     const imgLeftRatio = Math.max(0, 1 - imgUsed / imgLimit);
     const rpmLeftRatio = Math.max(0, 1 - minUsed / rpmLimit);
-    const ctxLeftRatio = maxCtx ? Math.max(0, 1 - Math.min(validCount, maxCtx) / maxCtx) : 1;
+    const ctxUsedCount = maxCtx ? Math.min(validCount, maxCtx) : validCount;
+    const ctxUsedPct = maxCtx ? Math.min(100, Math.round((ctxUsedCount / maxCtx) * 100)) : 0;
+
+    const contextHtml = maxCtx
+      ? `<div class="usage-context-section">` +
+        `<div class="usage-context-head">` +
+        `<span class="usage-context-label">Контекст чата</span>` +
+        `<span class="usage-context-count">${ctxUsedCount} / ${maxCtx} сообщ.</span>` +
+        `</div>` +
+        `<div class="usage-context-bar-track" role="progressbar" aria-valuenow="${ctxUsedPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Использовано контекста">` +
+        `<div class="usage-context-bar-fill" style="width: ${ctxUsedPct}%"></div>` +
+        `</div>` +
+        `<div class="usage-context-sub">Использовано ${ctxUsedPct}% окна памяти</div>` +
+        `</div>`
+      : `<div class="usage-context-section is-unlimited">` +
+        `<div class="usage-context-head">` +
+        `<span class="usage-context-label">Контекст чата</span>` +
+        `<span class="usage-context-count">${validCount} сообщ. · без лимита</span>` +
+        `</div>` +
+        `</div>`;
 
     const row = (label, sub, rightText, ratio) =>
       `<div class="usage-row">` +
@@ -4816,6 +4834,7 @@
       `</div>`;
 
     els.usagePopover.innerHTML =
+      contextHtml +
       `<div class="usage-pop-head">` +
       `<span class="usage-pop-title">Лимиты</span>` +
       `<span class="usage-pop-tier${isPlus ? " is-plus" : ""}">${isPlus ? "Plus" : "Стандарт"}</span>` +
@@ -4824,9 +4843,6 @@
       row("Сообщения (день)", `${dayUsed} из ${dayLimit} · ${resetText}`, `${Math.round(msgLeftRatio * 100)}%`, msgLeftRatio) +
       row("Картинки (день)", `${imgUsed} из ${imgLimit} · ${resetText}`, `${Math.round(imgLeftRatio * 100)}%`, imgLeftRatio) +
       row("Запросы в минуту", `${minUsed} из ${rpmLimit} за минуту`, `${Math.round(rpmLeftRatio * 100)}%`, rpmLeftRatio) +
-      (maxCtx
-        ? row("Контекст чата", `${Math.min(validCount, maxCtx)} из ${maxCtx} сообщ.`, `${Math.round(ctxLeftRatio * 100)}%`, ctxLeftRatio)
-        : "") +
       `</div>` +
       `<div class="usage-pop-footer"><button type="button" class="usage-pop-link" id="usageOpenTariffBtn">Тариф и привязка</button></div>`;
 

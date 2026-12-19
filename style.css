@@ -3699,7 +3699,8 @@ button.badge {
   }
 
   .model-popover,
-  .persona-popover {
+  .persona-popover,
+  .usage-popover {
     position: fixed !important;
     left: 10px !important;
     right: 10px !important;
@@ -3708,7 +3709,7 @@ button.badge {
     width: auto !important;
     max-width: none !important;
     max-height: min(68dvh, 440px);
-    z-index: 60;
+    z-index: 90 !important;
     transform: none !important;
   }
 
@@ -3835,13 +3836,7 @@ button.badge {
   margin-left: auto;
 }
 
-/* Мобильное сворачивание вторичных кнопок композера */
-.composer-secondary-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
+/* Мобильное сворачивание вторичных кнопок композера (базовые правила ниже в блоке Composer) */
 .mobile-tools-toggle {
   display: none;
 }
@@ -3849,43 +3844,6 @@ button.badge {
 @media (max-width: 640px) {
   .mobile-tools-toggle {
     display: inline-flex;
-  }
-
-  .composer-secondary-tools {
-    display: none;
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: calc(100% + 6px);
-    padding: 8px;
-    border-radius: var(--shape-lg);
-    background: var(--md-surface-container-high);
-    box-shadow: var(--md-elev-3);
-    z-index: 25;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  .composer-secondary-tools.is-open {
-    display: flex;
-    animation: popoverIn 180ms var(--spring-spatial);
-  }
-
-  .composer-secondary-tools .tool-chip {
-    flex: 1;
-    width: auto;
-    height: 36px;
-    padding: 0 10px;
-    gap: 6px;
-    justify-content: center;
-  }
-
-  .composer-secondary-tools .tool-chip-label {
-    display: inline;
-    font-size: 12.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .model-chip {
@@ -4286,9 +4244,18 @@ button.badge {
   border-radius: var(--shape-pill);
   background: var(--md-surface-container-high);
   align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.project-source-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .project-source-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
   border: none;
   background: transparent;
   color: var(--md-on-surface-variant);
@@ -4336,6 +4303,7 @@ button.badge {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .project-limit-hint {
@@ -4816,7 +4784,12 @@ button.badge {
   left: 0;
   right: auto;
   bottom: calc(100% + 10px);
-  min-width: 214px;
+  width: min(256px, calc(100vw - 24px));
+  max-height: min(65dvh, 420px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
   padding: 6px;
   flex-direction: column;
   align-items: stretch;
@@ -4920,7 +4893,9 @@ button.badge {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 10px;
   min-height: 26px;
 }
 
@@ -4940,18 +4915,26 @@ button.badge {
   height: 24px;
   padding: 0 10px;
   border: none;
+  outline: none;
   border-radius: var(--shape-pill);
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color 150ms var(--ease-standard),
     color 150ms var(--ease-standard),
     filter 140ms var(--ease-standard),
-    transform 160ms var(--spring-spatial);
+    transform 160ms var(--spring-spatial),
+    box-shadow 140ms var(--ease-standard);
+}
+
+.composer-meta-chip:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary) 55%, transparent);
 }
 
 .composer-meta-chip[aria-pressed="false"] {
@@ -4974,22 +4957,28 @@ button.badge {
   transform: scale(0.95);
 }
 
-.composer-search-row {
+.composer-sources-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px 6px 39px;
+  box-sizing: border-box;
+  width: 100%;
 }
 
-.composer-search-row .composer-menu-item {
-  flex: 1 1 auto;
-  min-width: 0;
+.composer-sources-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
 }
 
 .composer-source-stepper {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 30px;
+  height: 28px;
   padding: 0 3px;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
@@ -5032,21 +5021,19 @@ button.badge {
   color: var(--md-on-surface);
 }
 
-.composer-secondary-tools {
-  min-width: 248px;
-}
-
 .composer-meta-right {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
   flex-shrink: 0;
 }
 
 .quota-ring-btn {
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -5095,7 +5082,7 @@ button.badge {
 }
 
 .quota-ring-fill {
-  stroke: #4ade80;
+  stroke: var(--md-outline);
   stroke-linecap: round;
   stroke-dasharray: 56.55;
   stroke-dashoffset: 0;
@@ -5104,18 +5091,17 @@ button.badge {
     stroke 180ms var(--ease-standard);
 }
 
-.quota-ring-btn.is-warn .quota-ring-fill {
-  stroke: #f59e0b;
+.quota-ring-btn:hover .quota-ring-fill {
+  stroke: var(--md-on-surface-variant);
 }
 
-.quota-ring-btn.is-full .quota-ring-fill {
-  stroke: var(--md-error);
-}
-
-/* Usage popover (clean % left + mini rings matching reference) */
+/* Usage popover (context gray bar on top + rate limits below) */
 .usage-popover {
   position: fixed;
   width: min(300px, calc(100vw - 20px));
+  max-height: min(75dvh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 14px 10px;
   border-radius: var(--shape-xl);
   background: var(--md-surface-container-high);
@@ -5130,6 +5116,55 @@ button.badge {
 
 .usage-popover[hidden] {
   display: none !important;
+}
+
+.usage-context-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+}
+
+.usage-context-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.usage-context-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.usage-context-count {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+.usage-context-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--shape-pill);
+  background: var(--md-surface-container-highest);
+  overflow: hidden;
+}
+
+.usage-context-bar-fill {
+  height: 100%;
+  border-radius: var(--shape-pill);
+  background: var(--md-outline);
+  transition: width 260ms var(--ease-standard);
+}
+
+.usage-context-sub {
+  font-size: 11px;
+  color: var(--md-on-surface-variant);
 }
 
 .usage-pop-head {
@@ -5261,6 +5296,7 @@ button.badge {
   height: 36px;
   padding: 0 12px;
   margin-bottom: 2px;
+  flex-shrink: 0;
   border-radius: var(--shape-pill);
   text-decoration: none;
   font-size: 13px;
@@ -5322,6 +5358,7 @@ button.badge {
 .composer-meta-model {
   height: 26px;
   padding: 0 8px;
+  outline: none;
   background: transparent;
   color: var(--md-on-surface-variant);
   font-size: 12.5px;
@@ -5335,24 +5372,35 @@ button.badge {
   color: var(--md-on-surface);
 }
 
+.composer-meta-model:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary) 55%, transparent);
+}
+
 .composer-meta-mode {
   height: 26px;
   padding: 0 8px;
   border: none;
+  outline: none;
   border-radius: var(--shape-pill);
   background: transparent;
   color: var(--md-outline);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard);
+  transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard), box-shadow 140ms var(--ease-standard);
 }
 
 .composer-meta-mode:hover,
 .composer-meta-mode.is-active {
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
+}
+
+.composer-meta-mode:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary) 55%, transparent);
 }
 
 @media (max-width: 640px) {
@@ -5381,7 +5429,7 @@ button.badge {
   .composer-secondary-tools {
     left: 0;
     right: auto;
-    min-width: 220px;
+    width: min(244px, calc(100vw - 24px));
     justify-content: flex-start;
   }
 
@@ -5399,7 +5447,7 @@ button.badge {
   }
 
   .composer-meta-model {
-    max-width: 155px;
+    max-width: 145px;
     font-size: 12px;
   }
 
@@ -5421,6 +5469,7 @@ button.badge {
     margin: 0;
     bottom: auto;
     right: auto;
+    max-height: min(68dvh, 380px);
   }
 
   .model-popover {
