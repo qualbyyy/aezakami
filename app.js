@@ -35,6 +35,7 @@
     deleteWebProjectSource,
     shouldRunWebSearch,
     getAscengatePrices,
+    filterPremiumModelIds,
     sendChat,
   } = window.QChatProviders;
   const { renderMarkdown, escapeHtml } = window.QChatMarkdown;
@@ -2828,9 +2829,12 @@
     if (isPremiumUser()) {
       const premKey = "tg:premium-exclusive";
       const premDefModel = webStatus.premiumProvider.model || "";
-      const premCached = Array.isArray(modelsCache[premKey]) ? modelsCache[premKey] : [];
-      if (premDefModel) pushEntry(premDefModel, premKey, "Премиум", false);
-      for (const mId of premCached) pushEntry(mId, premKey, "Премиум", false);
+      const rawPremCached = Array.isArray(modelsCache[premKey]) ? modelsCache[premKey] : [];
+      const premModels =
+        typeof filterPremiumModelIds === "function"
+          ? filterPremiumModelIds(rawPremCached, premDefModel)
+          : [premDefModel, ...rawPremCached].filter(Boolean);
+      for (const mId of premModels) pushEntry(mId, premKey, "Премиум", false);
     }
 
     const builtinId = webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
@@ -4036,12 +4040,8 @@
     "Anthropic",
     "OpenAI",
     "Google",
-    "xAI",
     "DeepSeek",
     "GLM",
-    "Kimi",
-    "Qwen",
-    "Xiaomi",
     "Uncensored",
   ];
   let pricesActiveVendor = "Все";
@@ -4079,7 +4079,8 @@
       });
     }
 
-    const allPrices = typeof getAscengatePrices === "function" ? getAscengatePrices() : [];
+    const allPrices =
+      typeof getAscengatePrices === "function" ? getAscengatePrices({ premiumOnly: true }) : [];
     const presentVendors = new Set(allPrices.map((p) => p.vendor));
     const vendors = PRICES_VENDOR_ORDER.filter((v) => v === "Все" || presentVendors.has(v));
     if (!vendors.includes(pricesActiveVendor)) pricesActiveVendor = "Все";

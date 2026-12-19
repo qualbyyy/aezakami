@@ -184,14 +184,68 @@
     return "Другие";
   }
 
-  function getAscengatePrices() {
-    return Object.entries(ASCENGATE_PRICES_RUB).map(([id, p]) => ({
+  const PREMIUM_HIDDEN_EXACT_MODELS = new Set([
+    "claude-opus-4-7",
+    "claude-fable-5",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-1-flash-uncensored",
+    "deepseek-v4.1-flash-free",
+  ]);
+
+  function isPremiumHiddenModel(modelId) {
+    const id = String(modelId || "").trim().toLowerCase();
+    if (!id) return true;
+    if (PREMIUM_HIDDEN_EXACT_MODELS.has(id)) return true;
+    if (/^(?:[^/]+\/)?kimi[-_.\s]/i.test(id) || id === "kimi") return true;
+    if (/^(?:[^/]+\/)?qwen/i.test(id)) return true;
+    if (/^(?:[^/]+\/)?grok/i.test(id)) return true;
+    if (/^(?:[^/]+\/)?mimo/i.test(id)) return true;
+    if (/^(?:[^/]+\/)?(gpt-image|nano-banana|kling)/i.test(id)) return true;
+    return false;
+  }
+
+  function normalizeModelDedupeKey(modelId) {
+    return String(modelId || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^[^/]+\//, "")
+      .replace(/[-_.\s]+/g, "");
+  }
+
+  function filterPremiumModelIds(ids, keepModel) {
+    const seen = new Set();
+    const out = [];
+    const all = keepModel ? [keepModel, ...(ids || [])] : ids || [];
+    for (const raw of all) {
+      const id = String(raw || "").trim();
+      if (!id) continue;
+      const isExplicitDefault = Boolean(keepModel && id === keepModel);
+      if (!isExplicitDefault && isPremiumHiddenModel(id)) continue;
+      const key = normalizeModelDedupeKey(id);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(id);
+    }
+    return out;
+  }
+
+  function getAscengatePrices({ premiumOnly = false } = {}) {
+    const list = Object.entries(ASCENGATE_PRICES_RUB).map(([id, p]) => ({
       id,
       vendor: getAscengateVendor(id),
       input: p.input,
       output: p.output,
       cacheRead: p.cacheRead,
     }));
+    if (!premiumOnly) return list;
+    const seen = new Set();
+    return list.filter((p) => {
+      if (isPremiumHiddenModel(p.id)) return false;
+      const key = normalizeModelDedupeKey(p.id);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   function lookupModelPriceRub(modelId) {
@@ -1646,6 +1700,7 @@
     buildWebSearchQuery,
     lookupModelPriceRub,
     getAscengatePrices,
+    filterPremiumModelIds,
     estimateTokensFromChars,
     sendChat,
   };
