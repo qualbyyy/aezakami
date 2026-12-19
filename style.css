@@ -3020,7 +3020,12 @@ input[type="search"]::-webkit-search-results-decoration {
 .mic-btn.recording {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
-  animation: dotPulse 1.1s ease-in-out infinite;
+  animation: micPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes micPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.78; }
 }
 
 /* ---------- Material 3 Expressive Motion & Lightbox ---------- */
@@ -3921,6 +3926,7 @@ button.badge {
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
   overflow: hidden;
+  pointer-events: none;
 }
 
 .voice-wave-dot {
@@ -3959,6 +3965,24 @@ button.badge {
   font-variant-numeric: tabular-nums;
   color: var(--md-on-surface-variant);
   flex-shrink: 0;
+}
+
+.composer-card.is-recording .composer-actions {
+  margin-bottom: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.composer-card.is-recording .mic-btn,
+.composer-card.is-recording .voice-cancel-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  position: relative;
+  z-index: 2;
 }
 
 .composer-card.is-recording .mic-btn {
@@ -5442,9 +5466,12 @@ button.badge {
 
   .composer-pill-row .composer-plus-btn,
   .composer-pill-row .mic-btn,
+  .composer-pill-row .voice-cancel-btn,
   .composer-pill-row .send-fab {
     width: 36px;
     height: 36px;
+    padding: 0;
+    justify-content: center;
   }
 
   .composer-pill-row .prompt-input {

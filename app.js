@@ -402,7 +402,11 @@
   let voiceMediaRecorder = null;
   let voiceAudioChunks = [];
   let isRecording = false;
+  let voiceStarting = false;
   let voiceTranscribing = false;
+  let voiceTranscribeGen = 0;
+  let voiceStopFallbackTimer = null;
+  let voiceRestartTimer = null;
   let voiceCancelRequested = false;
   let voiceStopRequested = false;
   let voiceSpeechEnergy = 0;
@@ -980,11 +984,67 @@
     });
   }
 
+  function clearVoiceTimers() {
+    if (voiceStopFallbackTimer) {
+      clearTimeout(voiceStopFallbackTimer);
+      voiceStopFallbackTimer = null;
+    }
+    if (voiceRestartTimer) {
+      clearTimeout(voiceRestartTimer);
+      voiceRestartTimer = null;
+    }
+  }
+
+  function finishVoiceSession({ cancelled = false } = {}) {
+    clearVoiceTimers();
+    voiceTranscribeGen += 1;
+    voiceTranscribing = false;
+    voiceStarting = false;
+    isRecording = false;
+    voiceMode = null;
+    voiceStopRequested = false;
+
+    const rec = recognition;
+    recognition = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        if (cancelled) rec.abort();
+        else rec.stop();
+      } catch {}
+    }
+
+    const recorder = voiceMediaRecorder;
+    voiceMediaRecorder = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state && recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {}
+      }
+    }
+    voiceAudioChunks = [];
+
+    stopVoiceVisualizer();
+    if (cancelled) {
+      voiceCancelRequested = false;
+      els.promptInput.value = voiceBeforeText;
+      autoResizeTextarea();
+      saveDraft();
+    }
+  }
+
   async function startRecorderDictation() {
+    if (voiceStarting || isRecording) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === "undefined") {
       showToast("Браузер не поддерживает запись с микрофона", "error");
       return;
     }
+    voiceStarting = true;
     voiceCancelRequested = false;
     voiceStopRequested = false;
     voiceBeforeText = els.promptInput.value;
@@ -994,6 +1054,7 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      voiceStarting = false;
       const name = err?.name || "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         showToast("Разреши доступ к микрофону в браузере", "error");
@@ -1002,6 +1063,13 @@
       } else {
         showToast("Не удалось открыть микрофон", "error");
       }
+      return;
+    }
+
+    voiceStarting = false;
+    if (voiceCancelRequested) {
+      stream.getTracks().forEach((t) => t.stop());
+      voiceCancelRequested = false;
       return;
     }
 
@@ -1036,16 +1104,19 @@
     isRecording = true;
     startVoiceVisualizer(stream);
 
-    voiceMediaRecorder.ondataavailable = (ev) => {
+    const activeRecorder = voiceMediaRecorder;
+    activeRecorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
         voiceAudioChunks.push(ev.data);
       }
     };
 
-    voiceMediaRecorder.onstop = async () => {
+    activeRecorder.onstop = async () => {
+      if (voiceMediaRecorder !== activeRecorder) return;
+      clearVoiceTimers();
       const cancelled = voiceCancelRequested;
       const chunks = voiceAudioChunks.slice();
-      const recordedMime = voiceMediaRecorder?.mimeType || mimeType || "audio/webm";
+      const recordedMime = activeRecorder.mimeType || mimeType || "audio/webm";
       voiceAudioChunks = [];
       voiceMediaRecorder = null;
       isRecording = false;
@@ -1080,6 +1151,7 @@
         return;
       }
 
+      const myGen = ++voiceTranscribeGen;
       voiceTranscribing = true;
       els.voiceWaveTimer.textContent = "…";
       try {
@@ -1089,6 +1161,7 @@
           audioBase64,
           mimeType: recordedMime,
         });
+        if (myGen !== voiceTranscribeGen) return;
         if (text) {
           els.promptInput.value = baseText + text;
           autoResizeTextarea();
@@ -1098,14 +1171,22 @@
           showToast("Речь не распознана", "error");
         }
       } catch (err) {
+        if (myGen !== voiceTranscribeGen) return;
         showToast(err?.message || "Ошибка расшифровки голоса", "error");
       } finally {
-        voiceTranscribing = false;
-        stopVoiceVisualizer();
+        if (myGen === voiceTranscribeGen) {
+          voiceTranscribing = false;
+          stopVoiceVisualizer();
+        }
       }
     };
 
-    voiceMediaRecorder.start(250);
+    try {
+      activeRecorder.start(250);
+    } catch {
+      finishVoiceSession({ cancelled: true });
+      showToast("Не удалось начать запись аудио", "error");
+    }
   }
 
   function startSpeechDictation() {
@@ -1113,6 +1194,7 @@
     if (!SpeechRec) return false;
 
     const isMobileUa = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    clearVoiceTimers();
     voiceCancelRequested = false;
     voiceStopRequested = false;
     voiceBeforeText = els.promptInput.value;
@@ -1133,6 +1215,7 @@
     startVoiceVisualizer(null);
 
     rec.onresult = (event) => {
+      if (recognition !== rec) return;
       hadResultThisTurn = true;
       voiceSpeechEnergy = 1;
       let interimChunk = "";
@@ -1156,6 +1239,7 @@
     };
 
     rec.onerror = (e) => {
+      if (recognition !== rec) return;
       const code = e?.error || "";
       if (code === "aborted" || code === "no-speech") return;
       if (code === "not-allowed" || code === "permission-denied") {
@@ -1184,48 +1268,38 @@
     };
 
     rec.onend = () => {
+      if (recognition !== rec) return;
+      clearVoiceTimers();
       if (fallbackTriggered) {
-        recognition = null;
-        isRecording = false;
-        voiceMode = null;
-        stopVoiceVisualizer();
+        finishVoiceSession({ cancelled: false });
         startRecorderDictation();
         return;
       }
       if (voiceCancelRequested) {
-        recognition = null;
-        isRecording = false;
-        voiceMode = null;
-        stopVoiceVisualizer();
-        els.promptInput.value = voiceBeforeText;
-        autoResizeTextarea();
-        saveDraft();
-        voiceCancelRequested = false;
+        finishVoiceSession({ cancelled: true });
         return;
       }
       if (isMobileUa && isRecording && !voiceStopRequested && hadResultThisTurn) {
         hadResultThisTurn = false;
-        try {
-          rec.start();
-          return;
-        } catch {
-          // Если браузер не дал перезапустить — завершаем корректно
-        }
+        voiceRestartTimer = setTimeout(() => {
+          voiceRestartTimer = null;
+          if (recognition !== rec || !isRecording || voiceStopRequested || voiceCancelRequested) return;
+          try {
+            rec.start();
+          } catch {
+            finishVoiceSession({ cancelled: false });
+          }
+        }, 120);
+        return;
       }
-      recognition = null;
-      isRecording = false;
-      voiceMode = null;
-      stopVoiceVisualizer();
+      finishVoiceSession({ cancelled: false });
     };
 
     try {
       rec.start();
       return true;
     } catch {
-      recognition = null;
-      isRecording = false;
-      voiceMode = null;
-      stopVoiceVisualizer();
+      finishVoiceSession({ cancelled: false });
       if (canUseServerTranscribe()) {
         startRecorderDictation();
         return true;
@@ -1236,41 +1310,61 @@
   }
 
   function cancelDictation() {
-    if (!isRecording) return;
+    if (!isRecording && !voiceStarting && !voiceTranscribing) return;
     voiceCancelRequested = true;
     voiceStopRequested = true;
-    if (voiceMode === "speech" && recognition) {
-      try {
-        recognition.abort();
-      } catch {
-        stopVoiceVisualizer();
-      }
-    } else if (voiceMode === "recorder" && voiceMediaRecorder) {
-      try {
-        voiceMediaRecorder.stop();
-      } catch {
-        stopVoiceVisualizer();
-      }
-    }
+    finishVoiceSession({ cancelled: true });
   }
 
   function toggleDictation() {
-    if (voiceTranscribing) return;
+    if (voiceTranscribing) {
+      finishVoiceSession({ cancelled: true });
+      return;
+    }
+    if (voiceStarting) {
+      voiceCancelRequested = true;
+      voiceStarting = false;
+      return;
+    }
     if (isRecording) {
       voiceCancelRequested = false;
       voiceStopRequested = true;
       if (voiceMode === "speech" && recognition) {
+        const activeRec = recognition;
         try {
-          recognition.stop();
+          activeRec.stop();
         } catch {
-          stopVoiceVisualizer();
+          finishVoiceSession({ cancelled: false });
+          return;
         }
+        // На Android Chrome / Telegram WebView onend иногда не приходит — гарантированно завершаем запись.
+        clearVoiceTimers();
+        voiceStopFallbackTimer = setTimeout(() => {
+          if (recognition === activeRec || isRecording) {
+            finishVoiceSession({ cancelled: false });
+          }
+        }, 450);
       } else if (voiceMode === "recorder" && voiceMediaRecorder) {
+        const activeRecorder = voiceMediaRecorder;
         try {
-          voiceMediaRecorder.stop();
+          if (activeRecorder.state !== "inactive") {
+            activeRecorder.stop();
+          } else {
+            finishVoiceSession({ cancelled: false });
+            return;
+          }
         } catch {
-          stopVoiceVisualizer();
+          finishVoiceSession({ cancelled: false });
+          return;
         }
+        clearVoiceTimers();
+        voiceStopFallbackTimer = setTimeout(() => {
+          if (voiceMediaRecorder === activeRecorder && isRecording) {
+            finishVoiceSession({ cancelled: false });
+          }
+        }, 650);
+      } else {
+        finishVoiceSession({ cancelled: false });
       }
       return;
     }
