@@ -578,3 +578,33 @@ details[open] > summary .agent-steps-chevron {
   color: var(--md-outline);
   opacity: 0.9;
 }
+
+.agent-step-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.agent-step-undo-btn {
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  border-radius: var(--shape-pill);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-standard), color 120ms var(--ease-standard);
+}
+
+.agent-step-undo-btn:hover:not(:disabled) {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.agent-step-undo-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}

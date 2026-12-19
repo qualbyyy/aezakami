@@ -1,8 +1,9 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,13 +12,58 @@ const MAX_READ_BYTES: usize = 40_000;
 const MAX_READ_LINES: usize = 300;
 const MAX_DIR_ENTRIES: usize = 120;
 const MAX_CMD_BYTES: usize = 16_000;
-const CMD_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_CMD_TIMEOUT_SECS: u64 = 30;
+const MAX_CMD_TIMEOUT_SECS: u64 = 120;
+const MAX_SEARCH_FILE_BYTES: u64 = 1_000_000;
+const MAX_UNDO_FILE_BYTES: u64 = 5_000_000;
+const MAX_UNDO_ENTRIES: usize = 40;
+const MAX_RULES_BYTES: usize = 6_000;
 
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "build", ".wrangler", "__pycache__"];
+
+enum UndoAction {
+    Write {
+        abs_path: PathBuf,
+        prev_bytes: Option<Vec<u8>>,
+    },
+    Move {
+        from_abs: PathBuf,
+        to_abs: PathBuf,
+    },
+    Delete {
+        abs_path: PathBuf,
+        prev_bytes: Vec<u8>,
+    },
+}
+
+struct UndoEntry {
+    id: u64,
+    label: String,
+    action: UndoAction,
+}
 
 #[derive(Default)]
 struct AppState {
     workspace_root: Arc<Mutex<Option<PathBuf>>>,
+    undo_stack: Arc<Mutex<Vec<UndoEntry>>>,
+    next_undo_id: Arc<AtomicU64>,
+}
+
+fn push_undo(
+    undo_stack: &Arc<Mutex<Vec<UndoEntry>>>,
+    next_undo_id: &Arc<AtomicU64>,
+    label: String,
+    action: UndoAction,
+) -> u64 {
+    let id = next_undo_id.fetch_add(1, Ordering::Relaxed) + 1;
+    if let Ok(mut stack) = undo_stack.lock() {
+        stack.push(UndoEntry { id, label, action });
+        if stack.len() > MAX_UNDO_ENTRIES {
+            let drop_n = stack.len() - MAX_UNDO_ENTRIES;
+            stack.drain(0..drop_n);
+        }
+    }
+    id
 }
 
 #[derive(Serialize)]
@@ -42,6 +88,54 @@ struct EditFileResult {
     created: bool,
     diff: String,
     replacements: usize,
+    snapshot_id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TextEditOp {
+    target: String,
+    replacement: String,
+}
+
+#[derive(Serialize)]
+struct SearchMatch {
+    path: String,
+    line: usize,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct SearchTextResult {
+    query: String,
+    matches: Vec<SearchMatch>,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct FindFilesResult {
+    pattern: String,
+    files: Vec<String>,
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct FileOpResult {
+    ok: bool,
+    path: String,
+    to: Option<String>,
+    snapshot_id: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct UndoResult {
+    ok: bool,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct ProjectRulesResult {
+    filename: String,
+    content: String,
 }
 
 #[derive(Serialize)]
@@ -99,7 +193,6 @@ fn normalize_relative(raw: &str) -> Result<PathBuf, String> {
                 }
             }
             Component::RootDir | Component::Prefix(_) => {
-                // Absolute path handled separately by caller
                 return Err("Ожидался путь внутри рабочей папки".to_string());
             }
         }
@@ -534,6 +627,8 @@ async fn read_file(
 
 fn edit_file_sync(
     root: PathBuf,
+    undo_stack: Arc<Mutex<Vec<UndoEntry>>>,
+    next_undo_id: Arc<AtomicU64>,
     path: String,
     target: Option<String>,
     replacement: Option<String>,
@@ -613,15 +708,29 @@ fn edit_file_sync(
         fs::create_dir_all(parent)
             .map_err(|e| format!("Не удалось создать папку для файла: {e}"))?;
     }
+    let label = rel_display(&canonical_root, &file_path);
+    let snapshot_id = if before.len() <= MAX_UNDO_FILE_BYTES as usize {
+        Some(push_undo(
+            &undo_stack,
+            &next_undo_id,
+            label.clone(),
+            UndoAction::Write {
+                abs_path: file_path.clone(),
+                prev_bytes: if existed { Some(before.as_bytes().to_vec()) } else { None },
+            },
+        ))
+    } else {
+        None
+    };
     fs::write(&file_path, &after).map_err(|e| format!("Не удалось записать файл: {e}"))?;
 
-    let label = rel_display(&canonical_root, &file_path);
     let diff = build_compact_diff(&label, &before, &after);
     Ok(EditFileResult {
         path: label,
         created: !existed,
         diff,
         replacements,
+        snapshot_id,
     })
 }
 
@@ -635,11 +744,552 @@ async fn edit_file(
     state: tauri::State<'_, AppState>,
 ) -> Result<EditFileResult, String> {
     let root = get_workspace_root(&state)?;
+    let undo_stack = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        edit_file_sync(root, path, target, replacement, content, replace_all)
+        edit_file_sync(
+            root,
+            undo_stack,
+            next_undo_id,
+            path,
+            target,
+            replacement,
+            content,
+            replace_all,
+        )
     })
     .await
     .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn multi_edit_sync(
+    root: PathBuf,
+    undo_stack: Arc<Mutex<Vec<UndoEntry>>>,
+    next_undo_id: Arc<AtomicU64>,
+    path: String,
+    edits: Vec<TextEditOp>,
+) -> Result<EditFileResult, String> {
+    if edits.is_empty() {
+        return Err("Список правок edits пуст".to_string());
+    }
+    let (canonical_root, file_path) = resolve_writable_in_workspace(&root, &path)?;
+    if !file_path.exists() || !file_path.is_file() {
+        return Err("Файл не найден для multi_edit".to_string());
+    }
+    let before = fs::read_to_string(&file_path)
+        .map_err(|e| format!("Не удалось прочитать файл для правок: {e}"))?;
+    let uses_crlf = before.contains("\r\n");
+    let eol = if uses_crlf { "\r\n" } else { "\n" };
+    let mut after = before.clone();
+    let mut total_replacements = 0usize;
+
+    for (idx, op) in edits.iter().enumerate() {
+        if op.target.is_empty() {
+            return Err(format!("Правка #{}: пустой target", idx + 1));
+        }
+        let direct_count = after.matches(&op.target).count();
+        if direct_count > 0 {
+            let fixed_rep = convert_eol(&op.replacement, eol);
+            after = after.replace(&op.target, &fixed_rep);
+            total_replacements += direct_count;
+        } else {
+            let normalized_after = after.replace("\r\n", "\n");
+            let normalized_target = op.target.replace("\r\n", "\n");
+            let count = normalized_after.matches(&normalized_target).count();
+            if count == 0 {
+                return Err(format!(
+                    "Правка #{}: фрагмент target не найден (изменения не применены)",
+                    idx + 1
+                ));
+            }
+            let normalized_rep = op.replacement.replace("\r\n", "\n");
+            let replaced = normalized_after.replace(&normalized_target, &normalized_rep);
+            after = if uses_crlf {
+                convert_eol(&replaced, "\r\n")
+            } else {
+                replaced
+            };
+            total_replacements += count;
+        }
+    }
+
+    let label = rel_display(&canonical_root, &file_path);
+    let snapshot_id = if before.len() <= MAX_UNDO_FILE_BYTES as usize {
+        Some(push_undo(
+            &undo_stack,
+            &next_undo_id,
+            label.clone(),
+            UndoAction::Write {
+                abs_path: file_path.clone(),
+                prev_bytes: Some(before.as_bytes().to_vec()),
+            },
+        ))
+    } else {
+        None
+    };
+
+    fs::write(&file_path, &after).map_err(|e| format!("Не удалось записать файл: {e}"))?;
+    let diff = build_compact_diff(&label, &before, &after);
+    Ok(EditFileResult {
+        path: label,
+        created: false,
+        diff,
+        replacements: total_replacements,
+        snapshot_id,
+    })
+}
+
+#[tauri::command]
+async fn multi_edit(
+    path: String,
+    edits: Vec<TextEditOp>,
+    state: tauri::State<'_, AppState>,
+) -> Result<EditFileResult, String> {
+    let root = get_workspace_root(&state)?;
+    let undo_stack = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        multi_edit_sync(root, undo_stack, next_undo_id, path, edits)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn collect_walk_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
+    if out.len() >= max_files {
+        return;
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry_res in entries {
+        if out.len() >= max_files {
+            return;
+        }
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            collect_walk_files(root, &path, out, max_files);
+        } else if meta.is_file() && path.starts_with(root) {
+            out.push(path);
+        }
+    }
+}
+
+fn wildcard_match(pattern_lc: &str, text_lc: &str) -> bool {
+    if !pattern_lc.contains('*') && !pattern_lc.contains('?') {
+        return text_lc.contains(pattern_lc);
+    }
+    let p: Vec<char> = pattern_lc.chars().collect();
+    let t: Vec<char> = text_lc.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_idx, mut match_idx) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star_idx = Some(pi);
+            match_idx = ti;
+            pi += 1;
+        } else if let Some(si) = star_idx {
+            pi = si + 1;
+            match_idx += 1;
+            ti = match_idx;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+#[tauri::command]
+async fn search_text(
+    query: String,
+    path: Option<String>,
+    max_results: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<SearchTextResult, String> {
+    let clean_query = query.trim().to_string();
+    if clean_query.is_empty() {
+        return Err("Пустой поисковый запрос".to_string());
+    }
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<SearchTextResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let start_dir = resolve_existing_in_workspace(&canonical_root, &path.unwrap_or_default())?;
+        let limit = max_results.unwrap_or(40).clamp(1, 120);
+        let query_lc = clean_query.to_lowercase();
+
+        let mut files = Vec::new();
+        if start_dir.is_file() {
+            files.push(start_dir);
+        } else {
+            collect_walk_files(&canonical_root, &start_dir, &mut files, 3000);
+        }
+
+        let mut matches = Vec::new();
+        let mut truncated = false;
+        for fp in files {
+            if matches.len() >= limit {
+                truncated = true;
+                break;
+            }
+            let meta = match fs::metadata(&fp) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.len() > MAX_SEARCH_FILE_BYTES {
+                continue;
+            }
+            let raw = match fs::read(&fp) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let text = match String::from_utf8(raw) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let rel = rel_display(&canonical_root, &fp);
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&query_lc) {
+                    let (clipped, _) = truncate_utf8(line.trim(), 240);
+                    matches.push(SearchMatch {
+                        path: rel.clone(),
+                        line: idx + 1,
+                        text: clipped,
+                    });
+                    if matches.len() >= limit {
+                        truncated = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(SearchTextResult {
+            query: clean_query,
+            matches,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn find_files(
+    pattern: String,
+    path: Option<String>,
+    max_results: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<FindFilesResult, String> {
+    let clean_pat = pattern.trim().to_string();
+    if clean_pat.is_empty() {
+        return Err("Укажи имя или маску файла (например *.pdf)".to_string());
+    }
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<FindFilesResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let start_dir = resolve_existing_in_workspace(&canonical_root, &path.unwrap_or_default())?;
+        let limit = max_results.unwrap_or(60).clamp(1, 200);
+        let pat_lc = clean_pat.to_lowercase().replace('\\', "/");
+
+        let mut all_files = Vec::new();
+        collect_walk_files(&canonical_root, &start_dir, &mut all_files, 5000);
+
+        let mut found = Vec::new();
+        let mut truncated = false;
+        for fp in all_files {
+            let rel = rel_display(&canonical_root, &fp);
+            let rel_lc = rel.to_lowercase();
+            let name_lc = fp
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if wildcard_match(&pat_lc, &rel_lc) || wildcard_match(&pat_lc, &name_lc) {
+                found.push(rel);
+                if found.len() >= limit {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+
+        Ok(FindFilesResult {
+            pattern: clean_pat,
+            files: found,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn move_file(
+    from: String,
+    to: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<FileOpResult, String> {
+    let root = get_workspace_root(&state)?;
+    let undo_stack = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<FileOpResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let from_abs = resolve_existing_in_workspace(&canonical_root, &from)?;
+        if from_abs == canonical_root {
+            return Err("Нельзя переместить корневую рабочую папку".to_string());
+        }
+        let (_, to_abs) = resolve_writable_in_workspace(&canonical_root, &to)?;
+        if to_abs.exists() {
+            return Err("Целевой путь уже существует".to_string());
+        }
+        if let Some(parent) = to_abs.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Не удалось создать папку назначения: {e}"))?;
+        }
+        let from_rel = rel_display(&canonical_root, &from_abs);
+        let to_rel = rel_display(&canonical_root, &to_abs);
+        fs::rename(&from_abs, &to_abs)
+            .map_err(|e| format!("Не удалось переместить файл: {e}"))?;
+        let snapshot_id = Some(push_undo(
+            &undo_stack,
+            &next_undo_id,
+            format!("{from_rel} → {to_rel}"),
+            UndoAction::Move { from_abs, to_abs },
+        ));
+        Ok(FileOpResult {
+            ok: true,
+            path: from_rel,
+            to: Some(to_rel),
+            snapshot_id,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_file(path: String, state: tauri::State<'_, AppState>) -> Result<FileOpResult, String> {
+    let root = get_workspace_root(&state)?;
+    let undo_stack = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<FileOpResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target = resolve_existing_in_workspace(&canonical_root, &path)?;
+        if !target.is_file() {
+            return Err("Удалять можно только отдельные файлы (не папки)".to_string());
+        }
+        let rel = rel_display(&canonical_root, &target);
+        let meta = fs::metadata(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        let snapshot_id = if meta.len() <= MAX_UNDO_FILE_BYTES {
+            fs::read(&target).ok().map(|prev_bytes| {
+                push_undo(
+                    &undo_stack,
+                    &next_undo_id,
+                    rel.clone(),
+                    UndoAction::Delete {
+                        abs_path: target.clone(),
+                        prev_bytes,
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        fs::remove_file(&target).map_err(|e| format!("Не удалось удалить файл: {e}"))?;
+        Ok(FileOpResult {
+            ok: true,
+            path: rel,
+            to: None,
+            snapshot_id,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn undo_snapshot(id: u64, state: tauri::State<'_, AppState>) -> Result<UndoResult, String> {
+    let undo_stack = state.undo_stack.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<UndoResult, String> {
+        let entry = {
+            let mut stack = undo_stack
+                .lock()
+                .map_err(|_| "Не удалось получить историю откатов".to_string())?;
+            let pos = stack
+                .iter()
+                .position(|e| e.id == id)
+                .ok_or_else(|| "Снимок для отката не найден или уже применён".to_string())?;
+            stack.remove(pos)
+        };
+
+        match entry.action {
+            UndoAction::Write {
+                abs_path,
+                prev_bytes,
+            } => {
+                if let Some(bytes) = prev_bytes {
+                    if let Some(parent) = abs_path.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("Не удалось создать папку для отката: {e}"))?;
+                    }
+                    fs::write(&abs_path, bytes)
+                        .map_err(|e| format!("Не удалось восстановить файл: {e}"))?;
+                } else if abs_path.exists() {
+                    fs::remove_file(&abs_path)
+                        .map_err(|e| format!("Не удалось удалить созданный файл: {e}"))?;
+                }
+            }
+            UndoAction::Move { from_abs, to_abs } => {
+                if !to_abs.exists() {
+                    return Err("Файл уже перемещён или удалён".to_string());
+                }
+                if let Some(parent) = from_abs.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Не удалось создать исходную папку: {e}"))?;
+                }
+                fs::rename(&to_abs, &from_abs)
+                    .map_err(|e| format!("Не удалось вернуть файл на место: {e}"))?;
+            }
+            UndoAction::Delete {
+                abs_path,
+                prev_bytes,
+            } => {
+                if let Some(parent) = abs_path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Не удалось создать папку для восстановления: {e}"))?;
+                }
+                fs::write(&abs_path, prev_bytes)
+                    .map_err(|e| format!("Не удалось восстановить удалённый файл: {e}"))?;
+            }
+        }
+
+        Ok(UndoResult {
+            ok: true,
+            label: entry.label,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn read_project_rules(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<ProjectRulesResult>, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<ProjectRulesResult>, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        for name in ["AGENTS.md", ".aezakami.md"] {
+            let candidate = canonical_root.join(name);
+            let Ok(canonical_candidate) = candidate.canonicalize() else {
+                continue;
+            };
+            if !canonical_candidate.starts_with(&canonical_root) || !canonical_candidate.is_file() {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(&canonical_candidate) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    let (content, _) = truncate_utf8(trimmed, MAX_RULES_BYTES);
+                    return Ok(Some(ProjectRulesResult {
+                        filename: name.to_string(),
+                        content,
+                    }));
+                }
+            }
+        }
+        Ok(None)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn git_info(
+    action: String,
+    full: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<RunCommandResult, String> {
+    let root = get_workspace_root(&state)?;
+    let mode = action.trim().to_lowercase();
+    let args: Vec<&str> = match mode.as_str() {
+        "status" => vec!["status", "--short", "--branch"],
+        "diff" => {
+            if full.unwrap_or(false) {
+                vec!["diff"]
+            } else {
+                vec!["diff", "--stat"]
+            }
+        }
+        "log" => vec!["log", "-n", "12", "--oneline", "--decorate"],
+        _ => return Err("Допустимые действия git_info: status, diff, log".to_string()),
+    };
+    let label = format!("git {}", args.join(" "));
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let output = Command::new("git")
+            .args(&args)
+            .current_dir(&root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Не удалось запустить git: {e}"))?;
+
+        let mut combined = String::new();
+        let out_str = String::from_utf8_lossy(&output.stdout);
+        let err_str = String::from_utf8_lossy(&output.stderr);
+        if !out_str.trim().is_empty() {
+            combined.push_str(out_str.trim_end());
+        }
+        if !err_str.trim().is_empty() {
+            if !combined.is_empty() {
+                combined.push_str("\n\n[stderr]\n");
+            }
+            combined.push_str(err_str.trim_end());
+        }
+        let (text, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
+        Ok(RunCommandResult {
+            command: label,
+            exit_code: output.status.code(),
+            timed_out: false,
+            output: text,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка выполнения git: {e}"))?
 }
 
 fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Vec<u8>>) {
@@ -715,11 +1365,19 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
 }
 
 #[tauri::command]
-async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Result<RunCommandResult, String> {
+async fn run_command(
+    command: String,
+    timeout_secs: Option<u64>,
+    state: tauri::State<'_, AppState>,
+) -> Result<RunCommandResult, String> {
     let cmd_str = command.trim().to_string();
     if cmd_str.is_empty() {
         return Err("Пустая команда".to_string());
     }
+    let effective_timeout_secs = timeout_secs
+        .unwrap_or(DEFAULT_CMD_TIMEOUT_SECS)
+        .clamp(5, MAX_CMD_TIMEOUT_SECS);
+    let cmd_timeout = Duration::from_secs(effective_timeout_secs);
     let root = get_workspace_root(&state)?;
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -742,7 +1400,7 @@ async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Resu
             match child.try_wait() {
                 Ok(Some(status)) => break status.code(),
                 Ok(None) => {
-                    if start.elapsed() >= CMD_TIMEOUT {
+                    if start.elapsed() >= cmd_timeout {
                         timed_out = true;
                         kill_process_tree(&mut child);
                         break None;
@@ -750,8 +1408,7 @@ async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Resu
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_tree(&mut child);
                     return Err(format!("Ошибка ожидания команды: {e}"));
                 }
             }
@@ -778,7 +1435,9 @@ async fn run_command(command: String, state: tauri::State<'_, AppState>) -> Resu
             if !combined.is_empty() {
                 combined.push('\n');
             }
-            combined.push_str("[Таймаут: команда остановлена через 30 сек]");
+            combined.push_str(&format!(
+                "[Таймаут: команда остановлена через {effective_timeout_secs} сек]"
+            ));
         }
 
         let (output, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
@@ -805,6 +1464,14 @@ pub fn run() {
             list_dir,
             read_file,
             edit_file,
+            multi_edit,
+            search_text,
+            find_files,
+            move_file,
+            delete_file,
+            undo_snapshot,
+            read_project_rules,
+            git_info,
             run_command,
         ])
         .run(tauri::generate_context!())

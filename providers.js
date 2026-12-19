@@ -1021,6 +1021,16 @@
   function readQuotaHeaders(headers) {
     const parseNum = (raw) => (raw == null || raw === "" ? undefined : Number(raw));
     const tier = headers.get("X-QChat-Tier");
+    const isPremium = headers.get("X-QChat-Premium") === "1";
+    const unlimited = headers.get("X-QChat-Unlimited") === "1";
+    if (isPremium || unlimited) {
+      return {
+        tier: "premium",
+        isPro: true,
+        isPremium: true,
+        unlimited: true,
+      };
+    }
     const dayUsed = parseNum(headers.get("X-QChat-Day-Used"));
     const dayLimit = parseNum(headers.get("X-QChat-Day-Limit"));
     const rpmLimit = parseNum(headers.get("X-QChat-Rpm-Limit"));

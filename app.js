@@ -547,6 +547,14 @@
     return String(providerId || "").startsWith("tg:");
   }
 
+  function isPremiumProviderMode(providerId = settings.providerId) {
+    return String(providerId || "") === "tg:premium-exclusive";
+  }
+
+  function isPremiumUser() {
+    return Boolean(webStatus?.isPremium && webStatus?.premiumProvider);
+  }
+
   function isCloudAccountLinked() {
     return Boolean(webStatus?.linked && (settings.webAccessToken || isTelegramMiniApp()));
   }
@@ -1927,7 +1935,8 @@
     const chat = getActiveChat();
     const hasMessages = Boolean(chat && chat.messages.length > 0);
 
-    const isPlus = Boolean(webStatus?.isPro);
+    const isPremium = isPremiumUser();
+    const isPlus = Boolean(webStatus?.isPro) || isPremium;
     const isLinked = Boolean(webStatus?.linked);
     const dayUsed = Number(webStatus?.quota?.dayUsed ?? 0);
     const dayLimit = Number(webStatus?.quota?.dailyLimit ?? (isPlus ? 300 : isLinked ? 50 : 25));
@@ -1936,7 +1945,8 @@
         ? webStatus.username || (webStatus.telegramId ? `ID ${webStatus.telegramId}` : "")
         : "";
 
-    els.sidebarTariffPill.classList.toggle("is-plus", isPlus);
+    els.sidebarTariffPill.classList.toggle("is-plus", isPlus && !isPremium);
+    els.sidebarTariffPill.classList.toggle("is-premium", isPremium);
     const avatarEl = els.sidebarTariffPill.querySelector(".sidebar-account-avatar");
     if (avatarEl) {
       const ch = (syncedNick.replace(/^@/, "") || "A").charAt(0).toUpperCase();
@@ -1944,9 +1954,9 @@
     }
     if (syncedNick) {
       els.sidebarTariffLabel.textContent = syncedNick;
-      els.sidebarTariffQuota.textContent = isPlus ? "Plus" : "Стандарт";
+      els.sidebarTariffQuota.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
     } else {
-      els.sidebarTariffLabel.textContent = isPlus ? "Plus" : "Стандарт";
+      els.sidebarTariffLabel.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
       els.sidebarTariffQuota.textContent = "";
     }
 
@@ -1990,10 +2000,22 @@
       els.topChatTitle.hidden = true;
     }
 
+    const isPremSelected = isPremiumProviderMode() || (isPremium && builtin);
     els.modelDot.classList.toggle("ready", ready);
+    els.modelDot.classList.toggle("is-premium", isPremSelected);
+    if (els.modelPillBtn) {
+      els.modelPillBtn.classList.toggle("is-premium", isPremSelected);
+    }
     els.setupBanner.hidden = ready;
 
-    if (builtin) {
+    if (isPremSelected) {
+      const activePremModel =
+        (isPremiumProviderMode() ? settings.model : "") ||
+        webStatus?.premiumProvider?.model ||
+        settings.model;
+      els.modelPillText.textContent =
+        formatModelName(activePremModel) || "Премиум";
+    } else if (builtin) {
       els.modelPillText.textContent = "Встроенная";
     } else if (ready) {
       els.modelPillText.textContent =
@@ -2035,7 +2057,8 @@
   }
 
   function renderTariffUI() {
-    const isPlus = Boolean(webStatus?.isPro);
+    const isPremium = isPremiumUser();
+    const isPlus = Boolean(webStatus?.isPro) || isPremium;
     const linked = Boolean(webStatus?.linked);
     const quota = webStatus?.quota || {
       rpmLimit: isPlus ? 20 : 5,
@@ -2045,12 +2068,15 @@
       imageDayUsed: 0,
     };
 
-    els.tariffPlanBadge.textContent = isPlus ? "Plus" : "Стандарт";
-    els.tariffPlanBadge.classList.toggle("is-plus", isPlus);
+    els.tariffPlanBadge.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
+    els.tariffPlanBadge.classList.toggle("is-plus", isPlus && !isPremium);
+    els.tariffPlanBadge.classList.toggle("is-premium", isPremium);
 
-    const modelName = "Встроенная";
+    const modelName = isPremium ? "Эксклюзивный ключ" : "Встроенная";
     const nickPart = webStatus?.username || (webStatus?.telegramId ? `TG ${webStatus.telegramId}` : "");
-    if (isPlus) {
+    if (isPremium) {
+      els.tariffPlanMeta.textContent = nickPart ? `${nickPart} · безлимит` : "Личный ключ · безлимит";
+    } else if (isPlus) {
       const until = webStatus?.proUntil
         ? `до ${new Date(webStatus.proUntil).toLocaleDateString("ru-RU")}`
         : "навсегда";
@@ -2073,11 +2099,19 @@
         ? Math.min(100, Math.round((quota.imageDayUsed / quota.imageDailyLimit) * 100))
         : 0;
 
-    els.quotaDayText.textContent = `${quota.dayUsed} / ${quota.dailyLimit}`;
-    els.quotaDayFill.style.width = `${dayPct}%`;
-    els.quotaImgText.textContent = `${quota.imageDayUsed} / ${quota.imageDailyLimit}`;
-    els.quotaImgFill.style.width = `${imgPct}%`;
-    els.quotaRpmText.textContent = `${quota.rpmLimit} / мин`;
+    if (isPremium || quota.unlimited) {
+      els.quotaDayText.textContent = "Безлимит";
+      els.quotaDayFill.style.width = "100%";
+      els.quotaImgText.textContent = "Безлимит";
+      els.quotaImgFill.style.width = "100%";
+      els.quotaRpmText.textContent = "∞ / мин";
+    } else {
+      els.quotaDayText.textContent = `${quota.dayUsed} / ${quota.dailyLimit}`;
+      els.quotaDayFill.style.width = `${dayPct}%`;
+      els.quotaImgText.textContent = `${quota.imageDayUsed} / ${quota.imageDailyLimit}`;
+      els.quotaImgFill.style.width = `${imgPct}%`;
+      els.quotaRpmText.textContent = `${quota.rpmLimit} / мин`;
+    }
 
     els.useBuiltinBtn.hidden = isBuiltinMode();
     els.tariffPlusBanner.hidden = isPlus;
@@ -2590,6 +2624,15 @@
       });
     };
 
+    // Отдельная скрытая категория «Премиум» (показывается ТОЛЬКО пользователям с выданным ключом)
+    if (isPremiumUser()) {
+      const premKey = "tg:premium-exclusive";
+      const premDefModel = webStatus.premiumProvider.model || "";
+      const premCached = Array.isArray(modelsCache[premKey]) ? modelsCache[premKey] : [];
+      if (premDefModel) pushEntry(premDefModel, premKey, "Премиум", false);
+      for (const mId of premCached) pushEntry(mId, premKey, "Премиум", false);
+    }
+
     const builtinId = webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
     pushEntry(builtinId, "qualby_builtin", "Встроенная", true, "Встроенная");
 
@@ -2689,10 +2732,11 @@
 
     let lastGroup = "";
     for (const entry of filtered) {
+      const isPremEntry = entry.providerId === "tg:premium-exclusive";
       if (entry.group !== lastGroup) {
         lastGroup = entry.group;
         const sec = document.createElement("div");
-        sec.className = "model-popover-section";
+        sec.className = `model-popover-section${isPremEntry ? " is-premium" : ""}`;
         sec.textContent = entry.group;
         els.modelPopoverList.appendChild(sec);
       }
@@ -2701,7 +2745,7 @@
         (!entry.isBuiltin && settings.providerId === entry.providerId && settings.model === entry.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `model-popover-item${isActive ? " active" : ""}`;
+      btn.className = `model-popover-item${isPremEntry ? " is-premium" : ""}${isActive ? " active" : ""}`;
       btn.title = entry.id;
       btn.innerHTML = `<span>${escapeHtml(entry.label)}</span>${isActive ? "<span>✓</span>" : ""}`;
       btn.addEventListener("click", () => applyModelSelection(entry));
@@ -2729,6 +2773,18 @@
   async function refreshAllModelsLists() {
     const runtime = getRuntimeSettings();
     let totalLoaded = 0;
+
+    if (isPremiumUser() && (settings.webAccessToken || isTelegramMiniApp())) {
+      try {
+        const premList = await fetchWebSyncedModels(runtime, "premium-exclusive");
+        if (premList.length > 0) {
+          saveModelsCache("tg:premium-exclusive", premList);
+          totalLoaded += premList.length;
+        }
+      } catch {
+        // игнорируем
+      }
+    }
 
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
     if (syncedProviders.length > 0 && (settings.webAccessToken || isTelegramMiniApp())) {
@@ -2821,7 +2877,9 @@
     renderModelPopoverList();
     positionPopoverToAnchor(els.modelPopover, anchorEl || els.modelPillBtn, "end");
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
-    const needsFetch = syncedProviders.some((p) => !Array.isArray(modelsCache[`tg:${p.id}`]));
+    const needsFetch =
+      syncedProviders.some((p) => !Array.isArray(modelsCache[`tg:${p.id}`])) ||
+      (isPremiumUser() && !Array.isArray(modelsCache["tg:premium-exclusive"]));
     if (needsFetch) {
       refreshAllModelsLists()
         .then(() => {
@@ -3792,6 +3850,13 @@
       opt.value = builtinPreset.id;
       opt.textContent = builtinPreset.label;
       els.providerSelect.appendChild(opt);
+    }
+
+    if (isPremiumUser()) {
+      const premOpt = document.createElement("option");
+      premOpt.value = "tg:premium-exclusive";
+      premOpt.textContent = "Премиум (эксклюзивный ключ)";
+      els.providerSelect.appendChild(premOpt);
     }
 
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];

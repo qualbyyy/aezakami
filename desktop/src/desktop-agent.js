@@ -1,6 +1,6 @@
 /* ============================================================
    desktop-agent.js — AezakamiAI Desktop (Tauri v2)
-   Подключается между providers.js и app.js без форка bio/chat/.
+   Подключается между providers.js и app.js без форка qualbyyy/aezakami.
    ============================================================ */
 (function () {
   "use strict";
@@ -10,7 +10,21 @@
 
   const STORAGE_WORKSPACE = "qchat_desktop_workspace_v1";
   const STORAGE_TRUST = "qchat_desktop_trust_v1";
-  const MAX_AGENT_ROUNDS = 12;
+  const MAX_AGENT_ROUNDS_STANDARD = 12;
+  const MAX_AGENT_ROUNDS_EXTENDED = 30;
+  const CMD_TIMEOUT_STANDARD = 30;
+  const CMD_TIMEOUT_EXTENDED = 120;
+  let lastServerExtended = false;
+
+  function createAbortError() {
+    try {
+      return new DOMException("Остановлено", "AbortError");
+    } catch {
+      const err = new Error("Остановлено");
+      err.name = "AbortError";
+      return err;
+    }
+  }
 
   const TRUST_MODES = [
     {
@@ -30,7 +44,7 @@
     },
   ];
 
-  const TOOL_DEFS_OPENAI = [
+  const TOOL_DEFS_BASE = [
     {
       type: "function",
       function: {
@@ -63,6 +77,38 @@
     {
       type: "function",
       function: {
+        name: "search_text",
+        description: "Быстрый поиск текста по файлам внутри рабочей папки (без учёта регистра).",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Искомая подстрока." },
+            path: { type: "string", description: "Подпапка для поиска (необязательно)." },
+            max_results: { type: "number", description: "Максимум совпадений (по умолчанию 40)." },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "find_files",
+        description: "Поиск файлов по имени или маске (например *.ts, *.pdf, config).",
+        parameters: {
+          type: "object",
+          properties: {
+            pattern: { type: "string", description: "Маска или часть имени файла." },
+            path: { type: "string", description: "Подпапка для поиска (необязательно)." },
+            max_results: { type: "number", description: "Максимум результатов (по умолчанию 60)." },
+          },
+          required: ["pattern"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "edit_file",
         description:
           "Изменить существующий файл (target + replacement) или создать/перезаписать файл (content) внутри рабочей папки.",
@@ -85,18 +131,107 @@
     {
       type: "function",
       function: {
+        name: "move_file",
+        description: "Переместить или переименовать файл/папку внутри рабочей папки.",
+        parameters: {
+          type: "object",
+          properties: {
+            from: { type: "string", description: "Текущий относительный путь." },
+            to: { type: "string", description: "Новый относительный путь." },
+          },
+          required: ["from", "to"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "delete_file",
+        description: "Удалить один файл внутри рабочей папки (с возможностью отката).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Относительный путь к файлу." },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "git_status",
+        description: "Показать статус git (git status --short --branch).",
+        parameters: { type: "object", properties: {} },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "git_diff",
+        description: "Показать изменения git (stat или полный diff).",
+        parameters: {
+          type: "object",
+          properties: {
+            full: { type: "boolean", description: "true — полный diff вместо --stat." },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "git_log",
+        description: "Показать последние 12 коммитов git.",
+        parameters: { type: "object", properties: {} },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "run_command",
-        description: "Выполнить shell-команду внутри рабочей папки (таймаут 30 сек).",
+        description: "Выполнить shell-команду внутри рабочей папки.",
         parameters: {
           type: "object",
           properties: {
             command: { type: "string", description: "Точная команда для запуска." },
+            timeout_secs: { type: "number", description: "Таймаут в секундах (необязательно)." },
           },
           required: ["command"],
         },
       },
     },
   ];
+
+  const TOOL_DEF_MULTI_EDIT = {
+    type: "function",
+    function: {
+      name: "multi_edit",
+      description: "Атомарно применить несколько замен target -> replacement в одном файле за один шаг.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Относительный путь к файлу." },
+          edits: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                target: { type: "string" },
+                replacement: { type: "string" },
+              },
+              required: ["target", "replacement"],
+            },
+          },
+        },
+        required: ["path", "edits"],
+      },
+    },
+  };
+
+  function getToolDefs(isExtended) {
+    return isExtended ? [...TOOL_DEFS_BASE, TOOL_DEF_MULTI_EDIT] : TOOL_DEFS_BASE;
+  }
 
   let workspace = null; // { path, name }
   let trustMode = localStorage.getItem(STORAGE_TRUST) || "ask";
@@ -218,7 +353,34 @@
       head.className = "agent-step-head";
       head.innerHTML =
         `<span class="agent-step-label">${step.desc ? `<span>${escHtml(step.desc)}:</span>` : ""}<span class="agent-step-target">${escHtml(step.target)}</span></span>` +
-        `<span class="agent-step-status ${statusCls}">${statusText}</span>`;
+        `<span class="agent-step-actions"></span>`;
+      const actionsWrap = head.querySelector(".agent-step-actions");
+      if (step.snapshotId && actionsWrap) {
+        const undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "agent-step-undo-btn";
+        undoBtn.textContent = step.undone ? "Откачено" : "Откатить";
+        undoBtn.disabled = Boolean(step.undone);
+        undoBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          undoBtn.disabled = true;
+          undoBtn.textContent = "Откат…";
+          try {
+            await invoke("undo_snapshot", { id: step.snapshotId });
+            step.undone = true;
+            undoBtn.textContent = "Откачено";
+          } catch (err) {
+            undoBtn.disabled = false;
+            undoBtn.textContent = "Ошибка";
+            undoBtn.title = typeof err === "string" ? err : err?.message || "Не удалось откатить";
+          }
+        });
+        actionsWrap.appendChild(undoBtn);
+      }
+      const badge = document.createElement("span");
+      badge.className = `agent-step-status ${statusCls}`;
+      badge.textContent = statusText;
+      if (actionsWrap) actionsWrap.appendChild(badge);
       card.appendChild(head);
 
       if (step.detail) {
@@ -325,18 +487,30 @@
     });
   }
 
-  function buildAgentSystemPrompt(baseSystem, ws) {
+  function buildAgentSystemPrompt(baseSystem, ws, isExtended = false) {
+    const toolLines = [
+      "- list_dir({ path? }) — посмотреть файлы и папки",
+      "- read_file({ path, start_line?, end_line? }) — прочитать текстовый файл UTF-8",
+      "- search_text({ query, path?, max_results? }) — быстрый поиск текста по проекту",
+      "- find_files({ pattern, path?, max_results? }) — поиск файлов по имени или маске (*.pdf, *.ts)",
+      "- edit_file({ path, target?, replacement?, content?, replace_all? }) — точечно изменить или создать файл (по умолчанию заменяется одно вхождение, для всех — replace_all: true)",
+      ...(isExtended
+        ? ["- multi_edit({ path, edits: [{ target, replacement }] }) — атомарно применить несколько замен в файле"]
+        : []),
+      "- move_file({ from, to }) — переместить или переименовать файл/папку",
+      "- delete_file({ path }) — удалить файл (с возможностью отката)",
+      "- git_status() / git_diff({ full? }) / git_log() — проверка состояния git",
+      `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"}; команда выполняется с правами пользователя, не в песочнице)`,
+    ];
     const agentBlock = [
       `## Режим автономного агента (рабочая папка: ${ws.name})`,
       `Путь: ${ws.path}`,
       "У тебя ЕСТЬ реальный доступ к выбранной папке. Никогда не говори, что доступа нет.",
       "Инструменты:",
-      "- list_dir({ path? }) — посмотреть файлы и папки",
-      "- read_file({ path, start_line?, end_line? }) — прочитать текстовый файл UTF-8",
-      "- edit_file({ path, target?, replacement?, content?, replace_all? }) — точечно изменить или создать файл (по умолчанию заменяется одно вхождение, для всех — replace_all: true)",
-      "- run_command({ command }) — выполнить shell-команду внутри папки (таймаут 30 сек; команда выполняется с правами пользователя, не в песочнице)",
+      ...toolLines,
       "Правила поведения агента:",
-      "- Действуй сам и сразу: на просьбы вроде «поищи документы», «сделай отчёт», «найди баг», «разбери проект» ПЕРВЫМ шагом вызывай list_dir (не задавай уточняющих вопросов, пока не посмотрел содержимое папки!).",
+      "- Сначала используй быстрые search_text / find_files / git_status вместо громоздких shell-команд.",
+      "- Действуй сам и сразу: на просьбы вроде «поищи документы», «сделай отчёт», «найди баг», «разбери проект» сразу вызывай инструменты (не задавай уточняющих вопросов, пока не посмотрел содержимое папки!).",
       "- Не переспрашивай про формат, тему, объём или «где искать» — выбирай разумный дефолт сам (короткая структура, факты по файлам, выводы; минимальная правка + проверка).",
       "- Уточняй максимум 1 короткий вопрос, только если без ответа реально нельзя продолжить.",
       "- Для бинарных файлов (.docx/.pdf/.xlsx/.odt) не останавливайся на ошибке UTF-8 в read_file: попробуй run_command (pdftotext, python3, unzip -p) либо честно перечисли, какие файлы нашёл и какие не прочитались.",
@@ -701,7 +875,9 @@
     return text;
   }
 
-  async function executeTool(name, args, steps, signal) {
+  async function executeTool(name, args, steps, signal, opts = {}) {
+    const isExtended = Boolean(opts.isExtended);
+    const maxTimeoutSecs = isExtended ? CMD_TIMEOUT_EXTENDED : CMD_TIMEOUT_STANDARD;
     try {
       if (signal?.aborted) throw createAbortError();
       if (name === "list_dir") {
@@ -713,6 +889,43 @@
           .join("\n");
         steps.push({ kind: "read", desc: "Список файлов", target: rel || ".", detail: preview || "(пустая папка)" });
         return JSON.stringify(entries);
+      }
+
+      if (name === "search_text") {
+        const query = String(args?.query || "").trim();
+        const rel = typeof args?.path === "string" ? args.path : "";
+        setLiveStepStatus(`Ищу «${query}»`);
+        const res = await invoke("search_text", {
+          query,
+          path: rel || null,
+          maxResults: parsePositiveLine(args?.max_results),
+        });
+        const preview = res.matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n");
+        steps.push({
+          kind: "read",
+          desc: "Поиск",
+          target: query,
+          detail: preview || "(совпадений не найдено)",
+        });
+        return JSON.stringify(res);
+      }
+
+      if (name === "find_files") {
+        const pattern = String(args?.pattern || "").trim();
+        const rel = typeof args?.path === "string" ? args.path : "";
+        setLiveStepStatus(`Ищу файлы: ${pattern}`);
+        const res = await invoke("find_files", {
+          pattern,
+          path: rel || null,
+          maxResults: parsePositiveLine(args?.max_results),
+        });
+        steps.push({
+          kind: "read",
+          desc: "Файлы",
+          target: pattern,
+          detail: res.files.join("\n") || "(ничего не найдено)",
+        });
+        return JSON.stringify(res);
       }
 
       if (name === "read_file") {
@@ -773,6 +986,7 @@
           target: res.path,
           detail: res.diff,
           isDiff: true,
+          snapshotId: res.snapshot_id || null,
         });
         return JSON.stringify({
           ok: true,
@@ -782,13 +996,128 @@
         });
       }
 
+      if (name === "multi_edit") {
+        if (!isExtended) {
+          return JSON.stringify({ error: "Инструмент multi_edit недоступен в текущем режиме — используй edit_file." });
+        }
+        const filePath = String(args?.path || "").trim();
+        const edits = Array.isArray(args?.edits) ? args.edits : [];
+        if (trustMode === "ask") {
+          setLiveStepStatus(`Жду подтверждения правок: ${filePath}`);
+          const previewText = edits
+            .map((ed, i) => `#${i + 1}\n${buildEditPreviewDiff(ed?.target ?? "", ed?.replacement ?? "")}`)
+            .join("\n\n");
+          const approved = await showApprovalDialog({
+            title: `Разрешить ${edits.length} правок в файле?`,
+            subtitle: filePath,
+            previewHtml: previewText,
+            isDiff: true,
+            signal,
+          });
+          if (!approved) {
+            if (signal?.aborted) throw createAbortError();
+            steps.push({ kind: "error", desc: "Правки отклонены", target: filePath, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил изменения." });
+          }
+        }
+        setLiveStepStatus(`Пакетная правка: ${filePath}`);
+        const res = await invoke("multi_edit", { path: filePath, edits });
+        steps.push({
+          kind: "edit",
+          desc: `Правки (${edits.length})`,
+          target: res.path,
+          detail: res.diff,
+          isDiff: true,
+          snapshotId: res.snapshot_id || null,
+        });
+        return JSON.stringify({ ok: true, path: res.path, replacements: res.replacements });
+      }
+
+      if (name === "move_file") {
+        const from = String(args?.from || "").trim();
+        const to = String(args?.to || "").trim();
+        if (trustMode === "ask") {
+          setLiveStepStatus(`Жду подтверждения: ${from} → ${to}`);
+          const approved = await showApprovalDialog({
+            title: "Разрешить перемещение?",
+            subtitle: workspace?.name || "",
+            previewHtml: `${from}\n→ ${to}`,
+            isDiff: false,
+            signal,
+          });
+          if (!approved) {
+            if (signal?.aborted) throw createAbortError();
+            steps.push({ kind: "error", desc: "Отклонено", target: `${from} → ${to}`, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил перемещение." });
+          }
+        }
+        setLiveStepStatus(`Перемещаю: ${from}`);
+        const res = await invoke("move_file", { from, to });
+        steps.push({
+          kind: "edit",
+          desc: "Перемещён",
+          target: `${res.path} → ${res.to}`,
+          detail: "",
+          snapshotId: res.snapshot_id || null,
+        });
+        return JSON.stringify({ ok: true, path: res.path, to: res.to });
+      }
+
+      if (name === "delete_file") {
+        const filePath = String(args?.path || "").trim();
+        if (trustMode !== "auto_all") {
+          setLiveStepStatus(`Жду подтверждения удаления: ${filePath}`);
+          const approved = await showApprovalDialog({
+            title: "Разрешить удаление файла?",
+            subtitle: filePath,
+            previewHtml: `Будет удалён файл: ${filePath}\n(можно будет откатить кнопкой «Откатить»)`,
+            isDiff: false,
+            signal,
+          });
+          if (!approved) {
+            if (signal?.aborted) throw createAbortError();
+            steps.push({ kind: "error", desc: "Удаление отклонено", target: filePath, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил удаление." });
+          }
+        }
+        setLiveStepStatus(`Удаляю: ${filePath}`);
+        const res = await invoke("delete_file", { path: filePath });
+        steps.push({
+          kind: "edit",
+          desc: "Удалён",
+          target: res.path,
+          detail: "",
+          snapshotId: res.snapshot_id || null,
+        });
+        return JSON.stringify({ ok: true, path: res.path });
+      }
+
+      if (name === "git_status" || name === "git_diff" || name === "git_log") {
+        const action = name.slice(4);
+        const full = name === "git_diff" && args?.full === true;
+        setLiveStepStatus(`git ${action}`);
+        const res = await invoke("git_info", { action, full });
+        steps.push({
+          kind: res.exit_code && res.exit_code !== 0 ? "error" : "cmd",
+          desc: "Git",
+          target: res.command,
+          detail: res.output || "(чисто)",
+          isDiff: action === "diff" && full,
+        });
+        return JSON.stringify(res);
+      }
+
       if (name === "run_command") {
         const command = String(args?.command || "").trim();
+        const reqTimeout = Number(args?.timeout_secs);
+        const timeoutSecs = Number.isFinite(reqTimeout) && reqTimeout > 0
+          ? Math.min(maxTimeoutSecs, Math.max(5, Math.round(reqTimeout)))
+          : maxTimeoutSecs;
         if (trustMode !== "auto_all") {
           setLiveStepStatus(`Жду подтверждения: ${command}`);
           const approved = await showApprovalDialog({
             title: "Разрешить запуск команды?",
-            subtitle: `${workspace?.path || ""} · команда выполнится с правами пользователя в этой папке`,
+            subtitle: `${workspace?.path || ""} · таймаут ${timeoutSecs} сек · команда выполнится с правами пользователя в этой папке`,
             previewHtml: command,
             isDiff: false,
             signal,
@@ -801,7 +1130,7 @@
         }
 
         setLiveStepStatus(`Выполняю: ${command}`);
-        const res = await invoke("run_command", { command });
+        const res = await invoke("run_command", { command, timeoutSecs });
         const meta = res.timed_out
           ? "таймаут"
           : `код ${res.exit_code ?? "?"}`;
@@ -819,7 +1148,7 @@
     } catch (err) {
       if (err?.name === "AbortError") throw err;
       const msg = typeof err === "string" ? err : err?.message || "Ошибка инструмента";
-      steps.push({ kind: "error", desc: "Ошибка", target: String(args?.path || args?.command || name), detail: msg });
+      steps.push({ kind: "error", desc: "Ошибка", target: String(args?.path || args?.from || args?.command || name), detail: msg });
       return JSON.stringify({ error: msg });
     } finally {
       setLiveStepStatus("");
@@ -1061,9 +1390,21 @@
       headers["Authorization"] = `Bearer ${String(settings.apiKey).trim()}`;
     }
 
+    let isExtended = !isBuiltinProvider || isSyncedTg || lastServerExtended;
     let systemPrompt = isBuiltinProvider
       ? String(settings.systemPrompt || "").trim()
-      : buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace);
+      : buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace, isExtended);
+    try {
+      const rules = await invoke("read_project_rules");
+      if (rules?.content) {
+        systemPrompt = [
+          systemPrompt,
+          `## Правила проекта (${rules.filename})\n${rules.content}`,
+        ].filter(Boolean).join("\n\n");
+      }
+    } catch {
+      // не блокируем ход, если файла правил нет
+    }
 
     const searchInfo = await prepareAgentWebSearch({
       settings,
@@ -1118,7 +1459,7 @@
       if (includeTools) {
         const tools = [];
         if (searchInfo.useOpenRouterWebTool) tools.push({ type: "openrouter:web_search" });
-        if (supportsNativeTools) tools.push(...TOOL_DEFS_OPENAI);
+        if (supportsNativeTools) tools.push(...getToolDefs(isExtended));
         if (tools.length > 0) body.tools = tools;
       }
       return body;
@@ -1127,18 +1468,19 @@
     // Автоматически читаем корень выбранной папки на старте хода (чтение безопасно во всех режимах),
     // чтобы даже слабые/бесплатные модели сразу видели реальные файлы и не придумывали свои темы.
     try {
-      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal);
+      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
       attachLiveSteps(steps, activeAgentMsgId);
       apiMessages.push({
         role: "user",
-        content: `[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${initialListing.slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости read_file / edit_file / run_command), не выдумывай свои темы и не говори, что доступа нет.`,
+        content: `[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${initialListing.slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`,
       });
     } catch (err) {
       // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
       if (err?.name === "AbortError") throw err;
     }
 
-    for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
+    for (let round = 0; round < (isExtended ? MAX_AGENT_ROUNDS_EXTENDED : MAX_AGENT_ROUNDS_STANDARD); round++) {
+      const maxRounds = isExtended ? MAX_AGENT_ROUNDS_EXTENDED : MAX_AGENT_ROUNDS_STANDARD;
       const body = buildBody(apiMessages, true);
       let res = await fetchAgentResponse({
         targetUrl: endpoint,
@@ -1148,6 +1490,11 @@
         signal,
         useProxy,
       });
+
+      if (res.headers.get("X-QChat-Unlimited") === "1" || res.headers.get("X-QChat-Premium") === "1") {
+        isExtended = true;
+        lastServerExtended = true;
+      }
 
       if (!res.ok && body.reasoning_effort && res.status === 400) {
         supportsReasoningEffort = false;
@@ -1219,7 +1566,7 @@
           } catch {
             fnArgs = {};
           }
-          const resultStr = await executeTool(tc.function.name, fnArgs, steps, signal);
+          const resultStr = await executeTool(tc.function.name, fnArgs, steps, signal, { isExtended });
           attachLiveSteps(steps, activeAgentMsgId);
           apiMessages.push({
             role: "tool",
@@ -1238,7 +1585,7 @@
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
         const results = [];
         for (const xc of limitedXml) {
-          const resultStr = await executeTool(xc.name, xc.args, steps, signal);
+          const resultStr = await executeTool(xc.name, xc.args, steps, signal, { isExtended });
           attachLiveSteps(steps, activeAgentMsgId);
           results.push(`<tool_result name="${xc.name}">\n${truncateToolResult(resultStr)}\n</tool_result>`);
         }
@@ -1247,7 +1594,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && steps.length > 0 && round < MAX_AGENT_ROUNDS - 1) {
+      if (!cleanedAnswer && steps.length > 0 && round < maxRounds - 1) {
         // Tool tag was truncated/malformed; ask for a clean answer without tool calls
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
@@ -1328,11 +1675,23 @@
     lastTurnSteps = steps;
     activeAgentMsgId = getActiveAssistantMsgId();
 
-    let systemPrompt = buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace);
+    let isExtended = true;
+    let systemPrompt = buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace, isExtended);
     try {
-      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal);
+      const rules = await invoke("read_project_rules");
+      if (rules?.content) {
+        systemPrompt = [
+          systemPrompt,
+          `## Правила проекта (${rules.filename})\n${rules.content}`,
+        ].filter(Boolean).join("\n\n");
+      }
+    } catch {
+      // ignore missing rules
+    }
+    try {
+      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
       attachLiveSteps(steps, activeAgentMsgId);
-      systemPrompt += `\n\n[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${String(initialListing).slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости read_file / edit_file / run_command), не выдумывай свои темы и не говори, что доступа нет.`;
+      systemPrompt += `\n\n[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${String(initialListing).slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`;
     } catch (err) {
       // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
       if (err?.name === "AbortError") throw err;
@@ -1359,8 +1718,9 @@
     let searchQuery = "";
     let quotaUpdate = null;
     let firstRound = true;
+    const maxRounds = MAX_AGENT_ROUNDS_EXTENDED;
 
-    for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
+    for (let round = 0; round < maxRounds; round++) {
       const result = await origSendChat({
         settings: { ...settings, systemPrompt },
         messages: apiMessages,
@@ -1380,7 +1740,7 @@
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
         const results = [];
         for (const xc of limitedXml) {
-          const resultStr = await executeTool(xc.name, xc.args, steps, signal);
+          const resultStr = await executeTool(xc.name, xc.args, steps, signal, { isExtended });
           attachLiveSteps(steps, activeAgentMsgId);
           results.push(`<tool_result name="${xc.name}">\n${truncateToolResult(resultStr)}\n</tool_result>`);
         }
@@ -1389,7 +1749,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && steps.length > 0 && round < MAX_AGENT_ROUNDS - 1) {
+      if (!cleanedAnswer && steps.length > 0 && round < maxRounds - 1) {
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
         }
