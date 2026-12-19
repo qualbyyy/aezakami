@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F3">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>AezakamiAI</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="apple-touch-icon" href="favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="style.css?v=33">
+  <style>
+    .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F7F6F3;color:#18191C;font-family:"Instrument Sans","Golos Text",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
+    @media(prefers-color-scheme:dark){.app-splash{background:#111214;color:#ECEEF2}}
+    :root[data-theme="light"] .app-splash{background:#F7F6F3;color:#18191C}
+    :root[data-theme="dark"] .app-splash{background:#111214;color:#ECEEF2}
+    .app-splash.is-hidden{opacity:0;transform:scale(1.025);pointer-events:none}
+    .app-splash-badge{position:relative;width:64px;height:64px;display:flex;align-items:center;justify-content:center;color:#1D4ED8}
+    .app-splash-shape{position:absolute;inset:0;width:100%;height:100%;fill:#DBEAFE}
+    @media(prefers-color-scheme:dark){.app-splash-shape{fill:#14365C}.app-splash-badge{color:#60A5FA}}
+    :root[data-theme="light"] .app-splash-shape{fill:#DBEAFE}:root[data-theme="light"] .app-splash-badge{color:#1D4ED8}
+    :root[data-theme="dark"] .app-splash-shape{fill:#14365C}:root[data-theme="dark"] .app-splash-badge{color:#60A5FA}
+    .app-splash-spark{position:relative;width:28px;height:28px}
+    .app-splash-title{font-size:22px;font-weight:700;letter-spacing:-.025em;line-height:1}
+    .app-splash-spinner{width:24px;height:24px;border-radius:50%;border:2.5px solid color-mix(in srgb,currentColor 16%,transparent);border-top-color:#1D4ED8;animation:appSplashSpin 780ms linear infinite}
+    @media(prefers-color-scheme:dark){.app-splash-spinner{border-top-color:#60A5FA}}
+    :root[data-theme="light"] .app-splash-spinner{border-top-color:#1D4ED8}
+    :root[data-theme="dark"] .app-splash-spinner{border-top-color:#60A5FA}
+    @keyframes appSplashSpin{to{transform:rotate(360deg)}}
+    @media(prefers-reduced-motion:reduce){.app-splash-spinner{animation-duration:1.6s}.app-splash{transition-duration:.01ms}}
+  </style>
+</head>
+<body>
+  <div class="app-splash" id="appSplash" role="status" aria-live="polite" aria-label="Загрузка AezakamiAI">
+    <div class="app-splash-badge" aria-hidden="true">
+      <svg class="app-splash-shape" viewBox="0 0 100 100">
+        <path d="M98.20,50.00 L96.45,54.58 L92.17,58.39 L87.63,61.41 L84.92,64.47 L84.68,68.54 L85.75,73.89 L86.08,79.61 L84.08,84.08 L79.61,86.08 L73.89,85.75 L68.54,84.68 L64.47,84.92 L61.41,87.63 L58.39,92.17 L54.58,96.45 L50.00,98.20 L45.42,96.45 L41.61,92.17 L38.59,87.63 L35.53,84.92 L31.46,84.68 L26.11,85.75 L20.39,86.08 L15.92,84.08 L13.92,79.61 L14.25,73.89 L15.32,68.54 L15.08,64.47 L12.37,61.41 L7.83,58.39 L3.55,54.58 L1.80,50.00 L3.55,45.42 L7.83,41.61 L12.37,38.59 L15.08,35.53 L15.32,31.46 L14.25,26.11 L13.92,20.39 L15.92,15.92 L20.39,13.92 L26.11,14.25 L31.46,15.32 L35.53,15.08 L38.59,12.37 L41.61,7.83 L45.42,3.55 L50.00,1.80 L54.58,3.55 L58.39,7.83 L61.41,12.37 L64.47,15.08 L68.54,15.32 L73.89,14.25 L79.61,13.92 L84.08,15.92 L86.08,20.39 L85.75,26.11 L84.68,31.46 L84.92,35.53 L87.63,38.59 L92.17,41.61 L96.45,45.42 Z"/>
+      </svg>
+      <svg class="app-splash-spark" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 2.5l2.2 6.3 6.3 2.2-6.3 2.2L12 19.5l-2.2-6.3L3.5 11l6.3-2.2L12 2.5Z"/>
+      </svg>
+    </div>
+    <div class="app-splash-title">AezakamiAI</div>
+    <div class="app-splash-spinner" aria-hidden="true"></div>
+  </div>
+
+  <div class="app-shell" id="appShell">
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <!-- M3 Expressive Navigation Drawer (Reddit/Claude layout) -->
+    <aside class="sidebar" id="sidebar" aria-label="История чатов">
+      <div class="sidebar-brand-row">
+        <div class="brand-lockup">
+          <span class="brand-badge" aria-hidden="true">
+            <svg class="brand-icon" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2.5l2.2 6.3 6.3 2.2-6.3 2.2L12 19.5l-2.2-6.3L3.5 11l6.3-2.2L12 2.5Z"/>
+            </svg>
+          </span>
+          <span class="brand-wordmark">AezakamiAI</span>
+        </div>
+        <button class="icon-btn m3-icon-circle sidebar-close-mobile" id="sidebarCloseBtn" type="button" aria-label="Закрыть меню">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Навигация">
+        <button class="sidebar-nav-item is-primary" id="newChatBtn" type="button">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+            <path d="M12 5v14"/>
+            <path d="M5 12h14"/>
+          </svg>
+          <span>Новый чат</span>
+        </button>
+
+        <button class="sidebar-nav-item" id="sidebarSearchToggleBtn" type="button" aria-expanded="false" aria-controls="sidebarSearchWrap">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span>Поиск</span>
+        </button>
+
+        <button class="sidebar-nav-item" id="exportBtn" type="button">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>Экспорт чата</span>
+        </button>
+
+        <button class="sidebar-nav-item" id="settingsBtn" type="button">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span>Настройки</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-search-wrap" id="sidebarSearchWrap" role="search" hidden>
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"/>
+          <path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input type="search" id="chatSearchInput" name="chat-filter" class="sidebar-search" placeholder="Поиск по чатам…" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" aria-label="Поиск по чатам">
+      </div>
+
+      <div class="sidebar-projects" id="sidebarProjects" hidden>
+        <div class="sidebar-projects-head">
+          <div class="sidebar-projects-title-wrap">
+            <span class="sidebar-projects-title">Блокноты</span>
+            <span class="sidebar-projects-quota" id="sidebarProjectsQuota">0/5</span>
+          </div>
+          <button type="button" class="sidebar-projects-add" id="newProjectBtn" title="Новый блокнот" aria-label="Новый блокнот">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 5v14"/>
+              <path d="M5 12h14"/>
+            </svg>
+          </button>
+        </div>
+        <div class="sidebar-projects-list" id="sidebarProjectsList"></div>
+      </div>
+
+      <div class="sidebar-section-head">
+        <span class="sidebar-section-title">Чаты</span>
+        <div class="sidebar-section-actions">
+          <button class="sidebar-section-icon-btn" id="clearAllChatsBtn" type="button" title="Очистить историю" aria-label="Очистить историю">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18"/>
+              <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+              <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+            </svg>
+          </button>
+          <button class="sidebar-section-icon-btn" id="newChatSectionBtn" type="button" title="Новый чат" aria-label="Новый чат">
+            <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M12 5v14"/>
+              <path d="M5 12h14"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <ul class="chat-list" id="chatList"></ul>
+
+      <a class="sidebar-download-desktop" id="downloadDesktopBtn" href="https://github.com/qualbyyy/aezakami/releases" target="_blank" rel="noopener noreferrer">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <path d="M8 21h8"/>
+          <path d="M12 17v4"/>
+          <path d="m9 10 3 3 3-3"/>
+          <path d="M12 7v6"/>
+        </svg>
+        <span>Скачать Desktop</span>
+      </a>
+
+      <div class="sidebar-footer">
+        <button type="button" class="sidebar-account-btn" id="sidebarTariffPill" title="Тариф и лимиты">
+          <span class="sidebar-account-avatar" aria-hidden="true">A</span>
+          <span class="sidebar-account-text">
+            <span class="sidebar-tariff-label" id="sidebarTariffLabel">Стандарт</span>
+            <span class="sidebar-tariff-quota" id="sidebarTariffQuota"></span>
+          </span>
+          <span class="sidebar-tariff-dot" aria-hidden="true"></span>
+        </button>
+        <button class="icon-btn m3-icon-circle sidebar-theme-btn" id="themeToggleBtn" type="button" title="Тема: авто" aria-label="Переключить тему">
+          <svg class="icon-sm" id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+            <path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Chat Canvas -->
+    <main class="chat-pane" id="chatPane">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <button class="icon-btn m3-icon-circle" id="sidebarToggleBtn" type="button" title="Чаты" aria-label="Переключить боковую панель" aria-expanded="true">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="18" x="3" y="3" rx="3"/>
+              <path d="M9 3v18"/>
+            </svg>
+          </button>
+
+          <span class="top-chat-title" id="topChatTitle" hidden></span>
+
+          <button type="button" class="badge pending" id="statusBadge" hidden title="Настройки подключения">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span class="badge-content" id="statusBadgeText">Нужен ключ</span>
+          </button>
+        </div>
+
+        <div class="header-actions">
+          <button class="icon-btn m3-icon-circle top-new-chat-btn" id="newChatHeaderBtn" type="button" title="Новый чат" aria-label="Новый чат">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round">
+              <path d="M12 5v14"/>
+              <path d="M5 12h14"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="chat-stage is-empty" id="chatStage">
+        <div class="messages-scroll" id="messagesScroll">
+          <div class="empty-hero" id="emptyState">
+            <div class="hero-emblem" aria-hidden="true">
+              <svg class="m3-expressive-shape" viewBox="0 0 100 100">
+                <path d="M98.20,50.00 L96.45,54.58 L92.17,58.39 L87.63,61.41 L84.92,64.47 L84.68,68.54 L85.75,73.89 L86.08,79.61 L84.08,84.08 L79.61,86.08 L73.89,85.75 L68.54,84.68 L64.47,84.92 L61.41,87.63 L58.39,92.17 L54.58,96.45 L50.00,98.20 L45.42,96.45 L41.61,92.17 L38.59,87.63 L35.53,84.92 L31.46,84.68 L26.11,85.75 L20.39,86.08 L15.92,84.08 L13.92,79.61 L14.25,73.89 L15.32,68.54 L15.08,64.47 L12.37,61.41 L7.83,58.39 L3.55,54.58 L1.80,50.00 L3.55,45.42 L7.83,41.61 L12.37,38.59 L15.08,35.53 L15.32,31.46 L14.25,26.11 L13.92,20.39 L15.92,15.92 L20.39,13.92 L26.11,14.25 L31.46,15.32 L35.53,15.08 L38.59,12.37 L41.61,7.83 L45.42,3.55 L50.00,1.80 L54.58,3.55 L58.39,7.83 L61.41,12.37 L64.47,15.08 L68.54,15.32 L73.89,14.25 L79.61,13.92 L84.08,15.92 L86.08,20.39 L85.75,26.11 L84.68,31.46 L84.92,35.53 L87.63,38.59 L92.17,41.61 L96.45,45.42 Z"/>
+              </svg>
+              <svg class="hero-spark" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2.5l2.2 6.3 6.3 2.2-6.3 2.2L12 19.5l-2.2-6.3L3.5 11l6.3-2.2L12 2.5Z"/>
+              </svg>
+            </div>
+            <h1 class="hero-title">Чем помочь?</h1>
+
+            <button class="setup-pill" id="setupBanner" type="button" hidden>
+              <span class="setup-pill-dot" aria-hidden="true"></span>
+              <span>Подключи API-ключ, чтобы начать диалог</span>
+              <span class="setup-pill-action">Настроить</span>
+            </button>
+          </div>
+
+          <div class="messages-list" id="messagesList"></div>
+        </div>
+
+        <button class="scroll-bottom-btn" id="scrollBottomBtn" type="button" hidden aria-label="Прокрутить вниз" title="Вниз">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14"/>
+            <path d="m19 12-7 7-7-7"/>
+          </svg>
+        </button>
+
+        <!-- Centered on empty, anchored at bottom in active chat (Claude/Gemini style) -->
+        <div class="composer-wrap" id="composerWrap">
+          <div class="persona-popover" id="personaPopover" hidden role="menu" aria-label="Персона ассистента"></div>
+          <div class="persona-popover" id="reasoningPopover" hidden role="menu" aria-label="Уровень размышлений"></div>
+
+          <div class="model-popover" id="modelPopover" hidden role="dialog" aria-label="Выбор модели">
+            <div class="model-popover-search-wrap" role="search">
+              <input type="search" id="modelPopoverSearch" name="model-filter" class="model-popover-search" placeholder="Найти или ввести модель…" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+            </div>
+            <div class="model-popover-list" id="modelPopoverList"></div>
+            <div class="model-popover-footer">
+              <button type="button" class="popover-footer-btn" id="modelPopoverRefreshBtn">Обновить список</button>
+              <button type="button" class="popover-footer-btn" id="modelPopoverSettingsBtn">Настройки</button>
+            </div>
+          </div>
+
+          <div class="active-project-bar" id="activeProjectBar" hidden>
+            <button type="button" class="active-project-pill" id="activeProjectOpenBtn" title="Открыть источники блокнота">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
+              </svg>
+              <span class="active-project-name" id="activeProjectName"></span>
+              <span class="active-project-count" id="activeProjectCount"></span>
+            </button>
+            <button type="button" class="active-project-clear" id="activeProjectClearBtn" title="Отключить блокнот в этом чате" aria-label="Отключить блокнот">
+              <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="queue-tray" id="queueTray" hidden aria-live="polite"></div>
+
+          <div class="composer-card" id="composerBox">
+            <input type="file" id="fileInput" multiple hidden accept="image/*,.txt,.md,.markdown,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.json,.csv,.html,.htm,.css,.xml,.yaml,.yml,.toml,.ini,.env,.sh,.zsh,.sql,.log,.rs,.go,.java,.kt,.c,.cpp,.h,.php,.rb,.swift">
+            <div class="attachment-tray" id="attachmentTray" hidden></div>
+
+            <div class="composer-pill-row">
+              <div class="composer-tools" id="composerTools">
+                <button class="tool-chip tool-chip-icon composer-plus-btn" id="mobileToolsBtn" type="button" title="Прикрепить, поиск, персона, размышления" aria-label="Добавить или настроить" aria-expanded="false" aria-controls="composerSecondaryTools">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                    <path d="M12 5v14"/>
+                    <path d="M5 12h14"/>
+                  </svg>
+                </button>
+
+                <div class="composer-secondary-tools" id="composerSecondaryTools" role="menu" aria-label="Инструменты сообщения">
+                  <button class="tool-chip composer-menu-item" id="attachBtn" type="button" title="Прикрепить файл или картинку" aria-label="Прикрепить файл или картинку">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                    </svg>
+                    <span class="tool-chip-label">Файл или фото</span>
+                  </button>
+
+                  <div class="composer-search-row">
+                    <button class="tool-chip composer-menu-item" id="webSearchToggleBtn" type="button" aria-pressed="false" title="Поиск в интернете">
+                      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+                        <path d="M2 12h20"/>
+                      </svg>
+                      <span class="tool-chip-label">Поиск в сети</span>
+                    </button>
+                    <div class="composer-source-stepper" role="group" aria-label="Количество источников">
+                      <button type="button" class="source-step-btn" id="searchCountDecBtn" aria-label="Меньше источников">−</button>
+                      <span class="source-step-val" id="searchCountVal">5</span>
+                      <button type="button" class="source-step-btn" id="searchCountIncBtn" aria-label="Больше источников">+</button>
+                    </div>
+                  </div>
+
+                  <button class="tool-chip composer-menu-item" id="personaBtn" type="button" title="Персона ассистента" aria-haspopup="menu" aria-expanded="false">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="8" r="4"/>
+                      <path d="M5 20a7 7 0 0 1 14 0"/>
+                    </svg>
+                    <span class="tool-chip-label" id="personaBtnLabel">Ассистент</span>
+                  </button>
+
+                  <button class="tool-chip composer-menu-item" id="reasoningBtn" type="button" title="Уровень размышлений" aria-haspopup="menu" aria-expanded="false">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 1.98-3A2.5 2.5 0 0 1 9.5 2Z"/>
+                      <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 14.5 2Z"/>
+                    </svg>
+                    <span class="tool-chip-label" id="reasoningBtnLabel">Авто</span>
+                  </button>
+                </div>
+              </div>
+
+              <textarea id="promptInput" class="prompt-input" rows="1" placeholder="Спроси что угодно…" aria-label="Сообщение"></textarea>
+
+              <div class="voice-wave-bar" id="voiceWaveBar" hidden aria-live="polite">
+                <span class="voice-wave-dot" aria-hidden="true"></span>
+                <div class="voice-wave-bars" id="voiceWaveBars" aria-hidden="true"></div>
+                <span class="voice-wave-timer" id="voiceWaveTimer">0:00</span>
+              </div>
+
+              <div class="composer-actions">
+                <span class="composer-counter" id="composerCounter" hidden></span>
+                <button class="tool-chip tool-chip-icon voice-cancel-btn" id="voiceCancelBtn" type="button" hidden title="Отменить запись" aria-label="Отменить запись">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                    <line x1="6" y1="6" x2="18" y2="18"/>
+                  </svg>
+                </button>
+                <button class="tool-chip tool-chip-icon mic-btn" id="micBtn" type="button" title="Голосовой ввод" aria-label="Голосовой ввод" aria-pressed="false">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                    <line x1="12" y1="19" x2="12" y2="22"/>
+                  </svg>
+                </button>
+                <button class="stop-btn" id="stopBtn" type="button" hidden aria-label="Остановить генерацию">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor">
+                    <rect x="6" y="6" width="12" height="12" rx="3"/>
+                  </svg>
+                  <span>Стоп</span>
+                </button>
+                <button class="send-fab" id="sendBtn" type="button" title="Отправить (Enter)" aria-label="Отправить">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 19V5"/>
+                    <path d="m5 12 7-7 7 7"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="composer-meta-row" id="composerMetaRow">
+            <div class="composer-active-chips" id="composerActiveChips">
+              <button type="button" class="composer-meta-chip" id="searchStatusChip" aria-pressed="false" title="Включить или выключить поиск в интернете">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/>
+                  <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+                  <path d="M2 12h20"/>
+                </svg>
+                <span id="searchStatusChipText">Поиск</span>
+              </button>
+              <button type="button" class="composer-meta-chip" id="personaStatusChip" hidden title="Сменить персону">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4"/>
+                  <path d="M5 20a7 7 0 0 1 14 0"/>
+                </svg>
+                <span id="personaStatusChipText"></span>
+              </button>
+            </div>
+            <div class="composer-meta-right">
+              <button type="button" class="quota-ring-btn" id="quotaRingBtn" hidden title="Лимиты" aria-label="Лимиты" aria-haspopup="dialog" aria-expanded="false">
+                <svg class="quota-ring-svg" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle class="quota-ring-track" cx="12" cy="12" r="9" />
+                  <circle class="quota-ring-fill" id="quotaRingFill" cx="12" cy="12" r="9" />
+                </svg>
+              </button>
+              <button class="model-chip composer-meta-model" id="modelPillBtn" type="button" title="Выбрать модель">
+                <span class="model-chip-dot" id="modelDot"></span>
+                <span class="model-chip-text" id="modelPillText">Не настроено</span>
+              </button>
+              <button class="composer-meta-mode" id="reasoningMetaBtn" type="button" title="Уровень размышлений">
+                <span id="reasoningMetaLabel">Авто</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Настройки (M3 Expressive Modal) -->
+  <div class="modal-overlay" id="settingsModal" aria-hidden="true">
+    <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h2 class="modal-title" id="settingsModalTitle">Настройки</h2>
+          <button class="icon-btn close-modal-btn" id="closeSettingsBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+
+        <nav class="m3-segmented-tabs" role="tablist">
+          <button type="button" class="m3-seg-tab active" data-tab="tariff" role="tab" aria-selected="true">Тариф</button>
+          <button type="button" class="m3-seg-tab" data-tab="connection" role="tab" aria-selected="false">API</button>
+          <button type="button" class="m3-seg-tab" data-tab="search" role="tab" aria-selected="false">Поиск</button>
+          <button type="button" class="m3-seg-tab" data-tab="params" role="tab" aria-selected="false">Чат</button>
+        </nav>
+
+        <div class="modal-body">
+          <!-- Tab: Tariff (Free / Plus) -->
+          <div class="tab-panel" id="tabTariff">
+            <div class="tariff-status-card" id="tariffStatusCard">
+              <div class="tariff-status-head">
+                <div class="tariff-status-title-wrap">
+                  <span class="tariff-pill" id="tariffPlanBadge">Стандарт</span>
+                  <span class="tariff-status-meta" id="tariffPlanMeta">Встроенная модель</span>
+                </div>
+                <button type="button" class="icon-btn m3-icon-circle tariff-refresh-btn" id="refreshTariffBtn" title="Обновить статус и лимиты" aria-label="Обновить статус">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+                    <path d="M21 3v5h-5"/>
+                    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+                    <path d="M8 16H3v5"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="tariff-quotas">
+                <div class="tariff-quota-row">
+                  <div class="tariff-quota-head">
+                    <span>Запросы сегодня · <span class="tariff-quota-sub" id="quotaRpmText">5 / мин</span></span>
+                    <span class="tariff-quota-num" id="quotaDayText">0 / 50</span>
+                  </div>
+                  <div class="tariff-bar-track"><div class="tariff-bar-fill" id="quotaDayFill" style="width: 0%"></div></div>
+                </div>
+                <div class="tariff-quota-row">
+                  <div class="tariff-quota-head">
+                    <span>Картинки сегодня</span>
+                    <span class="tariff-quota-num" id="quotaImgText">0 / 5</span>
+                  </div>
+                  <div class="tariff-bar-track"><div class="tariff-bar-fill" id="quotaImgFill" style="width: 0%"></div></div>
+                </div>
+              </div>
+
+              <button type="button" class="btn-secondary tariff-use-builtin-btn" id="useBuiltinBtn" hidden>Переключиться на встроенную модель</button>
+            </div>
+
+            <div class="tariff-plus-banner" id="tariffPlusBanner">
+              <div class="tariff-plus-head">
+                <span class="tariff-plus-title">Тариф Plus</span>
+                <span class="tariff-plus-price">200 ₽ / мес</span>
+              </div>
+              <p class="tariff-plus-perks">20/мин · 300 запросов и 20 картинок в день · файлы · без обрезки текста и контекста</p>
+              <div class="tariff-cta-row">
+                <button type="button" class="save-btn tariff-request-btn" id="requestPlusBtn">Запросить Plus</button>
+                <a class="btn-secondary tariff-contact-btn" href="https://t.me/qualbyy" target="_blank" rel="noopener noreferrer">
+                  <span>Написать админу</span>
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                    <polyline points="15 3 21 3 21 9"/>
+                    <line x1="10" y1="14" x2="21" y2="3"/>
+                  </svg>
+                </a>
+              </div>
+            </div>
+
+            <div class="tariff-link-section" id="tariffLinkSection">
+              <div class="tariff-link-head">
+                <label class="field-label" for="webTokenInput">Вход через бота</label>
+                <a class="tariff-bot-link" id="openBotWebBtn" href="https://nethers-gemini.qualbyy.workers.dev/web/bot?start=web" target="_blank" rel="noopener noreferrer">
+                  <span>Получить код</span>
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                    <polyline points="15 3 21 3 21 9"/>
+                    <line x1="10" y1="14" x2="21" y2="3"/>
+                  </svg>
+                </a>
+              </div>
+              <div class="tariff-token-row">
+                <form class="secret-form" autocomplete="off">
+                  <div class="input-with-btn">
+                    <input type="password" id="webTokenInput" name="qchat-web-token" class="text-input" placeholder="Вставь код qweb_..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                    <button type="button" class="btn-secondary icon-only-secondary" id="toggleWebTokenBtn" title="Показать или скрыть код" aria-label="Показать или скрыть код">
+                      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                        <circle cx="12" cy="12" r="3"/>
+                      </svg>
+                    </button>
+                  </div>
+                </form>
+                <div class="tariff-token-actions">
+                  <button type="button" class="btn-secondary" id="linkWebTokenBtn">Привязать</button>
+                  <button type="button" class="btn-secondary btn-danger" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере">Отозвать</button>
+                  <button type="button" class="btn-secondary btn-danger" id="unlinkWebTokenBtn" hidden>Отвязать</button>
+                </div>
+              </div>
+              <div class="modal-hint" id="tariffTokenExpiryHint" hidden></div>
+              <div id="tariffLinkStatus" class="health-status" role="status"></div>
+            </div>
+          </div>
+
+          <!-- Tab: Connection -->
+          <div class="tab-panel" id="tabConnection" hidden>
+            <label class="field-label" for="providerSelect">Провайдер</label>
+            <select id="providerSelect" class="text-input select-input"></select>
+
+            <p class="modal-hint builtin-api-note" id="builtinApiNote" hidden>
+              <strong>Встроенная</strong> модель работает без ключа. Выбери другого провайдера выше, чтобы подключить свой API-ключ.
+            </p>
+
+            <div id="apiKeyFieldGroup">
+              <label class="field-label" for="apiKeyInput">API-ключ</label>
+              <form class="secret-form" autocomplete="off">
+                <div class="input-with-btn">
+                  <input type="password" id="apiKeyInput" name="qchat-api-key" class="text-input" placeholder="Вставь свой API-ключ" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                  <button type="button" class="btn-secondary icon-only-secondary" id="toggleKeyVisibilityBtn" title="Показать или скрыть ключ" aria-label="Показать или скрыть ключ">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                      <circle cx="12" cy="12" r="3"/>
+                    </svg>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div id="modelFieldGroup">
+              <label class="field-label" for="modelInput">Модель</label>
+              <div class="setup-row">
+                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" list="modelsDatalist" placeholder="Введи ID модели или выбери ниже" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                <datalist id="modelsDatalist"></datalist>
+                <button type="button" class="btn-secondary" id="fetchModelsBtn">Список</button>
+              </div>
+              <div class="settings-models-list" id="settingsModelsList" hidden></div>
+            </div>
+
+            <details class="m3-advanced" id="advancedConnectionBox">
+              <summary>Расширенные настройки</summary>
+              <div class="m3-advanced-body">
+                <label class="field-label" for="baseUrlInput">Base URL</label>
+                <input type="url" id="baseUrlInput" name="qchat-base-url" class="text-input" placeholder="https://..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+
+                <label class="field-label" for="customProxyInput">Свой CORS-прокси (необязательно)</label>
+                <input type="url" id="customProxyInput" name="qchat-proxy-url" class="text-input" placeholder="По умолчанию используется встроенный" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+              </div>
+            </details>
+
+            <label class="switch-card" id="persistKeyRow" for="persistKeyCheckbox">
+              <span class="switch-meta">
+                <span class="switch-label">Запоминать ключ</span>
+                <span class="switch-sub">Выключи, чтобы хранить только до закрытия вкладки</span>
+              </span>
+              <span class="toggle-wrap">
+                <input type="checkbox" id="persistKeyCheckbox" class="toggle-input" checked>
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb">
+                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </span>
+                </span>
+              </span>
+            </label>
+
+            <div id="healthStatus" class="health-status" role="status"></div>
+          </div>
+
+          <!-- Tab: Web Search -->
+          <div class="tab-panel" id="tabSearch" hidden>
+            <p class="modal-hint">
+              Включи кнопку <strong>«Поиск»</strong> в поле ввода. На <strong>OpenRouter</strong> веб-поиск работает нативно через <code>openrouter:web_search</code>. Для остальных провайдеров (OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama) укажи бесплатный ключ <strong>Tavily</strong> — он поддерживает CORS прямо из браузера.
+            </p>
+
+            <label class="switch-card" for="webSearchDefaultCheckbox">
+              <span class="switch-meta">
+                <span class="switch-label">Поиск в интернете</span>
+                <span class="switch-sub">Добавлять свежие результаты и ссылки к запросам</span>
+              </span>
+              <span class="toggle-wrap">
+                <input type="checkbox" id="webSearchDefaultCheckbox" class="toggle-input">
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb">
+                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </span>
+                </span>
+              </span>
+            </label>
+
+            <label class="field-label" for="tavilyKeyInput">Tavily API-ключ (для любых провайдеров)</label>
+            <form class="secret-form" autocomplete="off">
+              <div class="setup-row">
+                <input type="password" id="tavilyKeyInput" name="qchat-tavily-key" class="text-input" placeholder="tvly-..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                <a class="btn-secondary tavily-link-btn" href="https://app.tavily.com/home" target="_blank" rel="noopener noreferrer">
+                  <span>Получить</span>
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                    <polyline points="15 3 21 3 21 9"/>
+                    <line x1="10" y1="14" x2="21" y2="3"/>
+                  </svg>
+                </a>
+              </div>
+            </form>
+
+            <label class="field-label" for="searchMaxResultsInput">Сколько источников добавлять <span class="label-value" id="searchMaxResultsValue">5</span></label>
+            <input type="range" id="searchMaxResultsInput" class="range-input" min="1" max="8" step="1" value="5">
+          </div>
+
+          <!-- Tab: Params -->
+          <div class="tab-panel" id="tabParams" hidden>
+            <label class="field-label" for="systemPromptInput">Системный промпт</label>
+            <textarea id="systemPromptInput" class="text-input textarea-input" rows="4" placeholder="Например: Отвечай коротко, по делу и на русском языке."></textarea>
+
+            <div class="field-grid">
+              <div>
+                <label class="field-label" for="temperatureInput">Temperature <span class="label-value" id="temperatureValue">0.7</span></label>
+                <input type="range" id="temperatureInput" class="range-input" min="0" max="2" step="0.1" value="0.7">
+              </div>
+              <div>
+                <label class="field-label" for="maxTokensInput">Макс. токенов</label>
+                <div class="m3-number-stepper">
+                  <button type="button" class="stepper-btn" id="tokensDecBtn" aria-label="Уменьшить">
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+                  <input type="number" id="maxTokensInput" class="stepper-input" min="64" max="65536" step="256" placeholder="Авто">
+                  <button type="button" class="stepper-btn" id="tokensIncBtn" aria-label="Увеличить">
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <label class="switch-card" for="streamCheckbox">
+              <span class="switch-meta">
+                <span class="switch-label">Стримить ответ (SSE)</span>
+                <span class="switch-sub">Показывать текст по мере генерации</span>
+              </span>
+              <span class="toggle-wrap">
+                <input type="checkbox" id="streamCheckbox" class="toggle-input" checked>
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb">
+                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </span>
+                </span>
+              </span>
+            </label>
+
+            <div class="danger-zone">
+              <div>
+                <div class="setup-title">Сброс данных</div>
+                <p class="setup-hint">Удалит ключи, настройки и историю чатов.</p>
+              </div>
+              <button type="button" class="btn-secondary btn-danger" id="resetAllBtn">Сбросить</button>
+            </div>
+          </div>
+
+          <div class="modal-actions" id="settingsModalActions" hidden>
+            <button class="btn-secondary" id="testConnectionBtn" type="button">Проверить</button>
+            <button class="save-btn" id="saveSettingsBtn" type="button">Сохранить</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Экспорт -->
+  <div class="modal-overlay" id="exportModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h2 class="modal-title" id="exportModalTitle">Экспорт чата</h2>
+          <button class="icon-btn close-modal-btn" id="closeExportBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-hint">Сохрани текущий диалог файлом или скопируй текст.</p>
+          <div class="export-actions">
+            <button type="button" class="btn-secondary export-btn-item" id="exportMdBtn">Скачать Markdown (.md)</button>
+            <button type="button" class="btn-secondary export-btn-item" id="exportJsonBtn">Скачать JSON (.json)</button>
+            <button type="button" class="btn-secondary export-btn-item" id="copyChatMdBtn">Скопировать текст диалога</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Превью HTML / SVG артефактов -->
+  <div class="modal-overlay" id="artifactModal" aria-hidden="true">
+    <div class="modal-card modal-card-artifact" role="dialog" aria-modal="true" aria-labelledby="artifactModalTitle">
+      <div class="artifact-header">
+        <h2 class="modal-title" id="artifactModalTitle">Превью</h2>
+        <div class="artifact-header-actions">
+          <button type="button" class="btn-secondary artifact-action-btn" id="artifactCopyBtn">Копировать код</button>
+          <button class="icon-btn close-modal-btn" id="closeArtifactBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="artifact-frame-wrap">
+        <iframe id="artifactFrame" class="artifact-frame" sandbox="allow-scripts" title="Превью кода"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Лайтбокс для картинок -->
+  <div class="modal-overlay lightbox-overlay" id="lightboxModal" aria-hidden="true">
+    <button class="icon-btn close-modal-btn lightbox-close" id="closeLightboxBtn" type="button" aria-label="Закрыть">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="18" y1="6" x2="6" y2="18"/>
+        <line x1="6" y1="6" x2="18" y2="18"/>
+      </svg>
+    </button>
+    <img id="lightboxImg" class="lightbox-img" alt="Просмотр изображения">
+  </div>
+
+  <!-- Блокнот (Проект в стиле Gemini Notebook) -->
+  <div class="modal-overlay" id="projectModal" aria-hidden="true">
+    <div class="modal-card project-modal-card" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <div class="project-modal-title-group">
+            <h2 class="modal-title" id="projectModalTitle">Блокнот</h2>
+            <span class="project-quota-meta" id="projectQuotaMeta">0 / 12 источников</span>
+          </div>
+          <button class="icon-btn close-modal-btn" id="closeProjectModalBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body project-modal-body">
+          <div class="project-top-actions">
+            <button type="button" class="save-btn project-activate-btn" id="projectToggleActiveBtn">Подключить к чату</button>
+            <button type="button" class="btn-secondary btn-danger" id="deleteProjectBtn">Удалить блокнот</button>
+          </div>
+
+          <div class="project-quota-track">
+            <div class="project-quota-fill" id="projectQuotaFill" style="width: 0%"></div>
+          </div>
+
+          <div class="project-add-card">
+            <div class="project-source-tabs" role="tablist" aria-label="Тип источника">
+              <button type="button" class="project-source-tab active" data-source-tab="text" role="tab" aria-selected="true">Заметка</button>
+              <button type="button" class="project-source-tab" data-source-tab="url" role="tab" aria-selected="false">Ссылка</button>
+              <button type="button" class="project-source-tab" data-source-tab="file" role="tab" aria-selected="false">Файл / PDF</button>
+            </div>
+
+            <div class="project-source-pane" id="projectSourcePaneText">
+              <input type="text" id="projectSourceTitleInput" name="qchat-source-title" class="text-input" maxlength="80" placeholder="Название (необязательно)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+              <textarea id="projectSourceTextInput" class="text-input textarea-input" rows="3" placeholder="Вставь заметки, выдержку из документа или требования…"></textarea>
+            </div>
+
+            <div class="project-source-pane" id="projectSourcePaneUrl" hidden>
+              <input type="url" id="projectSourceUrlInput" name="qchat-source-url" class="text-input" placeholder="https://example.com/article" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+            </div>
+
+            <div class="project-source-pane" id="projectSourcePaneFile" hidden>
+              <label class="project-file-drop" for="projectSourceFileInput">
+                <input type="file" id="projectSourceFileInput" hidden accept=".pdf,.txt,.md,.markdown,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.json,.csv,.html,.htm,.css,.xml,.yaml,.yml,.toml,.ini,.sh,.sql,.log,.rs,.go,.java,.kt,.c,.cpp,.h">
+                <span id="projectSourceFileLabel">Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)</span>
+              </label>
+            </div>
+
+            <div class="project-add-footer">
+              <span class="project-limit-hint">До 60 КБ на источник · хранится 14 дней</span>
+              <button type="button" class="save-btn" id="addProjectSourceBtn">Добавить</button>
+            </div>
+          </div>
+
+          <div class="project-sources-section">
+            <div class="project-sources-head">Источники блокнота</div>
+            <div class="project-sources-list" id="projectSourcesList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Редактор персон -->
+  <div class="modal-overlay" id="personaModal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="personaModalTitle">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h2 class="modal-title" id="personaModalTitle">Персона</h2>
+          <button class="icon-btn close-modal-btn" id="closePersonaModalBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <label class="field-label" for="personaNameInput">Название</label>
+          <input type="text" id="personaNameInput" name="qchat-persona-name" class="text-input" maxlength="40" placeholder="Например: Кодер" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+
+          <label class="field-label" for="personaPromptInput">Системный промпт</label>
+          <textarea id="personaPromptInput" class="text-input textarea-input" rows="6" placeholder="Опиши роль, стиль и правила ответов…"></textarea>
+
+          <div class="modal-actions persona-modal-actions">
+            <button type="button" class="btn-secondary btn-danger" id="deletePersonaBtn" hidden>Удалить</button>
+            <div class="persona-modal-right">
+              <button type="button" class="btn-secondary" id="cancelPersonaBtn">Отмена</button>
+              <button type="button" class="save-btn" id="savePersonaBtn">Сохранить</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Подтверждение (M3 вместо window.confirm) -->
+  <div class="modal-overlay" id="confirmModal" aria-hidden="true">
+    <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+      <div class="modal-inner">
+        <div class="modal-header">
+          <h2 class="modal-title" id="confirmModalTitle">Подтверди действие</h2>
+          <button class="icon-btn close-modal-btn" id="closeConfirmBtn" type="button" aria-label="Закрыть">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+        <p class="modal-hint" id="confirmModalText"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="confirmCancelBtn">Отмена</button>
+          <button type="button" class="save-btn btn-danger" id="confirmOkBtn">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="usage-popover" id="usagePopover" hidden role="dialog" aria-label="Лимиты"></div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span id="toastText"></span>
+  </div>
+
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="config.js"></script>
+  <script src="markdown.js"></script>
+  <script src="providers.js?v=33"></script>
+  <script src="app.js?v=33"></script>
+</body>
+</html>
