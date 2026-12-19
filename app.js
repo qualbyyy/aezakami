@@ -1283,7 +1283,7 @@
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast(
         window.isSecureContext === false
-          ? "Для микрофона открой сайт по HTTPS (https://qualby.ru/chat/)"
+          ? "Для микрофона открой сайт по HTTPS (https://chat.qualby.ru/)"
           : "Браузер не даёт доступ к микрофону",
         "error"
       );
