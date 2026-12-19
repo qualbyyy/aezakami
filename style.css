@@ -4927,8 +4927,9 @@ button.badge {
 .composer-active-chips {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+  flex: 1 1 auto;
   flex-wrap: wrap;
 }
 
@@ -5320,12 +5321,13 @@ button.badge {
 
 .composer-meta-model {
   height: 26px;
-  padding: 0 9px;
+  padding: 0 8px;
   background: transparent;
   color: var(--md-on-surface-variant);
   font-size: 12.5px;
   font-weight: 500;
-  max-width: 220px;
+  max-width: 175px;
+  min-width: 0;
 }
 
 .composer-meta-model:hover {

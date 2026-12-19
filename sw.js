@@ -1,4 +1,4 @@
-const CACHE_NAME = "aezakami-chat-v33";
+const CACHE_NAME = "aezakami-chat-v34";
 const ASSETS = [
   "./",
   "./index.html",

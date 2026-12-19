@@ -1780,18 +1780,32 @@
     }
 
     if (els.quotaRingBtn && els.quotaRingFill) {
-      const showRing = builtin && Boolean(webStatus?.quota || isLinked);
+      const showRing = Boolean(webStatus?.quota || isLinked || builtin || isSyncedProviderMode());
       els.quotaRingBtn.hidden = !showRing;
       if (showRing) {
+        const maxCtx = getActiveContextLimit();
+        const validCount = chat
+          ? chat.messages.filter(
+              (m) => !m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))
+            ).length
+          : 0;
         const safeLimit = Math.max(1, dayLimit);
-        const leftRatio = Math.min(1, Math.max(0, 1 - dayUsed / safeLimit));
+        const leftRatio = builtin
+          ? Math.min(1, Math.max(0, 1 - dayUsed / safeLimit))
+          : maxCtx
+            ? Math.min(1, Math.max(0, 1 - Math.min(validCount, maxCtx) / maxCtx))
+            : Math.min(1, Math.max(0, 1 - dayUsed / safeLimit));
         const circ = 56.55; // 2 * PI * 9
         els.quotaRingFill.style.strokeDashoffset = (circ * (1 - leftRatio)).toFixed(2);
         els.quotaRingBtn.classList.toggle("is-warn", leftRatio <= 0.25 && leftRatio > 0.05);
         els.quotaRingBtn.classList.toggle("is-full", leftRatio <= 0.05);
         const leftPct = Math.round(leftRatio * 100);
-        els.quotaRingBtn.title = `Осталось ${leftPct}% лимита сообщений`;
-        els.quotaRingBtn.setAttribute("aria-label", `Лимиты: осталось ${leftPct}%`);
+        els.quotaRingBtn.title = builtin
+          ? `Осталось ${leftPct}% лимита сообщений`
+          : maxCtx
+            ? `Контекст: осталось ${leftPct}%`
+            : `Лимиты: осталось ${leftPct}%`;
+        els.quotaRingBtn.setAttribute("aria-label", els.quotaRingBtn.title);
       }
       if (els.usagePopover && !els.usagePopover.hidden) {
         renderUsagePopover();
