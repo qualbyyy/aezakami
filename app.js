@@ -34,6 +34,7 @@
     addWebProjectSource,
     deleteWebProjectSource,
     shouldRunWebSearch,
+    getAscengatePrices,
     sendChat,
   } = window.QChatProviders;
   const { renderMarkdown, escapeHtml } = window.QChatMarkdown;
@@ -56,6 +57,7 @@
   const MAX_TEXT_FILE_BYTES = 120 * 1024;
   const MAX_ATTACHMENTS = 8;
   const MAX_IMAGE_DIM = 1600;
+  const WEB_STATUS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
   const PERSONAS = [
     {
@@ -467,8 +469,6 @@
     if (!tok) return "anon";
     return `token:${tok.slice(0, 8)}:${tok.slice(-6)}:${tok.length}`;
   }
-
-  const WEB_STATUS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
   function loadCachedWebStatus() {
     const cached = safeParse(localStorage.getItem(STORAGE_KEYS.webStatus), null);
@@ -1947,7 +1947,13 @@
 
   function loadChats() {
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.chats), []);
-    return Array.isArray(saved) ? saved : [];
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((c) => c && typeof c === "object" && c.id)
+      .map((c) => ({
+        ...c,
+        messages: Array.isArray(c.messages) ? c.messages : [],
+      }));
   }
 
   function saveChats() {
@@ -2244,7 +2250,13 @@
     }
   }
 
+  function syncPricesTabVisibility() {
+    const tabBtn = $("settingsTabPrices");
+    if (tabBtn) tabBtn.hidden = !isPremiumUser();
+  }
+
   function renderTariffUI() {
+    syncPricesTabVisibility();
     const isPremium = isPremiumUser();
     const isPlus = Boolean(webStatus?.isPro) || isPremium;
     const linked = Boolean(webStatus?.linked);
@@ -4019,7 +4031,102 @@
     modalEl.setAttribute("aria-hidden", "true");
   }
 
+  const PRICES_VENDOR_ORDER = [
+    "Все",
+    "Anthropic",
+    "OpenAI",
+    "Google",
+    "xAI",
+    "DeepSeek",
+    "GLM",
+    "Kimi",
+    "Qwen",
+    "Xiaomi",
+    "Uncensored",
+  ];
+  let pricesActiveVendor = "Все";
+  let pricesEventsBound = false;
+
+  function formatPriceCell(val) {
+    const n = Number(val) || 0;
+    if (n === 0) return "0 ₽";
+    return `${n.toFixed(2).replace(".", ",")} ₽`;
+  }
+
+  function formatTypicalMsgCost(p) {
+    const cost = (2000 * p.input + 600 * p.output) / 1_000_000;
+    if (cost === 0) return "бесплатно";
+    if (cost < 0.01) return `~${cost.toFixed(3).replace(".", ",")} ₽/сообщ.`;
+    return `~${cost.toFixed(2).replace(".", ",")} ₽/сообщ.`;
+  }
+
+  function renderPricesTab() {
+    const listEl = $("pricesList");
+    const chipsEl = $("pricesVendorChips");
+    const searchEl = $("pricesSearchInput");
+    if (!listEl || !chipsEl || !isPremiumUser()) return;
+
+    if (!pricesEventsBound) {
+      pricesEventsBound = true;
+      if (searchEl) {
+        searchEl.addEventListener("input", () => renderPricesTab());
+      }
+      chipsEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-vendor]");
+        if (!btn) return;
+        pricesActiveVendor = btn.dataset.vendor || "Все";
+        renderPricesTab();
+      });
+    }
+
+    const allPrices = typeof getAscengatePrices === "function" ? getAscengatePrices() : [];
+    const presentVendors = new Set(allPrices.map((p) => p.vendor));
+    const vendors = PRICES_VENDOR_ORDER.filter((v) => v === "Все" || presentVendors.has(v));
+    if (!vendors.includes(pricesActiveVendor)) pricesActiveVendor = "Все";
+
+    chipsEl.innerHTML = vendors
+      .map(
+        (v) =>
+          `<button type="button" class="prices-chip${v === pricesActiveVendor ? " active" : ""}" data-vendor="${escapeHtml(v)}">${escapeHtml(v)}</button>`
+      )
+      .join("");
+
+    const q = String(searchEl?.value || "").trim().toLowerCase();
+    const filtered = allPrices
+      .filter((p) => (pricesActiveVendor === "Все" ? true : p.vendor === pricesActiveVendor))
+      .filter((p) => (!q ? true : p.id.toLowerCase().includes(q) || p.vendor.toLowerCase().includes(q)))
+      .sort((a, b) => a.input + a.output - (b.input + b.output));
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="prices-empty">Модели не найдены</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((p) => {
+        const isFree = p.input === 0 && p.output === 0 && p.cacheRead === 0;
+        return (
+          `<div class="price-row${isFree ? " is-free" : ""}">` +
+          `<div class="price-row-head">` +
+          `<span class="price-row-id">${escapeHtml(p.id)}</span>` +
+          `<span class="price-row-est${isFree ? " is-free" : ""}">${escapeHtml(formatTypicalMsgCost(p))}</span>` +
+          `</div>` +
+          `<div class="price-row-nums">` +
+          `<span>Вход: <b>${escapeHtml(formatPriceCell(p.input))}</b></span>` +
+          `<span>Выход: <b>${escapeHtml(formatPriceCell(p.output))}</b></span>` +
+          `<span>Кэш: <b>${escapeHtml(formatPriceCell(p.cacheRead))}</b></span>` +
+          `</div>` +
+          `</div>`
+        );
+      })
+      .join("");
+  }
+
   function switchSettingsTab(tabName) {
+    if (tabName === "prices" && !isPremiumUser()) {
+      tabName = "tariff";
+    }
+    syncPricesTabVisibility();
     document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
       btn.classList.toggle("active", active);
@@ -4029,8 +4136,13 @@
     $("tabConnection").hidden = tabName !== "connection";
     $("tabSearch").hidden = tabName !== "search";
     $("tabParams").hidden = tabName !== "params";
-    els.settingsModalActions.hidden = tabName === "tariff";
+    const pricesPane = $("tabPrices");
+    if (pricesPane) pricesPane.hidden = tabName !== "prices";
+    els.settingsModalActions.hidden = tabName === "tariff" || tabName === "prices";
     els.testConnectionBtn.hidden = tabName !== "connection";
+    if (tabName === "prices") {
+      renderPricesTab();
+    }
   }
 
   function populateProviderSelect() {
@@ -5586,10 +5698,12 @@
         (isLocalByokMode
           ? `<div class="usage-spend-note">Расчёт по прайсу моделей — сумма приблизительная.</div>`
           : "") +
-        `<div class="usage-pop-footer${isLocalByokMode ? " has-split" : ""}">` +
+        `<div class="usage-pop-footer${isLocalByokMode || isPremiumMode ? " has-split" : ""}">` +
         (isLocalByokMode
           ? `<button type="button" class="usage-pop-link is-muted" id="usageResetSpendBtn">Сбросить</button>`
-          : "") +
+          : isPremiumMode
+            ? `<button type="button" class="usage-pop-link is-premium" id="usageOpenPricesBtn">Цены</button>`
+            : "") +
         `<button type="button" class="usage-pop-link" id="usageOpenTariffBtn">Тариф и привязка</button>` +
         `</div>`;
 
@@ -5597,6 +5711,13 @@
       if (resetBtn) {
         resetBtn.addEventListener("click", () => {
           resetLocalByokSpend();
+        });
+      }
+      const pricesBtn = $("usageOpenPricesBtn");
+      if (pricesBtn) {
+        pricesBtn.addEventListener("click", () => {
+          closeUsagePopover();
+          openSettingsModal("prices");
         });
       }
       const linkBtn = $("usageOpenTariffBtn");

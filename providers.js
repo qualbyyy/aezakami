@@ -170,6 +170,30 @@
     "llama-3.3-70b-versatile": { input: 54, output: 73, cacheRead: 27 },
   };
 
+  function getAscengateVendor(id) {
+    if (id.includes("uncensored") || id.includes("abliterated")) return "Uncensored";
+    if (id.startsWith("claude-")) return "Anthropic";
+    if (id.startsWith("gpt-")) return "OpenAI";
+    if (id.startsWith("gemini-")) return "Google";
+    if (id.startsWith("grok-")) return "xAI";
+    if (id.startsWith("deepseek-")) return "DeepSeek";
+    if (id.startsWith("glm-")) return "GLM";
+    if (id.startsWith("kimi-")) return "Kimi";
+    if (id.startsWith("qwen")) return "Qwen";
+    if (id.startsWith("mimo-")) return "Xiaomi";
+    return "Другие";
+  }
+
+  function getAscengatePrices() {
+    return Object.entries(ASCENGATE_PRICES_RUB).map(([id, p]) => ({
+      id,
+      vendor: getAscengateVendor(id),
+      input: p.input,
+      output: p.output,
+      cacheRead: p.cacheRead,
+    }));
+  }
+
   function lookupModelPriceRub(modelId) {
     const raw = String(modelId || "").trim().toLowerCase();
     if (!raw) return null;
@@ -1621,6 +1645,7 @@
     shouldRunWebSearch,
     buildWebSearchQuery,
     lookupModelPriceRub,
+    getAscengatePrices,
     estimateTokensFromChars,
     sendChat,
   };

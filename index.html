@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=45">
+  <link rel="stylesheet" href="style.css?v=46">
   <style>
     .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F7F6F3;color:#18191C;font-family:"Instrument Sans","Golos Text",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
     @media(prefers-color-scheme:dark){.app-splash{background:#111214;color:#ECEEF2}}
@@ -428,6 +428,7 @@
           <button type="button" class="m3-seg-tab" id="settingsTabConnection" data-tab="connection" role="tab" aria-selected="false" aria-controls="tabConnection">API</button>
           <button type="button" class="m3-seg-tab" id="settingsTabSearch" data-tab="search" role="tab" aria-selected="false" aria-controls="tabSearch">Поиск</button>
           <button type="button" class="m3-seg-tab" id="settingsTabParams" data-tab="params" role="tab" aria-selected="false" aria-controls="tabParams">Чат</button>
+          <button type="button" class="m3-seg-tab" id="settingsTabPrices" data-tab="prices" role="tab" aria-selected="false" aria-controls="tabPrices" hidden>Цены</button>
         </nav>
 
         <div class="modal-body">
@@ -681,6 +682,16 @@
             </div>
           </div>
 
+          <!-- Tab: Prices (Premium only) -->
+          <div class="tab-panel" id="tabPrices" role="tabpanel" aria-labelledby="settingsTabPrices" hidden>
+            <div class="prices-toolbar">
+              <input type="search" id="pricesSearchInput" name="qchat-prices-search" class="text-input prices-search" placeholder="Поиск модели…" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+              <div class="prices-chips" id="pricesVendorChips" role="group" aria-label="Фильтр по издателю"></div>
+            </div>
+            <p class="prices-note">Цены в ₽ за 1M токенов (вход · выход · кэш). Справа — примерная цена одного сообщения (~2 тыс. вход + 600 выход).</p>
+            <div class="prices-list" id="pricesList"></div>
+          </div>
+
           <div class="modal-actions" id="settingsModalActions" hidden>
             <button class="btn-secondary" id="testConnectionBtn" type="button">Проверить</button>
             <button class="save-btn" id="saveSettingsBtn" type="button">Сохранить</button>
@@ -875,7 +886,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="config.js"></script>
   <script src="markdown.js"></script>
-  <script src="providers.js?v=45"></script>
-  <script src="app.js?v=45"></script>
+  <script src="providers.js?v=46"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>
