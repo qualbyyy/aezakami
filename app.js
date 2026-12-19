@@ -703,7 +703,20 @@
     syncSearchUI();
   }
 
+  function canUseReasoningLevels() {
+    return Boolean(webStatus?.isPro) || !isBuiltinMode();
+  }
+
   function updateReasoningUI() {
+    const allowed = canUseReasoningLevels();
+    if (els.reasoningBtn) els.reasoningBtn.hidden = !allowed;
+    if (els.reasoningMetaBtn) els.reasoningMetaBtn.hidden = !allowed;
+    if (!allowed) {
+      if (els.reasoningPopover) els.reasoningPopover.hidden = true;
+      if (els.reasoningBtn) els.reasoningBtn.setAttribute("aria-expanded", "false");
+      if (els.reasoningMetaBtn) els.reasoningMetaBtn.classList.remove("is-active");
+      return;
+    }
     const level = REASONING_LEVELS.find((l) => l.id === settings.reasoningEffort) || REASONING_LEVELS[0];
     els.reasoningBtnLabel.textContent = level.name;
     els.reasoningBtn.setAttribute("aria-pressed", String(level.id !== "auto"));
@@ -717,6 +730,7 @@
 
   function renderReasoningPopover() {
     els.reasoningPopover.innerHTML = "";
+    if (!canUseReasoningLevels()) return;
     const current = settings.reasoningEffort || "auto";
     for (const lvl of REASONING_LEVELS) {
       const btn = document.createElement("button");
@@ -1458,6 +1472,7 @@
       webApiUrl: settings.webApiUrl || normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
       webAccessToken: String(settings.webAccessToken || "").trim(),
       tavilySynced: Boolean(webStatus?.tavilyConfigured),
+      reasoningEffort: canUseReasoningLevels() ? settings.reasoningEffort : "auto",
       activeProjectId: isCloudAccountLinked() ? String(settings.activeProjectId || "").trim() : "",
     };
   }
@@ -2085,6 +2100,7 @@
       }
     }
     els.tariffLinkSection.hidden = isTelegramMiniApp();
+    updateReasoningUI();
     els.unlinkWebTokenBtn.hidden = !String(settings.webAccessToken || "").trim();
     if (els.revokeWebTokenBtn) {
       els.revokeWebTokenBtn.hidden = !isCloudAccountLinked();
@@ -2614,6 +2630,7 @@
       settings.baseUrl = getPreset(entry.providerId).baseUrl;
     }
     saveSettingsToStorage();
+    updateReasoningUI();
     updateHeaderStatus();
     updateComposerState();
     closeModelPopover();
@@ -4001,6 +4018,7 @@
     }
     saveCachedWebStatus(webStatus);
     renderTariffUI();
+    updateReasoningUI();
     updateHeaderStatus();
     updateComposerState();
     closeModal(els.settingsModal);
