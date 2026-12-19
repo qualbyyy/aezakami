@@ -612,8 +612,6 @@
     const next = order[(order.indexOf(settings.theme) + 1) % order.length];
     applyTheme(next);
     saveSettingsToStorage();
-    const names = { auto: "Авто", light: "Светлая", dark: "Тёмная" };
-    showToast(`Тема: ${names[next]}`);
   }
 
   const REASONING_LEVELS = [
@@ -688,7 +686,6 @@
         updateReasoningUI();
         els.reasoningPopover.hidden = true;
         els.reasoningBtn.setAttribute("aria-expanded", "false");
-        showToast(`Размышления: ${lvl.name}`);
       });
       els.reasoningPopover.appendChild(btn);
     }
@@ -738,7 +735,6 @@
         updatePersonaUI();
         els.personaPopover.hidden = true;
         els.personaBtn.setAttribute("aria-expanded", "false");
-        showToast(`Персона: ${p.name}`);
       });
 
       const editBtn = document.createElement("button");
@@ -982,6 +978,13 @@
       reader.onerror = () => reject(new Error("Не удалось прочитать аудио"));
       reader.readAsDataURL(blob);
     });
+  }
+
+  function canUseServerTranscribe() {
+    return (
+      Boolean(String(settings.webAccessToken || "").trim() || isTelegramMiniApp()) &&
+      typeof QChatProviders?.transcribeWebAudio === "function"
+    );
   }
 
   function clearVoiceTimers() {
@@ -2469,7 +2472,6 @@
     updateHeaderStatus();
     updateComposerState();
     closeModelPopover();
-    showToast(`Модель: ${entry.label}`);
   }
 
   function applyTypedModel(rawModel) {
@@ -3418,7 +3420,6 @@
         autoResizeTextarea();
       }
       renderQueueTray();
-      showToast("Добавлено в очередь");
       return;
     }
 
@@ -3559,7 +3560,7 @@
         if (!assistantMsg.content) {
           chat.messages.pop();
         }
-        if (stoppedByUser) showToast("Остановлено");
+        // Пользователь сам нажал «Стоп» — лишний тост не нужен
       } else {
         assistantMsg.error = err?.message || "Ошибка запроса. Проверь URL, ключ и CORS.";
         showToast(assistantMsg.error, "error");
@@ -4041,7 +4042,6 @@
       renderProjectsUI();
       updateHeaderStatus();
       updateComposerState();
-      showToast("Включена встроенная модель AezakamiAI");
     });
 
     els.toggleWebTokenBtn.addEventListener("click", () => {
@@ -4369,29 +4369,26 @@
     els.setupBanner.addEventListener("click", () => openSettingsModal("connection"));
     els.closeSettingsBtn.addEventListener("click", () => closeModal(els.settingsModal));
 
-    const hasLocalTavily = Boolean(settings.tavilyKey);
-    const hasSyncedTavily = Boolean(webStatus?.tavilyConfigured && settings.webAccessToken);
     const toggleWebSearch = () => {
-      webSearchActive = !webSearchActive;
-      syncSearchUI();
+      const nextState = !webSearchActive;
       closeMobileToolsDrawer();
-      const nowLocal = Boolean(settings.tavilyKey);
-      const nowSynced = Boolean(webStatus?.tavilyConfigured && (settings.webAccessToken || isTelegramMiniApp()));
-      if (webSearchActive && settings.providerId !== "openrouter" && !nowLocal && !nowSynced) {
-        showToast("Добавь ключ Tavily в Настройки → Поиск");
-        openSettingsModal("search");
+      if (nextState) {
+        const nowLocal = Boolean(settings.tavilyKey);
+        const nowSynced = Boolean(webStatus?.tavilyConfigured && (settings.webAccessToken || isTelegramMiniApp()));
+        if (settings.providerId !== "openrouter" && !nowLocal && !nowSynced) {
+          webSearchActive = false;
+          syncSearchUI();
+          showToast("Добавь ключ Tavily в Настройки → Поиск");
+          openSettingsModal("search");
+          return;
+        }
       }
+      webSearchActive = nextState;
+      syncSearchUI();
     };
     els.webSearchToggleBtn.addEventListener("click", toggleWebSearch);
     if (els.searchStatusChip) {
-      els.searchStatusChip.addEventListener("click", () => {
-        toggleWebSearch();
-        showToast(
-          webSearchActive
-            ? `Поиск в сети включён (${getSearchMaxResults()} ист.)`
-            : "Поиск в сети выключен"
-        );
-      });
+      els.searchStatusChip.addEventListener("click", toggleWebSearch);
     }
     if (els.searchCountDecBtn) {
       els.searchCountDecBtn.addEventListener("click", (e) => {

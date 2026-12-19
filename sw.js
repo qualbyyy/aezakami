@@ -1,12 +1,12 @@
-const CACHE_NAME = "aezakami-chat-v40";
+const CACHE_NAME = "aezakami-chat-v41";
 const ASSETS = [
   "./",
   "./index.html",
-  "./style.css",
+  "./style.css?v=41",
   "./config.js",
   "./markdown.js",
-  "./providers.js",
-  "./app.js",
+  "./providers.js?v=41",
+  "./app.js?v=41",
   "./favicon.svg",
   "./manifest.webmanifest",
 ];
@@ -29,21 +29,22 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
+  if (req.method !== "GET" || req.headers.has("range")) return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(req).then((cached) =>
+    caches.match(req, { ignoreSearch: false }).then((cached) =>
       fetch(req)
         .then((res) => {
-          if (res && res.ok) {
+          const cc = (res?.headers?.get("cache-control") || "").toLowerCase();
+          if (res && res.status === 200 && !cc.includes("no-store")) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy).catch(() => {}));
           }
           return res;
         })
-        .catch(() => cached)
+        .catch(async () => cached || (await caches.match(req, { ignoreSearch: true })) || Response.error())
     )
   );
 });
