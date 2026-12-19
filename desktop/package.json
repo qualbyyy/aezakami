@@ -1,0 +1,12 @@
+{
+  "name": "aezakami-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync:ui": "node scripts/sync-ui.mjs",
+    "dev": "node scripts/sync-ui.mjs && CARGO_BUILD_JOBS=1 cargo run --manifest-path src-tauri/Cargo.toml",
+    "build": "node scripts/sync-ui.mjs && CARGO_BUILD_JOBS=1 cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "check": "node scripts/sync-ui.mjs && CARGO_BUILD_JOBS=1 cargo check --manifest-path src-tauri/Cargo.toml"
+  }
+}
