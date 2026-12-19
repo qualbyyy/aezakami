@@ -5271,6 +5271,46 @@ button.badge {
   color: var(--md-on-primary-container);
 }
 
+.usage-pop-tier.is-premium {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .usage-pop-tier.is-premium {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+  }
+}
+
+:root[data-theme="dark"] .usage-pop-tier.is-premium {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+}
+
+:root[data-theme="light"] .usage-pop-tier.is-premium {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.usage-pop-tier.is-byok {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.usage-row-money {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.usage-spend-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--md-on-surface-variant);
+  padding-top: 2px;
+}
+
 .usage-pop-group {
   display: flex;
   flex-direction: column;
@@ -5347,6 +5387,16 @@ button.badge {
   padding-top: 8px;
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
+}
+
+.usage-pop-footer.has-split {
+  justify-content: space-between;
+}
+
+.usage-pop-link.is-muted {
+  color: var(--md-on-surface-variant);
+  font-weight: 500;
 }
 
 .usage-pop-link {

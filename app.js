@@ -50,6 +50,7 @@
     draft: "qchat_draft_v1",
     webStatus: "qchat_web_status_v1",
     localPersonas: "qchat_personas_v1",
+    spend: "qchat_spend_v1",
   };
 
   const MAX_TEXT_FILE_BYTES = 120 * 1024;
@@ -537,6 +538,193 @@
       merged.model = String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
     }
     return merged;
+  }
+
+  function getUtcDayKey(ts = Date.now()) {
+    return new Date(ts).toISOString().slice(0, 10);
+  }
+
+  function getEmptySpendBucket() {
+    return {
+      todayRub: 0,
+      monthRub: 0,
+      totalRub: 0,
+      todayRequests: 0,
+      monthRequests: 0,
+      todayPromptTokens: 0,
+      todayCompletionTokens: 0,
+      todayCacheReadTokens: 0,
+      monthPromptTokens: 0,
+      monthCompletionTokens: 0,
+      monthCacheReadTokens: 0,
+    };
+  }
+
+  function loadLocalSpend() {
+    const today = getUtcDayKey();
+    const month = today.slice(0, 7);
+    const saved = safeParse(localStorage.getItem(STORAGE_KEYS.spend), null);
+    const base = saved && typeof saved === "object" ? saved : {};
+    const bucket = {
+      ...getEmptySpendBucket(),
+      ...(base.byok && typeof base.byok === "object" ? base.byok : {}),
+    };
+    if (base.month !== month) {
+      bucket.monthRub = 0;
+      bucket.monthRequests = 0;
+      bucket.monthPromptTokens = 0;
+      bucket.monthCompletionTokens = 0;
+      bucket.monthCacheReadTokens = 0;
+    }
+    if (base.today !== today) {
+      bucket.todayRub = 0;
+      bucket.todayRequests = 0;
+      bucket.todayPromptTokens = 0;
+      bucket.todayCompletionTokens = 0;
+      bucket.todayCacheReadTokens = 0;
+    }
+    return { today, month, byok: bucket };
+  }
+
+  let localSpend = loadLocalSpend();
+
+  function saveLocalSpend() {
+    safeStorageSet(localStorage, STORAGE_KEYS.spend, JSON.stringify(localSpend));
+  }
+
+  function resetLocalByokSpend() {
+    const today = getUtcDayKey();
+    localSpend = { today, month: today.slice(0, 7), byok: getEmptySpendBucket() };
+    saveLocalSpend();
+    renderUsagePopover();
+    showToast("Счётчик трат BYOK сброшен", "success");
+  }
+
+  function formatRub(amount, approx = false) {
+    const val = Math.max(0, Number(amount) || 0);
+    const prefix = approx ? "~" : "";
+    if (val === 0) return `${prefix}0,00 ₽`;
+    if (val < 0.01) {
+      return `${prefix}${val.toFixed(4).replace(".", ",")} ₽`;
+    }
+    if (val < 10) {
+      return `${prefix}${val.toFixed(2).replace(".", ",")} ₽`;
+    }
+    return `${prefix}${val.toFixed(2).replace(".", ",")} ₽`;
+  }
+
+  function formatTokensCompact(n) {
+    const val = Math.max(0, Math.round(Number(n) || 0));
+    if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1).replace(".", ",")} млн`;
+    if (val >= 1_000) return `${(val / 1_000).toFixed(val >= 10_000 ? 0 : 1).replace(".", ",")} тыс.`;
+    return String(val);
+  }
+
+  function recordUsageAfterResponse(usage, providerId = settings.providerId) {
+    if (!usage) return;
+    const pTok = Math.max(0, Math.floor(Number(usage.promptTokens) || 0));
+    const cTok = Math.max(0, Math.floor(Number(usage.completionTokens) || 0));
+    const kTok = Math.max(0, Math.floor(Number(usage.cacheReadTokens) || 0));
+    const costRub = Math.max(0, Number(usage.costRub) || 0);
+    if (pTok === 0 && cTok === 0 && costRub === 0) return;
+
+    const isPrem = isPremiumProviderMode(providerId) || (isPremiumUser() && isBuiltinMode(providerId));
+    const isSyncedByok = isSyncedProviderMode(providerId) && !isPremiumProviderMode(providerId);
+    const today = getUtcDayKey();
+    const month = today.slice(0, 7);
+
+    if (isPrem || isSyncedByok) {
+      if (!webStatus || typeof webStatus !== "object") return;
+      if (!webStatus.spend || webStatus.spend.today !== today || webStatus.spend.month !== month) {
+        const sameMonth = webStatus.spend && webStatus.spend.month === month;
+        const prev = webStatus.spend || {};
+        const prevPrem = prev.bySource?.premium || {};
+        const prevByok = prev.bySource?.byok || {};
+        webStatus.spend = {
+          currency: "RUB",
+          today,
+          month,
+          todayRub: 0,
+          monthRub: sameMonth ? Number(prev.monthRub || 0) : 0,
+          todayRequests: 0,
+          monthRequests: sameMonth ? Number(prev.monthRequests || 0) : 0,
+          todayPromptTokens: 0,
+          todayCompletionTokens: 0,
+          todayCacheReadTokens: 0,
+          monthPromptTokens: sameMonth ? Number(prev.monthPromptTokens || 0) : 0,
+          monthCompletionTokens: sameMonth ? Number(prev.monthCompletionTokens || 0) : 0,
+          monthCacheReadTokens: sameMonth ? Number(prev.monthCacheReadTokens || 0) : 0,
+          bySource: {
+            premium: {
+              todayRub: 0,
+              monthRub: sameMonth ? Number(prevPrem.monthRub || 0) : 0,
+              todayRequests: 0,
+              monthRequests: sameMonth ? Number(prevPrem.monthRequests || 0) : 0,
+              todayTokens: 0,
+              monthTokens: sameMonth ? Number(prevPrem.monthTokens || 0) : 0,
+              todayPromptTokens: 0,
+              todayCompletionTokens: 0,
+              todayCacheReadTokens: 0,
+            },
+            byok: {
+              todayRub: 0,
+              monthRub: sameMonth ? Number(prevByok.monthRub || 0) : 0,
+              todayRequests: 0,
+              monthRequests: sameMonth ? Number(prevByok.monthRequests || 0) : 0,
+              todayTokens: 0,
+              monthTokens: sameMonth ? Number(prevByok.monthTokens || 0) : 0,
+              todayPromptTokens: 0,
+              todayCompletionTokens: 0,
+              todayCacheReadTokens: 0,
+            },
+          },
+        };
+      }
+      const sp = webStatus.spend;
+      sp.todayRub = Number(sp.todayRub || 0) + costRub;
+      sp.monthRub = Number(sp.monthRub || 0) + costRub;
+      sp.todayRequests = Number(sp.todayRequests || 0) + 1;
+      sp.monthRequests = Number(sp.monthRequests || 0) + 1;
+      sp.todayPromptTokens = Number(sp.todayPromptTokens || 0) + pTok;
+      sp.todayCompletionTokens = Number(sp.todayCompletionTokens || 0) + cTok;
+      sp.todayCacheReadTokens = Number(sp.todayCacheReadTokens || 0) + kTok;
+      sp.monthPromptTokens = Number(sp.monthPromptTokens || 0) + pTok;
+      sp.monthCompletionTokens = Number(sp.monthCompletionTokens || 0) + cTok;
+      sp.monthCacheReadTokens = Number(sp.monthCacheReadTokens || 0) + kTok;
+      const key = isPrem ? "premium" : "byok";
+      if (sp.bySource && sp.bySource[key]) {
+        sp.bySource[key].todayRub = Number(sp.bySource[key].todayRub || 0) + costRub;
+        sp.bySource[key].monthRub = Number(sp.bySource[key].monthRub || 0) + costRub;
+        sp.bySource[key].todayRequests = Number(sp.bySource[key].todayRequests || 0) + 1;
+        sp.bySource[key].monthRequests = Number(sp.bySource[key].monthRequests || 0) + 1;
+        sp.bySource[key].todayTokens = Number(sp.bySource[key].todayTokens || 0) + pTok + cTok;
+        sp.bySource[key].monthTokens = Number(sp.bySource[key].monthTokens || 0) + pTok + cTok;
+        sp.bySource[key].todayPromptTokens = Number(sp.bySource[key].todayPromptTokens || 0) + pTok;
+        sp.bySource[key].todayCompletionTokens =
+          Number(sp.bySource[key].todayCompletionTokens || 0) + cTok;
+        sp.bySource[key].todayCacheReadTokens =
+          Number(sp.bySource[key].todayCacheReadTokens || 0) + kTok;
+      }
+      saveCachedWebStatus(webStatus);
+      return;
+    }
+
+    if (!isBuiltinMode(providerId)) {
+      localSpend = loadLocalSpend();
+      const b = localSpend.byok;
+      b.todayRub += costRub;
+      b.monthRub += costRub;
+      b.totalRub += costRub;
+      b.todayRequests += 1;
+      b.monthRequests += 1;
+      b.todayPromptTokens += pTok;
+      b.todayCompletionTokens += cTok;
+      b.todayCacheReadTokens += kTok;
+      b.monthPromptTokens += pTok;
+      b.monthCompletionTokens += cTok;
+      b.monthCacheReadTokens += kTok;
+      saveLocalSpend();
+    }
   }
 
   function isBuiltinMode(providerId = settings.providerId) {
@@ -1962,7 +2150,7 @@
 
     if (els.quotaRingBtn && els.quotaRingFill) {
       const maxCtx = getActiveContextLimit();
-      const showRing = Boolean(maxCtx || webStatus?.quota || isLinked || builtin || isSyncedProviderMode());
+      const showRing = true;
       els.quotaRingBtn.hidden = !showRing;
       if (showRing) {
         const validCount = chat
@@ -3788,6 +3976,9 @@
       if (result?.quotaUpdate) {
         applyQuotaUpdate(result.quotaUpdate);
       }
+      if (result?.usage) {
+        recordUsageAfterResponse(result.usage, settings.providerId);
+      }
     } catch (err) {
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
       if (err?.name === "AbortError") {
@@ -5288,6 +5479,135 @@
       `<div class="usage-row-left"><span class="usage-row-label">${escapeHtml(label)}</span><span class="usage-row-sub">${escapeHtml(sub)}</span></div>` +
       `<div class="usage-row-right"><span>${escapeHtml(rightText)}</span>${makeMiniRingSvg(ratio)}</div>` +
       `</div>`;
+
+    const isPremiumMode = isPremiumProviderMode() || (isPremiumUser() && isBuiltinMode());
+    const isSyncedByokMode = isSyncedProviderMode() && !isPremiumProviderMode();
+    const isLocalByokMode = !isBuiltinMode() && !isSyncedProviderMode();
+
+    if (isPremiumMode || isSyncedByokMode || isLocalByokMode) {
+      const today = getUtcDayKey();
+      const month = today.slice(0, 7);
+      let todayRub = 0;
+      let monthRub = 0;
+      let totalRub = 0;
+      let todayReqs = 0;
+      let monthReqs = 0;
+      let todayTokens = 0;
+      let monthTokens = 0;
+      let pTok = 0;
+      let cTok = 0;
+      let kTok = 0;
+
+      if (isLocalByokMode) {
+        localSpend = loadLocalSpend();
+        const b = localSpend.byok;
+        todayRub = Number(b.todayRub || 0);
+        monthRub = Number(b.monthRub || 0);
+        totalRub = Number(b.totalRub || 0);
+        todayReqs = Number(b.todayRequests || 0);
+        monthReqs = Number(b.monthRequests || 0);
+        pTok = Number(b.todayPromptTokens || 0);
+        cTok = Number(b.todayCompletionTokens || 0);
+        kTok = Number(b.todayCacheReadTokens || 0);
+        todayTokens = pTok + cTok;
+        monthTokens = Number(b.monthPromptTokens || 0) + Number(b.monthCompletionTokens || 0);
+      } else {
+        const sp = webStatus?.spend || {};
+        const sameMonth = sp.month === month;
+        const sameDay = sp.today === today;
+        const srcKey = isPremiumMode ? "premium" : "byok";
+        const src = sp.bySource?.[srcKey];
+        if (src) {
+          todayRub = sameDay ? Number(src.todayRub || 0) : 0;
+          monthRub = sameMonth ? Number(src.monthRub || 0) : 0;
+          todayReqs = sameDay ? Number(src.todayRequests || 0) : 0;
+          monthReqs = sameMonth ? Number(src.monthRequests || 0) : 0;
+          todayTokens = sameDay ? Number(src.todayTokens || 0) : 0;
+          monthTokens = sameMonth ? Number(src.monthTokens || 0) : 0;
+          pTok = sameDay ? Number(src.todayPromptTokens || 0) : 0;
+          cTok = sameDay ? Number(src.todayCompletionTokens || 0) : 0;
+          kTok = sameDay ? Number(src.todayCacheReadTokens || 0) : 0;
+        } else {
+          todayRub = sameDay ? Number(sp.todayRub || 0) : 0;
+          monthRub = sameMonth ? Number(sp.monthRub || 0) : 0;
+          todayReqs = sameDay ? Number(sp.todayRequests || 0) : 0;
+          monthReqs = sameMonth ? Number(sp.monthRequests || 0) : 0;
+          todayTokens = sameDay
+            ? Number(sp.todayPromptTokens || 0) + Number(sp.todayCompletionTokens || 0)
+            : 0;
+          monthTokens = sameMonth
+            ? Number(sp.monthPromptTokens || 0) + Number(sp.monthCompletionTokens || 0)
+            : 0;
+          pTok = sameDay ? Number(sp.todayPromptTokens || 0) : 0;
+          cTok = sameDay ? Number(sp.todayCompletionTokens || 0) : 0;
+          kTok = sameDay ? Number(sp.todayCacheReadTokens || 0) : 0;
+        }
+      }
+
+      const spendRow = (label, sub, value) =>
+        `<div class="usage-row">` +
+        `<div class="usage-row-left"><span class="usage-row-label">${escapeHtml(label)}</span><span class="usage-row-sub">${escapeHtml(sub)}</span></div>` +
+        `<div class="usage-row-right usage-row-money"><span>${escapeHtml(value)}</span></div>` +
+        `</div>`;
+
+      const titleText = isPremiumMode ? "Расход" : "Примерные траты";
+      const tierBadge = isPremiumMode ? "Премиум" : "BYOK";
+      const tierCls = isPremiumMode ? " is-premium" : " is-byok";
+      const approx = !isPremiumMode;
+      const tokenParts =
+        pTok > 0 || cTok > 0
+          ? `вход ${formatTokensCompact(pTok)} · выход ${formatTokensCompact(cTok)}${
+              kTok > 0 ? ` · кэш ${formatTokensCompact(kTok)}` : ""
+            }`
+          : "пока без запросов";
+
+      els.usagePopover.innerHTML =
+        contextHtml +
+        `<div class="usage-pop-head">` +
+        `<span class="usage-pop-title">${titleText}</span>` +
+        `<span class="usage-pop-tier${tierCls}">${tierBadge}</span>` +
+        `</div>` +
+        `<div class="usage-pop-group">` +
+        spendRow(
+          "Сегодня",
+          `${todayReqs} запр. · ${formatTokensCompact(todayTokens)} ток.`,
+          formatRub(todayRub, approx)
+        ) +
+        spendRow(
+          "За месяц",
+          `${monthReqs} запр. · ${formatTokensCompact(monthTokens)} ток.`,
+          formatRub(monthRub, approx)
+        ) +
+        (isLocalByokMode
+          ? spendRow("Всего", "на этом устройстве", formatRub(totalRub, true))
+          : "") +
+        spendRow("Токены сегодня", tokenParts, formatTokensCompact(todayTokens)) +
+        `</div>` +
+        (isLocalByokMode
+          ? `<div class="usage-spend-note">Расчёт по прайсу моделей — сумма приблизительная.</div>`
+          : "") +
+        `<div class="usage-pop-footer${isLocalByokMode ? " has-split" : ""}">` +
+        (isLocalByokMode
+          ? `<button type="button" class="usage-pop-link is-muted" id="usageResetSpendBtn">Сбросить</button>`
+          : "") +
+        `<button type="button" class="usage-pop-link" id="usageOpenTariffBtn">Тариф и привязка</button>` +
+        `</div>`;
+
+      const resetBtn = $("usageResetSpendBtn");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          resetLocalByokSpend();
+        });
+      }
+      const linkBtn = $("usageOpenTariffBtn");
+      if (linkBtn) {
+        linkBtn.addEventListener("click", () => {
+          closeUsagePopover();
+          openSettingsModal("tariff");
+        });
+      }
+      return;
+    }
 
     els.usagePopover.innerHTML =
       contextHtml +

@@ -103,6 +103,165 @@
     },
   ];
 
+  const ASCENGATE_PRICES_RUB = {
+    "claude-haiku-5-5": { input: 2.62, output: 12.56, cacheRead: 0.79 },
+    "claude-sonnet-5-5": { input: 20.94, output: 99.44, cacheRead: 5.23 },
+    "claude-opus-5-5": { input: 47.1, output: 209.35, cacheRead: 9.94 },
+    "claude-fable-5-1": { input: 418.7, output: 1779.49, cacheRead: 52.34 },
+    "claude-opus-5": { input: 113.05, output: 523.38, cacheRead: 29.31 },
+    "claude-fable-5": { input: 418.7, output: 1779.49, cacheRead: 73.27 },
+    "claude-opus-4-7": { input: 36.64, output: 157.01, cacheRead: 9.42 },
+    "claude-fable-5.2": { input: 625.96, output: 3129.81, cacheRead: 17.79 },
+    "gpt-6-sol": { input: 8.37, output: 36.64, cacheRead: 2.09 },
+    "gpt-6-astra": { input: 523.38, output: 2616.9, cacheRead: 52.34 },
+    "gpt-6-luna": { input: 0.52, output: 2.62, cacheRead: 0.26 },
+    "gpt-6.1-sol": { input: 8.37, output: 36.64, cacheRead: 2.3 },
+    "gpt-6.1-terra": { input: 17.58, output: 87.9, cacheRead: 0.88 },
+    "gpt-6.2-sol": { input: 15.7, output: 62.81, cacheRead: 2.62 },
+    "gpt-6.2-astra": { input: 79.6, output: 398.08, cacheRead: 19.91 },
+    "gpt-6.3-astra": { input: 209.35, output: 1046.76, cacheRead: 20.94 },
+    "gemini-4-argon": { input: 253.29, output: 1266.45, cacheRead: 12.66 },
+    "gemini-4-carbon": { input: 143.93, output: 719.65, cacheRead: 14.39 },
+    "gemini-4-hydrogen": { input: 82.69, output: 413.47, cacheRead: 3.98 },
+    "gemini-4-neon": { input: 146.55, output: 575.72, cacheRead: 10.47 },
+    "gemini-helium": { input: 12.44, output: 51.81, cacheRead: 2.59 },
+    "grok-4.7": { input: 153.66, output: 460.89, cacheRead: 38.41 },
+    "deepseek-v4.1-flash": { input: 2.36, output: 9.42, cacheRead: 0.05 },
+    "deepseek-v4.1-flash-free": { input: 0, output: 0, cacheRead: 0 },
+    "deepseek-v4-pro": { input: 3.66, output: 10.99, cacheRead: 2.56 },
+    "deepseek-v4.1-flash-1214": { input: 2.36, output: 9.42, cacheRead: 0.05 },
+    "glm-5.3": { input: 9.21, output: 26.17, cacheRead: 4.19 },
+    "glm-5.3-flash": { input: 0.86, output: 1.68, cacheRead: 0.08 },
+    "glm-5.4": { input: 41.87, output: 157.01, cacheRead: 15.7 },
+    "kimi-k3": { input: 8.37, output: 31.4, cacheRead: 4.19 },
+    "kimi-k3.1-pro": { input: 28.84, output: 150.91, cacheRead: 2.89 },
+    "qwen3.8-max": { input: 126.65, output: 379.94, cacheRead: 15.83 },
+    "qwen-3.8-27b": { input: 14.55, output: 160.15, cacheRead: 2.91 },
+    "qwen4-35b-a3b": { input: 2.07, output: 15.54, cacheRead: 1.04 },
+    "qwen-4-max": { input: 15.7, output: 52.34, cacheRead: 5.23 },
+    "mimo-v2.6-pro": { input: 17.79, output: 37.68, cacheRead: 2.09 },
+    "mimo-v2.6-flash": { input: 2.09, output: 25.12, cacheRead: 2.09 },
+    "glm-5.3-flash-uncensored": { input: 8.37, output: 28.79, cacheRead: 2.09 },
+    "deepseek-v4-1-flash-uncensored": { input: 8.37, output: 41.87, cacheRead: 4.19 },
+    "qwen3.8-27b-uncensored": { input: 10.47, output: 52.34, cacheRead: 2.09 },
+    "kimi-k3-uncensored": { input: 423.94, output: 541.57, cacheRead: 423.94 },
+    "kimi-k3.1-pro-uncensored": { input: 209.35, output: 418.7, cacheRead: 52.34 },
+    "deepseek-v4-pro-uncensored": { input: 57.57, output: 314.03, cacheRead: 15.7 },
+    "mimo-v2.6-flash-uncensored": { input: 115.25, output: 373.82, cacheRead: 36.74 },
+    "glm-5.3-uncensored": { input: 130.85, output: 240.75, cacheRead: 19.89 },
+    "kimi-k3.1-pro-abliterated": { input: 209.35, output: 418.7, cacheRead: 52.34 },
+    "qwen4-35b-a3b-uncensored": { input: 7.85, output: 25.12, cacheRead: 1.15 },
+    "deepseek-v4.1-flash-1214-uncensored": { input: 6.76, output: 35.8, cacheRead: 0.38 },
+  };
+
+  const FALLBACK_MODEL_PRICES_RUB = {
+    "gpt-4o-mini": { input: 14, output: 56, cacheRead: 7 },
+    "gpt-4o": { input: 230, output: 920, cacheRead: 115 },
+    "gpt-4.1-mini": { input: 37, output: 148, cacheRead: 9 },
+    "gpt-4.1": { input: 185, output: 740, cacheRead: 46 },
+    "claude-3-5-haiku-20241022": { input: 74, output: 370, cacheRead: 7.4 },
+    "claude-sonnet-4-20250514": { input: 278, output: 1390, cacheRead: 27.8 },
+    "claude-opus-4-20250514": { input: 1390, output: 6950, cacheRead: 139 },
+    "gemini-2.5-flash": { input: 28, output: 230, cacheRead: 7 },
+    "gemini-2.5-pro": { input: 115, output: 920, cacheRead: 29 },
+    "gemini-2.0-flash": { input: 9.2, output: 37, cacheRead: 2.3 },
+    "deepseek-chat": { input: 25, output: 100, cacheRead: 6 },
+    "deepseek-reasoner": { input: 50, output: 200, cacheRead: 13 },
+    "llama-3.3-70b-versatile": { input: 54, output: 73, cacheRead: 27 },
+  };
+
+  function lookupModelPriceRub(modelId) {
+    const raw = String(modelId || "").trim().toLowerCase();
+    if (!raw) return null;
+    if (ASCENGATE_PRICES_RUB[raw]) return ASCENGATE_PRICES_RUB[raw];
+    if (FALLBACK_MODEL_PRICES_RUB[raw]) return FALLBACK_MODEL_PRICES_RUB[raw];
+    const stripped = raw.replace(/^[^/]+\//, "").replace(/:.*$/, "");
+    if (ASCENGATE_PRICES_RUB[stripped]) return ASCENGATE_PRICES_RUB[stripped];
+    if (FALLBACK_MODEL_PRICES_RUB[stripped]) return FALLBACK_MODEL_PRICES_RUB[stripped];
+    const normalizedDash = stripped.replace(/[_\s]+/g, "-");
+    if (ASCENGATE_PRICES_RUB[normalizedDash]) return ASCENGATE_PRICES_RUB[normalizedDash];
+    if (FALLBACK_MODEL_PRICES_RUB[normalizedDash]) return FALLBACK_MODEL_PRICES_RUB[normalizedDash];
+    if (/:free$/i.test(raw) || /-free$/i.test(stripped)) {
+      return { input: 0, output: 0, cacheRead: 0 };
+    }
+    const candidates = [
+      ...Object.entries(ASCENGATE_PRICES_RUB),
+      ...Object.entries(FALLBACK_MODEL_PRICES_RUB),
+    ].sort((a, b) => b[0].length - a[0].length);
+    for (const [key, price] of candidates) {
+      if (stripped.includes(key)) return price;
+    }
+    return null;
+  }
+
+  function estimateTokensFromChars(chars) {
+    const n = Math.max(0, Number(chars) || 0);
+    return n === 0 ? 0 : Math.max(1, Math.round(n / 3.6));
+  }
+
+  function parseUsageObject(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const prompt = Number(raw.prompt_tokens ?? raw.input_tokens ?? NaN);
+    const completion = Number(raw.completion_tokens ?? raw.output_tokens ?? NaN);
+    if (!Number.isFinite(prompt) && !Number.isFinite(completion)) return null;
+    const promptTokens = Number.isFinite(prompt) && prompt > 0 ? Math.floor(prompt) : 0;
+    const completionTokens = Number.isFinite(completion) && completion > 0 ? Math.floor(completion) : 0;
+    const rawCache = Number(
+      raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens ?? 0
+    );
+    const cacheReadTokens =
+      Number.isFinite(rawCache) && rawCache > 0 ? Math.min(promptTokens, Math.floor(rawCache)) : 0;
+    if (promptTokens === 0 && completionTokens === 0) return null;
+    return { promptTokens, completionTokens, cacheReadTokens };
+  }
+
+  function estimateMessagesInputChars(messages, systemPrompt) {
+    let chars = String(systemPrompt || "").length;
+    for (const m of messages || []) {
+      if (typeof m?.content === "string") {
+        chars += m.content.length + 12;
+      } else if (Array.isArray(m?.content)) {
+        for (const p of m.content) {
+          if (typeof p?.text === "string") chars += p.text.length;
+        }
+        chars += 12;
+      }
+      if (Array.isArray(m?.attachments)) {
+        for (const a of m.attachments) {
+          if (a?.kind === "text" && a.text) chars += String(a.text).length;
+        }
+      }
+    }
+    return chars;
+  }
+
+  function finalizeUsageStats({ rawUsage, model, inputChars, outputChars }) {
+    const estimated = !rawUsage;
+    const promptTokens = rawUsage ? rawUsage.promptTokens : estimateTokensFromChars(inputChars);
+    const completionTokens = rawUsage ? rawUsage.completionTokens : estimateTokensFromChars(outputChars);
+    const cacheReadTokens = rawUsage ? rawUsage.cacheReadTokens : 0;
+    const price = lookupModelPriceRub(model);
+    let costRub = 0;
+    let priced = false;
+    if (price) {
+      priced = true;
+      const uncached = Math.max(0, promptTokens - cacheReadTokens);
+      costRub =
+        (uncached * price.input +
+          cacheReadTokens * price.cacheRead +
+          completionTokens * price.output) /
+        1_000_000;
+    }
+    return {
+      promptTokens,
+      completionTokens,
+      cacheReadTokens,
+      costRub: Math.max(0, costRub),
+      priced,
+      estimated,
+    };
+  }
+
   function getPreset(id) {
     return PRESETS.find((p) => p.id === id) || PRESETS[0];
   }
@@ -831,7 +990,13 @@
         syncedProviderId: isSyncedTgProvider ? String(settings.providerId).slice(3) : undefined,
         syncedModel: isSyncedTgProvider ? String(settings.model || "").trim() : undefined,
       });
-      return { text: result.text, sources, searchQuery: searchQueryUsed, quotaUpdate: result.quotaUpdate };
+      return {
+        text: result.text,
+        sources,
+        searchQuery: searchQueryUsed,
+        quotaUpdate: result.quotaUpdate,
+        usage: result.usage,
+      };
     }
 
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
@@ -844,7 +1009,7 @@
     }
 
     if (preset.type === "anthropic") {
-      const text = await sendAnthropic({
+      const result = await sendAnthropic({
         baseUrl,
         settings,
         model,
@@ -857,10 +1022,10 @@
         onDelta,
         onReasoning,
       });
-      return { text, sources, searchQuery: searchQueryUsed };
+      return { text: result.text, sources, searchQuery: searchQueryUsed, usage: result.usage };
     }
 
-    const text = await sendOpenAI({
+    const result = await sendOpenAI({
       baseUrl,
       settings,
       model,
@@ -874,7 +1039,7 @@
       sources,
       useOpenRouterWebTool,
     });
-    return { text, sources, searchQuery: searchQueryUsed };
+    return { text: result.text, sources, searchQuery: searchQueryUsed, usage: result.usage };
   }
 
   function buildOpenAIMessageContent(m, { includeTextFiles = true, stripFileBlocks = false } = {}) {
@@ -1007,15 +1172,31 @@
       knownWebIsPro = quotaUpdate.isPro;
     }
 
+    const usageModel = syncedModel || String(settings.model || "").trim();
+    const inputChars = estimateMessagesInputChars(messages, systemPrompt);
+
     if (!stream || !res.body) {
       const data = await res.json();
       const text = data?.choices?.[0]?.message?.content || "";
       if (text) onDelta(text);
-      return { text, quotaUpdate };
+      const usage = finalizeUsageStats({
+        rawUsage: parseUsageObject(data?.usage),
+        model: usageModel,
+        inputChars,
+        outputChars: text.length,
+      });
+      return { text, quotaUpdate, usage };
     }
 
-    const text = await readOpenAISseStream(res.body, onDelta);
-    return { text, quotaUpdate };
+    const usageHolder = { raw: null };
+    const text = await readOpenAISseStream(res.body, onDelta, { usageHolder });
+    const usage = finalizeUsageStats({
+      rawUsage: usageHolder.raw,
+      model: usageModel,
+      inputChars,
+      outputChars: text.length,
+    });
+    return { text, quotaUpdate, usage };
   }
 
   function readQuotaHeaders(headers) {
@@ -1064,7 +1245,7 @@
     }
   }
 
-  async function readOpenAISseStream(bodyStream, onDelta, { sources } = {}) {
+  async function readOpenAISseStream(bodyStream, onDelta, { sources, usageHolder } = {}) {
     const reader = bodyStream.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
@@ -1082,6 +1263,10 @@
       if (json?.error?.message || typeof json?.error === "string") {
         const errText = json.error.message || json.error;
         throw new Error(String(errText));
+      }
+      if (usageHolder && json?.usage) {
+        const parsedUsage = parseUsageObject(json.usage);
+        if (parsedUsage) usageHolder.raw = parsedUsage;
       }
       collectUrlCitations(json?.choices?.[0]?.delta, sources);
       collectUrlCitations(json?.choices?.[0]?.message, sources);
@@ -1172,6 +1357,7 @@
       messages: apiMessages,
       stream,
     };
+    if (stream) body.stream_options = { include_usage: true };
     if (temperature !== undefined) body.temperature = temperature;
     if (maxTokens !== undefined) body.max_tokens = maxTokens;
     const effort = String(settings.reasoningEffort || "auto");
@@ -1184,6 +1370,8 @@
       body.tools = [{ type: "openrouter:web_search" }];
     }
 
+    const inputChars = estimateMessagesInputChars(apiMessages, "");
+
     let res = await fetchViaProxy(
       `${baseUrl}/chat/completions`,
       settings,
@@ -1191,15 +1379,26 @@
       true
     );
 
-    if (!res.ok && res.status === 400 && body.reasoning_effort) {
+    if (!res.ok && res.status === 400 && (body.stream_options || body.reasoning_effort)) {
       const retryBody = { ...body };
-      delete retryBody.reasoning_effort;
-      res = await fetchViaProxy(
-        `${baseUrl}/chat/completions`,
-        settings,
-        { method: "POST", body: JSON.stringify(retryBody), signal },
-        true
-      );
+      if (retryBody.stream_options) {
+        delete retryBody.stream_options;
+        res = await fetchViaProxy(
+          `${baseUrl}/chat/completions`,
+          settings,
+          { method: "POST", body: JSON.stringify(retryBody), signal },
+          true
+        );
+      }
+      if (!res.ok && res.status === 400 && retryBody.reasoning_effort) {
+        delete retryBody.reasoning_effort;
+        res = await fetchViaProxy(
+          `${baseUrl}/chat/completions`,
+          settings,
+          { method: "POST", body: JSON.stringify(retryBody), signal },
+          true
+        );
+      }
     }
 
     if (!res.ok) {
@@ -1212,10 +1411,24 @@
       collectUrlCitations(data?.choices?.[0], sources);
       const text = data?.choices?.[0]?.message?.content || "";
       if (text) onDelta(text);
-      return text;
+      const usage = finalizeUsageStats({
+        rawUsage: parseUsageObject(data?.usage),
+        model,
+        inputChars,
+        outputChars: text.length,
+      });
+      return { text, usage };
     }
 
-    return readOpenAISseStream(res.body, onDelta, { sources });
+    const usageHolder = { raw: null };
+    const text = await readOpenAISseStream(res.body, onDelta, { sources, usageHolder });
+    const usage = finalizeUsageStats({
+      rawUsage: usageHolder.raw,
+      model,
+      inputChars,
+      outputChars: text.length,
+    });
+    return { text, usage };
   }
 
   async function sendAnthropic({
@@ -1271,6 +1484,8 @@
       throw new Error(await extractErrorMessage(res));
     }
 
+    const inputChars = estimateMessagesInputChars(apiMessages, systemPrompt);
+
     if (!stream || !res.body) {
       const data = await res.json();
       const text = (data?.content || [])
@@ -1278,13 +1493,20 @@
         .map((b) => b.text)
         .join("");
       if (text) onDelta(text);
-      return text;
+      const usage = finalizeUsageStats({
+        rawUsage: parseUsageObject(data?.usage),
+        model,
+        inputChars,
+        outputChars: text.length,
+      });
+      return { text, usage };
     }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let fullText = "";
+    const anthropicUsage = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, seen: false };
 
     const handleEvent = (eventName, dataStr) => {
       let json;
@@ -1300,6 +1522,22 @@
           json?.message ||
           "Ошибка потока Anthropic";
         throw new Error(String(errText));
+      }
+      if (eventName === "message_start" && json?.message?.usage) {
+        const u = json.message.usage;
+        anthropicUsage.promptTokens = Math.max(0, Math.floor(Number(u.input_tokens) || 0));
+        anthropicUsage.cacheReadTokens = Math.max(0, Math.floor(Number(u.cache_read_input_tokens) || 0));
+        anthropicUsage.promptTokens += anthropicUsage.cacheReadTokens;
+        anthropicUsage.seen = true;
+        return;
+      }
+      if (eventName === "message_delta" && json?.usage) {
+        const outTok = Number(json.usage.output_tokens);
+        if (Number.isFinite(outTok) && outTok > 0) {
+          anthropicUsage.completionTokens = Math.floor(outTok);
+          anthropicUsage.seen = true;
+        }
+        return;
       }
       if (eventName !== "content_block_delta") return;
       const delta = json?.delta;
@@ -1335,7 +1573,19 @@
       }
     }
 
-    return fullText;
+    const usage = finalizeUsageStats({
+      rawUsage: anthropicUsage.seen
+        ? {
+            promptTokens: anthropicUsage.promptTokens,
+            completionTokens: anthropicUsage.completionTokens,
+            cacheReadTokens: anthropicUsage.cacheReadTokens,
+          }
+        : null,
+      model,
+      inputChars,
+      outputChars: fullText.length,
+    });
+    return { text: fullText, usage };
   }
 
   window.QChatProviders = {
@@ -1370,6 +1620,8 @@
     searchTavily,
     shouldRunWebSearch,
     buildWebSearchQuery,
+    lookupModelPriceRub,
+    estimateTokensFromChars,
     sendChat,
   };
 })();
