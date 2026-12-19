@@ -2687,9 +2687,18 @@
   }
 
   function autoResizeTextarea() {
+    const baseH = window.matchMedia("(max-width: 640px)").matches ? 36 : 38;
+    if (!els.promptInput.value) {
+      els.promptInput.style.height = `${baseH}px`;
+      els.promptInput.style.overflowY = "hidden";
+      updateComposerState();
+      return;
+    }
     els.promptInput.style.height = "auto";
-    const next = Math.min(200, Math.max(44, els.promptInput.scrollHeight));
+    const scrollH = els.promptInput.scrollHeight;
+    const next = Math.min(180, Math.max(baseH, scrollH));
     els.promptInput.style.height = `${next}px`;
+    els.promptInput.style.overflowY = scrollH > 180 ? "auto" : "hidden";
     updateComposerState();
   }
 

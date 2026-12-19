@@ -4767,7 +4767,7 @@ button.badge {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  min-height: 44px;
+  min-height: 38px;
 }
 
 .composer-tools {
@@ -4775,7 +4775,7 @@ button.badge {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  margin-bottom: 3px;
+  margin-bottom: 0;
 }
 
 .composer-plus-btn {
@@ -4863,12 +4863,21 @@ button.badge {
 .composer-pill-row .prompt-input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 24px;
+  box-sizing: border-box;
+  min-height: 38px;
+  height: 38px;
   max-height: 180px;
-  padding: 10px 4px 10px 2px;
+  padding: 8px 4px 8px 2px;
   font-size: 15px;
-  line-height: 1.45;
+  line-height: 22px;
+  overflow-y: hidden;
   align-self: center;
+}
+
+.composer-pill-row .prompt-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .composer-pill-row .composer-actions {
@@ -4876,7 +4885,7 @@ button.badge {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  margin-bottom: 3px;
+  margin-bottom: 0;
 }
 
 .composer-pill-row .mic-btn {
@@ -5456,7 +5465,11 @@ button.badge {
 @media (max-width: 640px) {
   .composer-card {
     border-radius: 26px;
-    padding: 5px 6px 5px 6px;
+    padding: 6px;
+  }
+
+  .composer-pill-row {
+    min-height: 36px;
   }
 
   .composer-pill-row .composer-tools {
@@ -5475,8 +5488,11 @@ button.badge {
   }
 
   .composer-pill-row .prompt-input {
+    min-height: 36px;
+    height: 36px;
     font-size: 16px;
-    padding: 8px 4px 8px 2px;
+    line-height: 22px;
+    padding: 7px 4px 7px 2px;
   }
 
   .composer-secondary-tools {
