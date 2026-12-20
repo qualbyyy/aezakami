@@ -518,6 +518,23 @@
     }
   }
 
+  function shouldFallbackToBuiltin(cfg) {
+    const pid = String(cfg?.providerId || "").trim();
+    if (!pid || pid === "default") return true;
+    if (pid === "qualby_builtin") return false;
+    if (pid.startsWith("tg:")) {
+      return !(Boolean(String(cfg?.webAccessToken || "").trim()) || isTelegramMiniApp());
+    }
+    const preset = PRESETS.find((p) => p.id === pid);
+    if (!preset) return true;
+    const baseUrl = normalizeBaseUrl(cfg?.baseUrl || preset.baseUrl);
+    if (preset.requiresKey && !isLocalEndpoint(baseUrl)) {
+      const hasKey = Boolean(String(cfg?.keysByProvider?.[pid] || "").trim());
+      if (!hasKey) return true;
+    }
+    return false;
+  }
+
   function loadSettings() {
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.settings), {});
     const merged = {
@@ -536,10 +553,11 @@
       merged.keysByProvider = { ...merged.keysByProvider, ...sessionKeys };
       merged.tavilyKey = sessionStorage.getItem(STORAGE_KEYS.sessionTavilyKey) || merged.tavilyKey || "";
     }
-    // Если раньше был дефолтный провайдер без сохранённого ключа — переводим на встроенную бесплатную модель
-    const hasAnySavedKey = Object.values(merged.keysByProvider || {}).some((v) => String(v || "").trim());
-    if (merged.providerId === "default" && !hasAnySavedKey && !String(merged.model || "").trim()) {
+    // Если выбран неизвестный/устаревший провайдер, не привязанный tg:* или BYOK без ключа —
+    // автоматически переключаем на встроенную модель, чтобы не показывать «Нужен ключ».
+    if (shouldFallbackToBuiltin(merged)) {
       merged.providerId = "qualby_builtin";
+      merged.baseUrl = "";
       merged.model = String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
     }
     return merged;
@@ -2583,7 +2601,16 @@
       if (tokenOverride === undefined) {
         saveCachedWebStatus(data);
       }
-      if (data?.model?.id && isBuiltinMode()) {
+      if (
+        tokenOverride === undefined &&
+        ((!data?.linked && isSyncedProviderMode()) ||
+          (isPremiumProviderMode() && !(data?.isPremium && data?.premiumProvider)))
+      ) {
+        settings.providerId = "qualby_builtin";
+        settings.baseUrl = "";
+        settings.model = data?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
+        saveSettingsToStorage();
+      } else if (data?.model?.id && isBuiltinMode()) {
         settings.model = data.model.id;
       }
       if (els.settingsModal?.classList?.contains("active")) {
@@ -4486,6 +4513,15 @@
       els.healthStatus.className = "health-status error";
       return;
     }
+    if (!isBuiltin && !isSynced) {
+      const preset = getPreset(form.providerId);
+      if (preset.requiresKey && !isLocalEndpoint(form.baseUrl) && !form.apiKey) {
+        switchSettingsTab("connection");
+        els.healthStatus.textContent = "Вставь API-ключ для выбранного провайдера или выбери «Встроенная».";
+        els.healthStatus.className = "health-status error";
+        return;
+      }
+    }
 
     if (!isBuiltin && !isSynced) {
       draftKeys[form.providerId] = form.apiKey;
@@ -4795,6 +4831,11 @@
         const data = await refreshWebStatus({ silent: false, tokenOverride: token });
         if (data && data.linked) {
           settings.webAccessToken = token;
+          if (!isConfigured()) {
+            settings.providerId = "qualby_builtin";
+            settings.baseUrl = "";
+            settings.model = data.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
+          }
           saveSettingsToStorage();
           saveCachedWebStatus(data);
           renderTariffUI();
