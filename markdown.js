@@ -338,8 +338,19 @@
     return `<div class="md">${html}</div>`;
   }
 
+  function stripThinkBlocks(raw) {
+    const parts = splitThinkBlocks(raw);
+    return parts
+      .filter((p) => p.type !== "think")
+      .map((p) => p.value)
+      .join("\n")
+      .replace(/^\s+/, "")
+      .replace(/\s+$/, "");
+  }
+
   window.QChatMarkdown = {
     renderMarkdown,
+    stripThinkBlocks,
     escapeHtml,
   };
 })();

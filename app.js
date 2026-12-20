@@ -2831,7 +2831,7 @@
     els.tariffPlusBanner.hidden = isPlus;
     if (els.buyPlusStarsBtn) {
       const tg = window?.Telegram?.WebApp;
-      const starsPrice = Number(webStatus?.starsPrice ?? 180);
+      const starsPrice = Number(webStatus?.starsPrice ?? 100);
       const canStars =
         isTelegramMiniApp() &&
         !isPlus &&
@@ -4226,7 +4226,13 @@
           `<polyline points="20 6 9 17 4 12"/></svg>`;
         copyBtn.innerHTML = copySvg;
         copyBtn.addEventListener("click", () => {
-          copyText(msg.content, "Скопировано");
+          const rawContent = String(msg.content || "");
+          const cleanAnswer = isUser
+            ? rawContent
+            : typeof window.QChatMarkdown?.stripThinkBlocks === "function"
+              ? window.QChatMarkdown.stripThinkBlocks(rawContent)
+              : rawContent.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "").trim();
+          copyText(cleanAnswer || rawContent, "Скопировано");
           copyBtn.innerHTML = checkSvg;
           copyBtn.classList.add("active");
           setTimeout(() => {
@@ -5367,7 +5373,7 @@
 
   // ===== ЭКСПОРТ =====
   function chatToMarkdown(chat) {
-    const lines = [`# ${chat.title || "Диалог AezakamiAI"}`, ""];
+    const lines = [`# ${chat.title || "Диалог αezαkαmi"}`, ""];
     for (const m of chat.messages) {
       const header = m.role === "user" ? "## Ты" : `## ${m.model || "Ассистент"}`;
       lines.push(header, "", m.content || "", "");
@@ -5545,7 +5551,7 @@
     els.linkWebTokenBtn.addEventListener("click", async () => {
       const token = els.webTokenInput.value.trim();
       if (!token) {
-        els.tariffLinkStatus.textContent = "Вставь код доступа (получи командой /web в боте AezakamiAI).";
+        els.tariffLinkStatus.textContent = "Вставь код доступа (получи командой /web в боте αezαkαmi).";
         els.tariffLinkStatus.className = "health-status error";
         return;
       }
@@ -5671,7 +5677,7 @@
       const token = String(settings.webAccessToken || "").trim();
       if (!token && !isTelegramMiniApp()) {
         els.tariffLinkStatus.textContent =
-          "Сначала привяжи код из бота AezakamiAI или напиши админу напрямую.";
+          "Сначала привяжи код из бота αezαkαmi или напиши админу напрямую.";
         els.tariffLinkStatus.className = "health-status error";
         return;
       }

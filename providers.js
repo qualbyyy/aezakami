@@ -621,15 +621,6 @@
 
   const SEARCH_PROVIDERS = [
     {
-      id: "tavily",
-      name: "Tavily",
-      needsKey: true,
-      needsUrl: false,
-      keyPlaceholder: "tvly-...",
-      keyUrl: "https://app.tavily.com/home",
-      hint: "AI-поиск с чистыми сниппетами. 1 000 запросов/мес бесплатно, работает и в браузере, и в десктопе.",
-    },
-    {
       id: "ddg",
       name: "DuckDuckGo",
       needsKey: false,
@@ -637,6 +628,15 @@
       keyPlaceholder: "",
       keyUrl: "",
       hint: "Работает сразу без API-ключа. В десктопе даёт полноценную веб-выдачу, в браузере — справки и Wikipedia.",
+    },
+    {
+      id: "tavily",
+      name: "Tavily",
+      needsKey: true,
+      needsUrl: false,
+      keyPlaceholder: "tvly-...",
+      keyUrl: "https://app.tavily.com/home",
+      hint: "AI-поиск с чистыми сниппетами. 1 000 запросов/мес бесплатно, работает и в браузере, и в десктопе.",
     },
     {
       id: "brave",
@@ -960,28 +960,49 @@
       // ignore and fall through to Wikipedia
     }
     if (out.length < count) {
-      try {
-        const lang = /[а-яё]/i.test(q) ? "ru" : "en";
-        const wikiRes = await fetch(
-          `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${count}&format=json&origin=*`,
-          { signal }
-        );
-        if (wikiRes.ok) {
-          const wiki = await wikiRes.json();
-          const hits = Array.isArray(wiki?.query?.search) ? wiki.query.search : [];
-          for (const h of hits) {
-            if (out.length >= count) break;
-            const title = String(h.title || "").trim();
-            if (!title) continue;
-            out.push({
-              title,
-              url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
-              snippet: decodeHtmlEntitiesBasic(h.snippet || "").slice(0, 600),
-            });
+      const wikiTokens = String(q || "")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !SEARCH_STOP_WORDS.has(w) && !VISION_GENERIC_WORDS.has(w));
+      if (wikiTokens.length > 0) {
+        try {
+          const lang = /[а-яё]/i.test(q) ? "ru" : "en";
+          const wikiRes = await fetch(
+            `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${Math.min(10, count + 4)}&format=json&origin=*`,
+            { signal }
+          );
+          if (wikiRes.ok) {
+            const wiki = await wikiRes.json();
+            const hits = Array.isArray(wiki?.query?.search) ? wiki.query.search : [];
+            const minMatches = wikiTokens.length >= 2 ? Math.min(wikiTokens.length, Math.ceil(wikiTokens.length * 0.6)) : 1;
+            for (const h of hits) {
+              if (out.length >= count) break;
+              const title = String(h.title || "").trim();
+              if (!title) continue;
+              if (/\((?:значения|disambiguation)\)\s*$/i.test(title)) continue;
+              const snippet = decodeHtmlEntitiesBasic(h.snippet || "").slice(0, 600);
+              const titleLow = title.toLowerCase();
+              const haystack = `${titleLow} ${snippet.toLowerCase()}`;
+              let matched = 0;
+              let matchedInTitle = 0;
+              for (const tok of wikiTokens) {
+                const stem = tok.length >= 5 ? tok.slice(0, Math.max(4, tok.length - 2)) : tok;
+                if (haystack.includes(stem)) matched += 1;
+                if (titleLow.includes(stem)) matchedInTitle += 1;
+              }
+              if (matched < minMatches) continue;
+              if (wikiTokens.length === 1 && matchedInTitle === 0) continue;
+              out.push({
+                title,
+                url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+                snippet,
+              });
+            }
           }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
     }
     return out;
@@ -1451,9 +1472,51 @@
     return lastClean.slice(0, 260);
   }
 
+  const VISION_GENERIC_WORDS = new Set([
+    "фото", "фотке", "фотку", "фотка", "фотографии", "фотография", "фотографию", "фотках",
+    "картинке", "картинку", "картинка", "картинках", "изображении", "изображение", "изображению",
+    "скрине", "скриншоте", "скриншот", "снимке", "снимок", "рисунке", "рисунок", "арте", "арт",
+    "меме", "мем", "экране", "этом", "этой", "это", "тут", "здесь", "нарисовано", "нарисован",
+    "нарисована", "изображено", "изображён", "изображен", "изображена", "показано", "написано",
+    "персонаж", "человек", "девушка", "парень", "герой",
+    "photo", "picture", "image", "pic", "screenshot", "drawing", "art", "shown", "here", "this",
+  ]);
+
+  function hasImageAttachment(msg) {
+    if (!msg || typeof msg !== "object") return false;
+    if (Array.isArray(msg.attachments) && msg.attachments.some((a) => a?.kind === "image" && a?.dataUrl)) {
+      return true;
+    }
+    if (Array.isArray(msg.content) && msg.content.some((p) => p?.type === "image_url" || p?.type === "image")) {
+      return true;
+    }
+    return false;
+  }
+
+  function hasNonVisionSearchTokens(text) {
+    const words = String(text || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !SEARCH_STOP_WORDS.has(w) && !VISION_GENERIC_WORDS.has(w));
+    return words.length > 0;
+  }
+
   function shouldRunWebSearch(text, messages) {
     const clean = String(text || "").trim();
     if (!clean) return false;
+
+    const lastUser = Array.isArray(messages)
+      ? [...messages].reverse().find((m) => m?.role === "user")
+      : null;
+
+    // Если к сообщению прикреплено изображение — текстовый веб-поиск не видит картинку.
+    // Запускаем его только при явной команде поиска И наличии конкретного текстового предмета поиска.
+    if (hasImageAttachment(lastUser)) {
+      if (!EXPLICIT_SEARCH_CMD_RE.test(clean)) return false;
+      return hasNonVisionSearchTokens(stripSearchWrappers(clean));
+    }
+
     // Явная просьба поискать — всегда ищем
     if (EXPLICIT_SEARCH_CMD_RE.test(clean)) {
       return Boolean(buildWebSearchQuery(messages || clean));
