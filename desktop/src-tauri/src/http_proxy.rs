@@ -1,0 +1,310 @@
+use futures_util::StreamExt;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Client, Method, Url};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use tokio::sync::oneshot;
+
+const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+const CONNECT_TIMEOUT_SECS: u64 = 15;
+const REQUEST_TIMEOUT_SECS: u64 = 120;
+
+const ALLOWED_PATHS: &[&str] = &["/models", "/chat/completions", "/messages"];
+const ALLOWED_HEADERS: &[&str] = &[
+    "authorization",
+    "content-type",
+    "accept",
+    "x-api-key",
+    "anthropic-version",
+    "anthropic-dangerous-direct-browser-access",
+];
+
+#[derive(Default)]
+pub struct HttpProxyState {
+    aborts: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpProxyRequest {
+    pub id: String,
+    pub url: String,
+    pub method: String,
+    pub headers: Option<HashMap<String, String>>,
+    pub body: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HttpProxyResponseMeta {
+    pub id: String,
+    pub status: u16,
+    pub status_text: String,
+    pub headers: HashMap<String, String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HttpProxyChunkPayload {
+    id: String,
+    data: String,
+    done: bool,
+    error: Option<String>,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    clean == "localhost" || clean == "127.0.0.1" || clean == "::1"
+}
+
+fn validate_target_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Пустой адрес запроса.".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "Некорректный URL провайдера.".to_string())?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URL не должен содержать учётные данные.".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "В URL отсутствует хост.".to_string())?;
+    let host_lc = host.to_ascii_lowercase();
+    if host_lc == "169.254.169.254" || host_lc == "metadata.google.internal" {
+        return Err("Этот адрес заблокирован политикой безопасности.".to_string());
+    }
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_host(host) => {}
+        _ => {
+            return Err(
+                "Разрешены только HTTPS-адреса (или HTTP для localhost/127.0.0.1).".to_string(),
+            );
+        }
+    }
+    let path = parsed.path();
+    if !ALLOWED_PATHS.iter().any(|suffix| path.ends_with(suffix)) {
+        return Err(
+            "Недопустимый путь API. Разрешены только /models, /chat/completions, /messages."
+                .to_string(),
+        );
+    }
+    Ok(parsed)
+}
+
+fn build_client() -> Result<Client, String> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+        .map_err(|e| format!("Не удалось инициализировать встроенный HTTP-клиент: {e}"))
+}
+
+#[tauri::command]
+pub async fn http_proxy_abort(
+    id: String,
+    state: tauri::State<'_, HttpProxyState>,
+) -> Result<bool, String> {
+    let sender = state
+        .aborts
+        .lock()
+        .map_err(|_| "Не удалось получить состояние запросов".to_string())?
+        .remove(id.trim());
+    if let Some(tx) = sender {
+        let _ = tx.send(());
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn http_proxy_stream(
+    req: HttpProxyRequest,
+    app: AppHandle,
+    state: tauri::State<'_, HttpProxyState>,
+) -> Result<HttpProxyResponseMeta, String> {
+    let req_id = req.id.trim().to_string();
+    if req_id.is_empty() || req_id.len() > 80 {
+        return Err("Некорректный идентификатор запроса.".to_string());
+    }
+    let url = validate_target_url(&req.url)?;
+    let method = match req.method.trim().to_ascii_uppercase().as_str() {
+        "GET" => Method::GET,
+        "POST" => Method::POST,
+        _ => return Err("Разрешены только методы GET и POST.".to_string()),
+    };
+
+    let mut headers = HeaderMap::new();
+    if let Some(map) = req.headers {
+        for (k, v) in map {
+            let key_lc = k.trim().to_ascii_lowercase();
+            if !ALLOWED_HEADERS.contains(&key_lc.as_str()) {
+                continue;
+            }
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(key_lc.as_bytes()),
+                HeaderValue::from_str(v.trim()),
+            ) {
+                headers.insert(name, val);
+            }
+        }
+    }
+
+    let body_bytes = if let Some(b) = req.body {
+        if b.len() > MAX_REQUEST_BYTES {
+            return Err("Тело запроса превышает допустимый лимит (2 МБ).".to_string());
+        }
+        Some(b)
+    } else {
+        None
+    };
+
+    let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
+    {
+        let mut guard = state
+            .aborts
+            .lock()
+            .map_err(|_| "Не удалось зарегистрировать запрос".to_string())?;
+        if guard.len() > 64 {
+            guard.clear();
+        }
+        guard.insert(req_id.clone(), cancel_tx);
+    }
+
+    let client = match build_client() {
+        Ok(c) => c,
+        Err(e) => {
+            if let Ok(mut g) = state.aborts.lock() {
+                g.remove(&req_id);
+            }
+            return Err(e);
+        }
+    };
+
+    let mut builder = client.request(method, url).headers(headers);
+    if let Some(body) = body_bytes {
+        builder = builder.body(body);
+    }
+
+    let response = tokio::select! {
+        res = builder.send() => res.map_err(|e| {
+            if let Ok(mut g) = state.aborts.lock() {
+                g.remove(&req_id);
+            }
+            if e.is_timeout() {
+                "Сервер модели не ответил вовремя (таймаут).".to_string()
+            } else {
+                format!("Ошибка соединения с провайдером: {e}")
+            }
+        })?,
+        _ = &mut cancel_rx => {
+            if let Ok(mut g) = state.aborts.lock() {
+                g.remove(&req_id);
+            }
+            return Err("Запрос отменён пользователем.".to_string());
+        }
+    };
+
+    let status = response.status().as_u16();
+    let status_text = response
+        .status()
+        .canonical_reason()
+        .unwrap_or("")
+        .to_string();
+    let mut resp_headers = HashMap::new();
+    for (k, v) in response.headers() {
+        if let Ok(val) = v.to_str() {
+            resp_headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
+        }
+    }
+
+    let aborts_ref = Arc::clone(&state.aborts);
+    let stream_id = req_id.clone();
+    tokio::spawn(async move {
+        let mut stream = response.bytes_stream();
+        let mut total_bytes: usize = 0;
+        let mut pending: Vec<u8> = Vec::new();
+        let mut error_msg: Option<String> = None;
+
+        loop {
+            tokio::select! {
+                _ = &mut cancel_rx => {
+                    error_msg = Some("Запрос отменён.".to_string());
+                    break;
+                }
+                next = stream.next() => {
+                    match next {
+                        Some(Ok(chunk)) => {
+                            total_bytes = total_bytes.saturating_add(chunk.len());
+                            if total_bytes > MAX_RESPONSE_BYTES {
+                                error_msg = Some("Ответ провайдера превысил лимит (8 МБ).".to_string());
+                                break;
+                            }
+                            pending.extend_from_slice(&chunk);
+                            // Emit only complete UTF-8 prefix so multi-byte Cyrillic/emoji never split
+                            let valid_len = match std::str::from_utf8(&pending) {
+                                Ok(_) => pending.len(),
+                                Err(e) => e.valid_up_to(),
+                            };
+                            if valid_len > 0 {
+                                let text = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
+                                pending.drain(..valid_len);
+                                let _ = app.emit(
+                                    "http-proxy-chunk",
+                                    HttpProxyChunkPayload {
+                                        id: stream_id.clone(),
+                                        data: text,
+                                        done: false,
+                                        error: None,
+                                    },
+                                );
+                            }
+                        }
+                        Some(Err(e)) => {
+                            error_msg = Some(format!("Ошибка чтения потока: {e}"));
+                            break;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+
+        let tail = if !pending.is_empty() {
+            String::from_utf8_lossy(&pending).into_owned()
+        } else {
+            String::new()
+        };
+
+        if let Ok(mut g) = aborts_ref.lock() {
+            g.remove(&stream_id);
+        }
+
+        let _ = app.emit(
+            "http-proxy-chunk",
+            HttpProxyChunkPayload {
+                id: stream_id,
+                data: tail,
+                done: true,
+                error: error_msg,
+            },
+        );
+    });
+
+    Ok(HttpProxyResponseMeta {
+        id: req_id,
+        status,
+        status_text,
+        headers: resp_headers,
+    })
+}

@@ -1,4 +1,5 @@
 mod documents;
+mod http_proxy;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -2174,7 +2175,10 @@ async fn open_in_os(
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
+        .manage(http_proxy::HttpProxyState::default())
         .invoke_handler(tauri::generate_handler![
+            http_proxy::http_proxy_stream,
+            http_proxy::http_proxy_abort,
             pick_workspace_folder,
             set_workspace_root,
             clear_workspace_root,

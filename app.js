@@ -544,6 +544,13 @@
     };
     if (!merged.proxyUrl && DEFAULT_CFG.proxyUrl) {
       merged.proxyUrl = normalizeBaseUrl(DEFAULT_CFG.proxyUrl);
+    } else if (
+      !merged.customProxyUrl &&
+      DEFAULT_CFG.proxyUrl &&
+      DEFAULT_CFG.fallbackProxyUrl &&
+      normalizeBaseUrl(merged.proxyUrl) === normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl)
+    ) {
+      merged.proxyUrl = normalizeBaseUrl(DEFAULT_CFG.proxyUrl);
     }
     if (!merged.webApiUrl && DEFAULT_CFG.webApiUrl) {
       merged.webApiUrl = normalizeBaseUrl(DEFAULT_CFG.webApiUrl);

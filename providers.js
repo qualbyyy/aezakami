@@ -460,10 +460,49 @@
     return { url: targetUrl, headers, errorTarget: normalizeBaseUrl(settings.baseUrl), usedProxy: false };
   }
 
+  function isGeoBlockMessage(text) {
+    return /country|region|territory|location|geo|not supported|not available|blocked|unsupported_country|access denied/i.test(
+      String(text || "")
+    );
+  }
+
+  async function shouldFallbackProxyResponse(res) {
+    if (!res) return false;
+    if (res.status === 451 || res.status === 502 || res.status === 503 || res.status === 504) {
+      return true;
+    }
+    if (res.status === 403) {
+      try {
+        const body = await res.clone().text();
+        return isGeoBlockMessage(body);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function getDesktopDirectFetch() {
+    if (typeof window === "undefined") return null;
+    const fn = window.QChatDesktopHttp?.fetch;
+    return typeof fn === "function" ? fn : null;
+  }
+
   async function fetchViaProxy(targetUrl, settings, init, hasBody = true) {
+    const hasCustomProxy = Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
+    const desktopFetch = getDesktopDirectFetch();
+    if (desktopFetch && !hasCustomProxy && !isLocalEndpoint(targetUrl)) {
+      const headers = buildHeaders(settings, hasBody);
+      try {
+        return await desktopFetch(targetUrl, { ...init, headers });
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        throw wrapFetchError(err, normalizeBaseUrl(settings.baseUrl) || targetUrl);
+      }
+    }
+
     const req = resolveRequest(targetUrl, settings, hasBody);
     const fallbackProxy = normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl || "");
-    const hasCustomProxy = Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
     const canFallback =
       req.usedProxy && !hasCustomProxy && fallbackProxy && fallbackProxy !== req.url;
 
@@ -485,7 +524,7 @@
       throw wrapFetchError(err, req.errorTarget);
     }
 
-    if (canFallback && (res.status === 502 || res.status === 503 || res.status === 504)) {
+    if (canFallback && (await shouldFallbackProxyResponse(res))) {
       return retryOnFallback();
     }
     return res;

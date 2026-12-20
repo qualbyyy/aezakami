@@ -6,7 +6,158 @@
   "use strict";
 
   const invoke = window.__TAURI__?.core?.invoke;
+  const listen = window.__TAURI__?.event?.listen;
   if (typeof invoke !== "function") return;
+
+  let nextHttpReqSeq = 1;
+  async function desktopDirectFetch(targetUrl, init = {}) {
+    if (typeof listen !== "function") {
+      throw new Error("Встроенный HTTP-клиент десктопа недоступен.");
+    }
+    const signal = init.signal || null;
+    if (signal?.aborted) {
+      const abortErr = new Error("Запрос отменён.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
+    const id = `dp-${Date.now()}-${nextHttpReqSeq++}`;
+    const method = String(init.method || "GET").toUpperCase();
+    const rawHeaders = init.headers || {};
+    const headers = {};
+    if (rawHeaders instanceof Headers) {
+      rawHeaders.forEach((v, k) => {
+        headers[String(k)] = String(v);
+      });
+    } else if (typeof rawHeaders === "object") {
+      for (const [k, v] of Object.entries(rawHeaders)) {
+        if (v !== undefined && v !== null) headers[String(k)] = String(v);
+      }
+    }
+    const body = typeof init.body === "string" ? init.body : undefined;
+    const encoder = new TextEncoder();
+
+    let streamController = null;
+    let streamClosed = false;
+    let unlisten = null;
+    const bufferedChunks = [];
+
+    const cleanup = () => {
+      if (unlisten) {
+        const fn = unlisten;
+        unlisten = null;
+        Promise.resolve(fn()).catch(() => {});
+      }
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    const closeStream = (errMsg = null) => {
+      if (streamClosed) return;
+      streamClosed = true;
+      cleanup();
+      if (streamController) {
+        try {
+          if (errMsg) {
+            streamController.error(new Error(errMsg));
+          } else {
+            streamController.close();
+          }
+        } catch {
+          // stream already closed
+        }
+      }
+    };
+
+    const onAbort = () => {
+      invoke("http_proxy_abort", { id }).catch(() => {});
+      const abortErr = new Error("Запрос отменён.");
+      abortErr.name = "AbortError";
+      if (streamController && !streamClosed) {
+        streamClosed = true;
+        cleanup();
+        try {
+          streamController.error(abortErr);
+        } catch {
+          // ignore
+        }
+      } else {
+        cleanup();
+      }
+    };
+
+    unlisten = await listen("http-proxy-chunk", (event) => {
+      const payload = event?.payload;
+      if (!payload || payload.id !== id) return;
+      if (payload.data) {
+        const bytes = encoder.encode(String(payload.data));
+        if (streamController && !streamClosed) {
+          try {
+            streamController.enqueue(bytes);
+          } catch {
+            // ignore
+          }
+        } else if (!streamClosed) {
+          bufferedChunks.push(bytes);
+        }
+      }
+      if (payload.done) {
+        closeStream(payload.error || null);
+      }
+    });
+
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    let meta;
+    try {
+      meta = await invoke("http_proxy_stream", {
+        req: { id, url: String(targetUrl), method, headers, body },
+      });
+    } catch (err) {
+      cleanup();
+      if (signal?.aborted) {
+        const abortErr = new Error("Запрос отменён.");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      throw new Error(typeof err === "string" ? err : err?.message || "Ошибка встроенного прокси.");
+    }
+
+    const readable = new ReadableStream({
+      start(controller) {
+        streamController = controller;
+        while (bufferedChunks.length > 0) {
+          controller.enqueue(bufferedChunks.shift());
+        }
+        if (streamClosed) {
+          try {
+            controller.close();
+          } catch {
+            // ignore
+          }
+        }
+      },
+      cancel() {
+        invoke("http_proxy_abort", { id }).catch(() => {});
+        streamClosed = true;
+        cleanup();
+      },
+    });
+
+    const respHeaders = new Headers(meta?.headers || {});
+    return new Response(readable, {
+      status: Number(meta?.status || 200),
+      statusText: String(meta?.statusText || ""),
+      headers: respHeaders,
+    });
+  }
+
+  if (typeof listen === "function") {
+    window.QChatDesktopHttp = { fetch: desktopDirectFetch };
+  }
 
   const STORAGE_WORKSPACE = "qchat_desktop_workspace_v1";
   const STORAGE_TRUST = "qchat_desktop_trust_v1";
@@ -1963,14 +2114,41 @@
     return { url: targetUrl, headers: { ...headers }, usedProxy: false };
   }
 
+  async function shouldFallbackAgentProxy(res) {
+    if (!res) return false;
+    if (res.status === 451 || res.status === 502 || res.status === 503 || res.status === 504) {
+      return true;
+    }
+    if (res.status === 403) {
+      try {
+        const body = await res.clone().text();
+        return /country|region|territory|location|geo|not supported|not available|blocked|unsupported_country|access denied/i.test(
+          String(body || "")
+        );
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   async function fetchAgentResponse({ targetUrl, settings, headers, body, signal, useProxy }) {
     const init = {
       method: "POST",
       body: JSON.stringify(body),
       signal,
     };
-    const first = buildAgentRequest(targetUrl, settings, headers, useProxy);
     const { fallbackProxyUrl, hasCustomProxy } = getAgentProxyConfig(settings);
+    if (
+      useProxy &&
+      !hasCustomProxy &&
+      !isLocalTarget(targetUrl) &&
+      typeof window.QChatDesktopHttp?.fetch === "function"
+    ) {
+      return await window.QChatDesktopHttp.fetch(targetUrl, { ...init, headers });
+    }
+
+    const first = buildAgentRequest(targetUrl, settings, headers, useProxy);
     const canFallback = Boolean(
       first.usedProxy &&
         !hasCustomProxy &&
@@ -2003,7 +2181,7 @@
         "Сетевая ошибка: сервер модели недоступен, оборвалось соединение или мешает VPN/блокировщик."
       );
     }
-    if (canFallback && (res.status === 502 || res.status === 503 || res.status === 504)) {
+    if (canFallback && (await shouldFallbackAgentProxy(res))) {
       try {
         return await fetchFallback();
       } catch (fallbackErr) {
