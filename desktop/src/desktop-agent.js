@@ -692,9 +692,9 @@
       /<(tool_call|function_call|tool_use)(?:\s[^>]*)?>\s*[\s\S]*?<\/\1\s*>/gi,
       ""
     );
-    // Complete DSML calls wrapper
+    // Complete DSML calls/function_calls/tool_calls wrapper
     out = out.replace(
-      new RegExp(`<${DSML_PREFIX}?calls>\\s*[\\s\\S]*?<\\/${DSML_PREFIX}?calls\\s*>`, "gi"),
+      new RegExp(`<${DSML_PREFIX}?(?:calls|function_calls|tool_calls)>\\s*[\\s\\S]*?<\\/${DSML_PREFIX}?(?:calls|function_calls|tool_calls)\\s*>`, "gi"),
       ""
     );
     // Complete Anthropic function_calls wrapper
@@ -704,7 +704,7 @@
     // Truncated/unclosed trailing DSML markup (very distinctive tags)
     out = out.replace(
       new RegExp(
-        `<(?:[｜|¦∣]\\s*)?DSML(?:[｜|¦∣]\\s*)?(?:calls|invoke|parameter)\\b[\\s\\S]*$`,
+        `<(?:[｜|¦∣]\\s*)?DSML(?:[｜|¦∣]\\s*)?(?:calls|function_calls|tool_calls|function_call|tool_call|invoke|parameter)\\b[\\s\\S]*$`,
         "gi"
       ),
       ""
@@ -723,7 +723,7 @@
     );
     // Stray closing tags
     out = out.replace(
-      new RegExp(`<\\/${DSML_PREFIX}?(?:calls|invoke|parameter)\\s*>`, "gi"),
+      new RegExp(`<\\/${DSML_PREFIX}?(?:calls|function_calls|tool_calls|function_call|tool_call|invoke|parameter)\\s*>`, "gi"),
       ""
     );
     out = out.replace(/<\/(?:tool_call|function_calls|function_call|tool_use|invoke|parameter)\s*>/gi, "");
@@ -732,8 +732,17 @@
 
   function formatNormalizedToolCalls(calls) {
     return calls
-      .map((c) => `<tool_call>${JSON.stringify({ name: c.name, arguments: c.args })}</tool_call>`)
+      .map(
+        (c) =>
+          `<tool_call>${JSON.stringify({ name: c.name, arguments: c.args }).replace(/</g, "\\u003c")}</tool_call>`
+      )
       .join("\n");
+  }
+
+  function parseBoolArg(val) {
+    if (val === true) return true;
+    if (typeof val === "string") return val.trim().toLowerCase() === "true";
+    return false;
   }
 
   function truncateToolResult(resultStr, maxChars = 9000) {
@@ -950,7 +959,7 @@
         const target = typeof args?.target === "string" ? args.target : null;
         const replacement = typeof args?.replacement === "string" ? args.replacement : null;
         const content = typeof args?.content === "string" ? args.content : null;
-        const replaceAll = Boolean(args?.replace_all);
+        const replaceAll = parseBoolArg(args?.replace_all);
 
         if (trustMode === "ask") {
           setLiveStepStatus(`Жду подтверждения правки: ${filePath}`);
@@ -1094,7 +1103,7 @@
 
       if (name === "git_status" || name === "git_diff" || name === "git_log") {
         const action = name.slice(4);
-        const full = name === "git_diff" && args?.full === true;
+        const full = name === "git_diff" && parseBoolArg(args?.full);
         setLiveStepStatus(`git ${action}`);
         const res = await invoke("git_info", { action, full });
         steps.push({
@@ -1159,10 +1168,58 @@
     const out = [{ role: "system", content: systemPrompt }];
     for (const m of messages) {
       if (m.role !== "user" && m.role !== "assistant") continue;
-      const text = String(m.content || "");
-      if (text) out.push({ role: m.role, content: text });
+      const attachments = Array.isArray(m.attachments) ? m.attachments : [];
+      const textParts = [];
+      const imageParts = [];
+      for (const att of attachments) {
+        if (!att) continue;
+        if (att.kind === "image" && typeof att.dataUrl === "string" && att.dataUrl.startsWith("data:image/")) {
+          imageParts.push({ type: "image_url", image_url: { url: att.dataUrl } });
+        } else if (att.kind === "text" && typeof att.text === "string") {
+          const safeName = String(att.name || "file.txt").replace(/["<>]/g, "_");
+          textParts.push(`<file name="${safeName}">\n${att.text}\n</file>`);
+        }
+      }
+      const baseText = String(m.content || "");
+      const combinedText = textParts.length > 0
+        ? [baseText, ...textParts].filter(Boolean).join("\n\n")
+        : baseText;
+      if (imageParts.length > 0 && m.role === "user") {
+        const parts = [];
+        if (combinedText) parts.push({ type: "text", text: combinedText });
+        parts.push(...imageParts);
+        out.push({ role: "user", content: parts });
+      } else if (combinedText) {
+        out.push({ role: m.role, content: combinedText });
+      }
     }
     return out;
+  }
+
+  function hasAnyTextFileAttachments(messages) {
+    return Array.isArray(messages) && messages.some(
+      (m) => Array.isArray(m?.attachments) && m.attachments.some((a) => a?.kind === "text")
+    );
+  }
+
+  function mergeUsageTotals(acc, rawUsage) {
+    if (!rawUsage || typeof rawUsage !== "object") return acc;
+    const isAnthropic = rawUsage.prompt_tokens === undefined && rawUsage.input_tokens !== undefined;
+    const p = Number(rawUsage.prompt_tokens ?? rawUsage.input_tokens ?? rawUsage.promptTokens ?? 0) || 0;
+    const c = Number(rawUsage.completion_tokens ?? rawUsage.output_tokens ?? rawUsage.completionTokens ?? 0) || 0;
+    const cache =
+      Number(
+        rawUsage.prompt_tokens_details?.cached_tokens ??
+          rawUsage.cache_read_input_tokens ??
+          rawUsage.cacheReadTokens ??
+          0
+      ) || 0;
+    if (p <= 0 && c <= 0) return acc;
+    const next = acc || { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0 };
+    next.promptTokens += isAnthropic ? p + cache : p;
+    next.completionTokens += c;
+    next.cacheReadTokens += cache;
+    return next;
   }
 
   function normalizeUrl(url) {
@@ -1259,6 +1316,16 @@
       if (!headers || typeof headers.get !== "function") return null;
       const parseNum = (raw) => (raw == null || raw === "" ? undefined : Number(raw));
       const tier = headers.get("X-QChat-Tier");
+      const isPremium = headers.get("X-QChat-Premium") === "1" || tier === "premium";
+      const unlimited = headers.get("X-QChat-Unlimited") === "1" || isPremium;
+      if (isPremium || unlimited) {
+        return {
+          tier: tier || "premium",
+          isPro: true,
+          isPremium,
+          unlimited: true,
+        };
+      }
       const dayUsed = parseNum(headers.get("X-QChat-Day-Used"));
       const dayLimit = parseNum(headers.get("X-QChat-Day-Limit"));
       const rpmLimit = parseNum(headers.get("X-QChat-Rpm-Limit"));
@@ -1436,11 +1503,13 @@
         ? effortRaw
         : undefined;
 
+    const hasTextFiles = hasAnyTextFileAttachments(messages);
     const buildBody = (msgs, includeTools = true) => {
       const body = { messages: msgs, stream: false };
       if (usesWebApi) {
         body.desktopAgent = true;
         body.workspaceName = workspace?.name || "";
+        if (hasTextFiles) body.hasTextFiles = true;
       }
       if (usesWebApi && settings.activeProjectId) {
         body.projectId = String(settings.activeProjectId).trim();
@@ -1478,6 +1547,9 @@
       // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
       if (err?.name === "AbortError") throw err;
     }
+
+    let accumulatedUsage = null;
+    let hadRealToolCall = false;
 
     for (let round = 0; round < (isExtended ? MAX_AGENT_ROUNDS_EXTENDED : MAX_AGENT_ROUNDS_STANDARD); round++) {
       const maxRounds = isExtended ? MAX_AGENT_ROUNDS_EXTENDED : MAX_AGENT_ROUNDS_STANDARD;
@@ -1526,6 +1598,12 @@
       }
 
       if (!res.ok) {
+        if (res.status === 429 && hadRealToolCall) {
+          const errMsg = await readHttpErrorText(res);
+          finalAnswer = `Агент приостановлен из-за лимита запросов (429): ${errMsg}\n\nВыполненные шаги сохранены в сводке выше — повтори запрос чуть позже, чтобы продолжить.`;
+          onDelta(finalAnswer);
+          break;
+        }
         throw new Error(await readHttpErrorText(res));
       }
 
@@ -1533,11 +1611,15 @@
       if (quota) quotaUpdate = quota;
 
       const data = await res.json();
+      if (data?.usage) {
+        accumulatedUsage = mergeUsageTotals(accumulatedUsage, data.usage);
+      }
       const choiceMsg = data?.choices?.[0]?.message || {};
       const assistantContent = String(choiceMsg.content || "");
       const nativeCalls = Array.isArray(choiceMsg.tool_calls) ? choiceMsg.tool_calls : [];
 
       if (nativeCalls.length > 0) {
+        hadRealToolCall = true;
         // Limit BEFORE pushing the assistant message so tool_call ids always match tool responses.
         const limitedCalls = nativeCalls.slice(0, 4).map((tc, idx) => {
           const fn = tc?.function || {};
@@ -1571,7 +1653,7 @@
           apiMessages.push({
             role: "tool",
             tool_call_id: tc.id,
-            content: resultStr,
+            content: truncateToolResult(resultStr, 9000),
           });
         }
         continue;
@@ -1580,6 +1662,7 @@
       // XML / DSML fallback (DeepSeek <｜DSML｜calls>, Anthropic <function_calls>, <tool_call> JSON)
       const xmlCalls = parseXmlToolCalls(assistantContent);
       if (xmlCalls.length > 0) {
+        hadRealToolCall = true;
         const limitedXml = xmlCalls.slice(0, 4);
         // Normalize into clean <tool_call> JSON in history so the model stops emitting DSML
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
@@ -1594,7 +1677,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && steps.length > 0 && round < maxRounds - 1) {
+      if (!cleanedAnswer && hadRealToolCall && round < maxRounds - 1) {
         // Tool tag was truncated/malformed; ask for a clean answer without tool calls
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
@@ -1666,6 +1749,7 @@
       sources: searchInfo.sources || [],
       searchQuery: searchInfo.searchQuery || "",
       quotaUpdate: quotaUpdate || undefined,
+      usage: accumulatedUsage || undefined,
       agentSteps: steps,
     };
   }
@@ -1697,11 +1781,23 @@
       if (err?.name === "AbortError") throw err;
     }
 
+    const searchInfo = await prepareAgentWebSearch(settings, messages, webSearch, signal);
+    if (searchInfo.contextText) {
+      systemPrompt = `${systemPrompt}\n\n${searchInfo.contextText}`;
+    }
+
     const apiMessages = [];
     for (const m of messages) {
       if (m.role !== "user" && m.role !== "assistant") continue;
       const text = String(m.content || "");
-      if (text) apiMessages.push({ role: m.role, content: text });
+      const hasAtts = Array.isArray(m.attachments) && m.attachments.length > 0;
+      if (text || hasAtts) {
+        apiMessages.push({
+          role: m.role,
+          content: text,
+          ...(hasAtts ? { attachments: m.attachments } : {}),
+        });
+      }
     }
 
     const pushUserNudge = (text) => {
@@ -1714,10 +1810,11 @@
     };
 
     let finalAnswer = "";
-    let sources = [];
-    let searchQuery = "";
+    let sources = searchInfo.sources || [];
+    let searchQuery = searchInfo.searchQuery || "";
     let quotaUpdate = null;
-    let firstRound = true;
+    let accumulatedUsage = null;
+    let hadRealToolCall = false;
     const maxRounds = MAX_AGENT_ROUNDS_EXTENDED;
 
     for (let round = 0; round < maxRounds; round++) {
@@ -1726,16 +1823,17 @@
         messages: apiMessages,
         signal,
         onDelta: () => {},
-        webSearch: Boolean(webSearch) && firstRound,
+        webSearch: false,
       });
-      firstRound = false;
       if (Array.isArray(result?.sources) && result.sources.length > 0) sources = result.sources;
       if (result?.searchQuery) searchQuery = result.searchQuery;
       if (result?.quotaUpdate) quotaUpdate = result.quotaUpdate;
+      if (result?.usage) accumulatedUsage = mergeUsageTotals(accumulatedUsage, result.usage);
 
       const assistantContent = String(result?.text || "");
       const xmlCalls = parseXmlToolCalls(assistantContent);
       if (xmlCalls.length > 0) {
+        hadRealToolCall = true;
         const limitedXml = xmlCalls.slice(0, 4);
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
         const results = [];
@@ -1749,7 +1847,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && steps.length > 0 && round < maxRounds - 1) {
+      if (!cleanedAnswer && hadRealToolCall && round < maxRounds - 1) {
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
         }
@@ -1803,6 +1901,7 @@
       sources,
       searchQuery,
       quotaUpdate: quotaUpdate || undefined,
+      usage: accumulatedUsage || undefined,
       agentSteps: steps,
     };
   }

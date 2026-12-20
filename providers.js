@@ -630,6 +630,7 @@
     const tmaInitData = getTelegramInitData();
     if (tmaInitData) {
       headers["Authorization"] = `tma ${tmaInitData}`;
+      headers["X-Telegram-Init-Data"] = tmaInitData;
     } else {
       const token = String(settings?.webAccessToken || "").trim();
       if (token) headers["Authorization"] = `Bearer ${token}`;

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,8 +16,10 @@ const DEFAULT_CMD_TIMEOUT_SECS: u64 = 30;
 const MAX_CMD_TIMEOUT_SECS: u64 = 120;
 const MAX_SEARCH_FILE_BYTES: u64 = 1_000_000;
 const MAX_UNDO_FILE_BYTES: u64 = 5_000_000;
+const MAX_EDIT_FILE_BYTES: u64 = 4_000_000;
 const MAX_UNDO_ENTRIES: usize = 40;
 const MAX_RULES_BYTES: usize = 6_000;
+const GIT_CMD_TIMEOUT_SECS: u64 = 15;
 
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "build", ".wrangler", "__pycache__"];
 
@@ -218,6 +220,41 @@ fn resolve_existing_in_workspace(root: &Path, raw_path: &str) -> Result<PathBuf,
     Ok(canonical)
 }
 
+fn strip_windows_verbatim(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = path.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn path_starts_with_root(path: &Path, root: &Path) -> bool {
+    let norm_path = strip_windows_verbatim(path);
+    let norm_root = strip_windows_verbatim(root);
+    #[cfg(target_os = "windows")]
+    {
+        let p_comps: Vec<String> = norm_path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        let r_comps: Vec<String> = norm_root
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        p_comps.len() >= r_comps.len() && p_comps[..r_comps.len()] == r_comps[..]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        norm_path.starts_with(&norm_root)
+    }
+}
+
 fn resolve_writable_in_workspace(root: &Path, raw_path: &str) -> Result<(PathBuf, PathBuf), String> {
     let canonical_root = root
         .canonicalize()
@@ -230,7 +267,7 @@ fn resolve_writable_in_workspace(root: &Path, raw_path: &str) -> Result<(PathBuf
     let raw = Path::new(trimmed);
     let target = if raw.is_absolute() {
         let abs = PathBuf::from(raw);
-        if !abs.starts_with(&canonical_root) {
+        if !path_starts_with_root(&abs, &canonical_root) {
             return Err("Путь выходит за пределы выбранной рабочей папки".to_string());
         }
         if abs.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -336,6 +373,17 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> (String, bool) {
         end -= 1;
     }
     (s[..end].to_string(), true)
+}
+
+fn detect_dominant_eol(text: &str) -> &'static str {
+    let crlf_count = text.matches("\r\n").count();
+    let total_lf = text.bytes().filter(|&b| b == b'\n').count();
+    let pure_lf = total_lf.saturating_sub(crlf_count);
+    if crlf_count > 0 && crlf_count >= pure_lf {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 fn convert_eol(text: &str, eol: &str) -> String {
@@ -446,6 +494,7 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
 #[tauri::command]
 async fn set_workspace_root(path: String, state: tauri::State<'_, AppState>) -> Result<WorkspaceInfo, String> {
     let ws_handle = state.workspace_root.clone();
+    let undo_handle = state.undo_stack.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<WorkspaceInfo, String> {
         let p = PathBuf::from(path.trim());
         let canonical = p
@@ -459,6 +508,10 @@ async fn set_workspace_root(path: String, state: tauri::State<'_, AppState>) -> 
             .lock()
             .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
         *guard = Some(canonical);
+        drop(guard);
+        if let Ok(mut stack) = undo_handle.lock() {
+            stack.clear();
+        }
         Ok(info)
     })
     .await
@@ -468,11 +521,16 @@ async fn set_workspace_root(path: String, state: tauri::State<'_, AppState>) -> 
 #[tauri::command]
 async fn clear_workspace_root(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let ws_handle = state.workspace_root.clone();
+    let undo_handle = state.undo_stack.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let mut guard = ws_handle
             .lock()
             .map_err(|_| "Не удалось сбросить рабочую папку".to_string())?;
         *guard = None;
+        drop(guard);
+        if let Ok(mut stack) = undo_handle.lock() {
+            stack.clear();
+        }
         Ok(())
     })
     .await
@@ -545,65 +603,58 @@ fn read_file_sync(
     }
 
     let file = fs::File::open(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-    let mut raw = Vec::new();
-    let mut limited = file.take((MAX_READ_BYTES as u64) + 1);
-    limited
-        .read_to_end(&mut raw)
-        .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-    let byte_capped = raw.len() > MAX_READ_BYTES;
+    let mut reader = BufReader::new(file);
+    let start_line_num = start_line.unwrap_or(1).max(1);
+    let max_end_line_num = match end_line {
+        Some(n) => n.max(1).min(start_line_num.saturating_add(MAX_READ_LINES - 1)),
+        None => start_line_num.saturating_add(MAX_READ_LINES - 1),
+    };
 
-    let text = if byte_capped {
-        raw.truncate(MAX_READ_BYTES);
-        let mut end = raw.len();
-        loop {
-            match std::str::from_utf8(&raw[..end]) {
-                Ok(s) => break s.to_string(),
-                Err(err) => {
-                    if err.error_len().is_some() {
-                        return Err("Файл не является текстовым UTF-8 (бинарный файл)".to_string());
-                    }
-                    end = err.valid_up_to();
-                    if end == 0 {
-                        return Err("Файл не является текстовым UTF-8 (бинарный файл)".to_string());
-                    }
-                }
+    let mut total_lines: usize = 0;
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut out_bytes: usize = 0;
+    let mut byte_capped = false;
+    let mut has_more_after_window = false;
+    let mut raw_line = Vec::new();
+
+    loop {
+        raw_line.clear();
+        let n = reader
+            .read_until(b'\n', &mut raw_line)
+            .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        // Quick binary check on first chunks / lines
+        if total_lines < 64 && raw_line.contains(&0) {
+            return Err("Файл не является текстовым UTF-8 (бинарный файл)".to_string());
+        }
+        total_lines += 1;
+
+        if total_lines >= start_line_num && total_lines <= max_end_line_num {
+            let line_str = std::str::from_utf8(&raw_line)
+                .map_err(|_| "Файл не является текстовым UTF-8 (бинарный файл)".to_string())?;
+            let clean = line_str.trim_end_matches(&['\r', '\n'][..]);
+            let formatted = format!("{total_lines}: {clean}");
+            if out_bytes + formatted.len() + 1 > MAX_READ_BYTES {
+                byte_capped = true;
+                has_more_after_window = true;
+            } else {
+                out_bytes += formatted.len() + 1;
+                out_lines.push(formatted);
+            }
+        } else if total_lines > max_end_line_num {
+            has_more_after_window = true;
+            // Stop scanning huge files after counting a reasonable upper bound
+            if total_lines > max_end_line_num.saturating_add(10_000) {
+                break;
             }
         }
-    } else {
-        String::from_utf8(raw)
-            .map_err(|_| "Файл не является текстовым UTF-8 (бинарный файл)".to_string())?
-    };
+    }
 
-    let all_lines: Vec<&str> = text.lines().collect();
-    let total_lines = all_lines.len();
-    // start_line/end_line are 1-indexed; end_line is inclusive.
-    let start_idx = start_line
-        .unwrap_or(1)
-        .max(1)
-        .saturating_sub(1)
-        .min(total_lines);
-    let window_end = (start_idx + MAX_READ_LINES).min(total_lines);
-    let end_idx = match end_line {
-        Some(n) => n
-            .max(1)
-            .min(total_lines)
-            .min(start_idx + MAX_READ_LINES),
-        None => window_end,
-    };
-
-    let slice = if end_idx > start_idx {
-        all_lines[start_idx..end_idx]
-            .iter()
-            .enumerate()
-            .map(|(i, line)| format!("{}: {line}", start_idx + i + 1))
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        String::new()
-    };
-
+    let slice = out_lines.join("\n");
     let (content, byte_trunc) = truncate_utf8(&slice, MAX_READ_BYTES);
-    let truncated = byte_capped || byte_trunc || end_idx < total_lines || start_idx > 0;
+    let truncated = byte_capped || byte_trunc || has_more_after_window;
     Ok(ReadFileResult {
         path: rel_display(&canonical_root, &target),
         content,
@@ -638,14 +689,22 @@ fn edit_file_sync(
     let (canonical_root, file_path) = resolve_writable_in_workspace(&root, &path)?;
     let existed = file_path.exists();
     let before = if existed {
+        let meta = fs::metadata(&file_path)
+            .map_err(|e| format!("Не удалось проверить файл для правки: {e}"))?;
+        if meta.len() > MAX_EDIT_FILE_BYTES {
+            return Err(format!(
+                "Файл слишком большой для редактирования ({} МБ, лимит 4 МБ)",
+                meta.len() / (1024 * 1024)
+            ));
+        }
         fs::read_to_string(&file_path)
             .map_err(|e| format!("Не удалось прочитать файл для правки: {e}"))?
     } else {
         String::new()
     };
 
-    let uses_crlf = before.contains("\r\n");
-    let eol = if uses_crlf { "\r\n" } else { "\n" };
+    let eol = detect_dominant_eol(&before);
+    let uses_crlf = eol == "\r\n";
     let replace_all = replace_all.unwrap_or(false);
 
     let (after, replacements) = if let Some(tgt) = target.as_deref() {
@@ -776,10 +835,18 @@ fn multi_edit_sync(
     if !file_path.exists() || !file_path.is_file() {
         return Err("Файл не найден для multi_edit".to_string());
     }
+    let meta = fs::metadata(&file_path)
+        .map_err(|e| format!("Не удалось проверить файл для правок: {e}"))?;
+    if meta.len() > MAX_EDIT_FILE_BYTES {
+        return Err(format!(
+            "Файл слишком большой для редактирования ({} МБ, лимит 4 МБ)",
+            meta.len() / (1024 * 1024)
+        ));
+    }
     let before = fs::read_to_string(&file_path)
         .map_err(|e| format!("Не удалось прочитать файл для правок: {e}"))?;
-    let uses_crlf = before.contains("\r\n");
-    let eol = if uses_crlf { "\r\n" } else { "\n" };
+    let eol = detect_dominant_eol(&before);
+    let uses_crlf = eol == "\r\n";
     let mut after = before.clone();
     let mut total_replacements = 0usize;
 
@@ -1139,64 +1206,91 @@ async fn delete_file(path: String, state: tauri::State<'_, AppState>) -> Result<
 
 #[tauri::command]
 async fn undo_snapshot(id: u64, state: tauri::State<'_, AppState>) -> Result<UndoResult, String> {
+    let root = get_workspace_root(&state)?;
     let undo_stack = state.undo_stack.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<UndoResult, String> {
-        let entry = {
-            let mut stack = undo_stack
+        let (label, action) = {
+            let stack = undo_stack
                 .lock()
                 .map_err(|_| "Не удалось получить историю откатов".to_string())?;
-            let pos = stack
+            let entry = stack
                 .iter()
-                .position(|e| e.id == id)
+                .find(|e| e.id == id)
                 .ok_or_else(|| "Снимок для отката не найден или уже применён".to_string())?;
-            stack.remove(pos)
+            let cloned_action = match &entry.action {
+                UndoAction::Write { abs_path, prev_bytes } => UndoAction::Write {
+                    abs_path: abs_path.clone(),
+                    prev_bytes: prev_bytes.clone(),
+                },
+                UndoAction::Move { from_abs, to_abs } => UndoAction::Move {
+                    from_abs: from_abs.clone(),
+                    to_abs: to_abs.clone(),
+                },
+                UndoAction::Delete { abs_path, prev_bytes } => UndoAction::Delete {
+                    abs_path: abs_path.clone(),
+                    prev_bytes: prev_bytes.clone(),
+                },
+            };
+            (entry.label.clone(), cloned_action)
         };
 
-        match entry.action {
+        match action {
             UndoAction::Write {
                 abs_path,
                 prev_bytes,
             } => {
+                let (_, validated) =
+                    resolve_writable_in_workspace(&root, &abs_path.to_string_lossy())?;
                 if let Some(bytes) = prev_bytes {
-                    if let Some(parent) = abs_path.parent() {
+                    if let Some(parent) = validated.parent() {
                         fs::create_dir_all(parent)
                             .map_err(|e| format!("Не удалось создать папку для отката: {e}"))?;
                     }
-                    fs::write(&abs_path, bytes)
+                    fs::write(&validated, bytes)
                         .map_err(|e| format!("Не удалось восстановить файл: {e}"))?;
-                } else if abs_path.exists() {
-                    fs::remove_file(&abs_path)
+                } else if validated.exists() {
+                    fs::remove_file(&validated)
                         .map_err(|e| format!("Не удалось удалить созданный файл: {e}"))?;
                 }
             }
             UndoAction::Move { from_abs, to_abs } => {
-                if !to_abs.exists() {
+                let (_, validated_from) =
+                    resolve_writable_in_workspace(&root, &from_abs.to_string_lossy())?;
+                let (_, validated_to) =
+                    resolve_writable_in_workspace(&root, &to_abs.to_string_lossy())?;
+                if !validated_to.exists() {
                     return Err("Файл уже перемещён или удалён".to_string());
                 }
-                if let Some(parent) = from_abs.parent() {
+                if let Some(parent) = validated_from.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("Не удалось создать исходную папку: {e}"))?;
                 }
-                fs::rename(&to_abs, &from_abs)
+                fs::rename(&validated_to, &validated_from)
                     .map_err(|e| format!("Не удалось вернуть файл на место: {e}"))?;
             }
             UndoAction::Delete {
                 abs_path,
                 prev_bytes,
             } => {
-                if let Some(parent) = abs_path.parent() {
+                let (_, validated) =
+                    resolve_writable_in_workspace(&root, &abs_path.to_string_lossy())?;
+                if let Some(parent) = validated.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("Не удалось создать папку для восстановления: {e}"))?;
                 }
-                fs::write(&abs_path, prev_bytes)
+                fs::write(&validated, prev_bytes)
                     .map_err(|e| format!("Не удалось восстановить удалённый файл: {e}"))?;
             }
         }
 
-        Ok(UndoResult {
-            ok: true,
-            label: entry.label,
-        })
+        // Remove from stack only after the undo operation succeeded.
+        if let Ok(mut stack) = undo_stack.lock() {
+            if let Some(pos) = stack.iter().position(|e| e.id == id) {
+                stack.remove(pos);
+            }
+        }
+
+        Ok(UndoResult { ok: true, label })
     })
     .await
     .map_err(|e| format!("Ошибка потока: {e}"))?
@@ -1219,14 +1313,19 @@ async fn read_project_rules(
             if !canonical_candidate.starts_with(&canonical_root) || !canonical_candidate.is_file() {
                 continue;
             }
-            if let Ok(raw) = fs::read_to_string(&canonical_candidate) {
-                let trimmed = raw.trim();
-                if !trimmed.is_empty() {
-                    let (content, _) = truncate_utf8(trimmed, MAX_RULES_BYTES);
-                    return Ok(Some(ProjectRulesResult {
-                        filename: name.to_string(),
-                        content,
-                    }));
+            if let Ok(file) = fs::File::open(&canonical_candidate) {
+                let mut raw = Vec::new();
+                if file.take((MAX_RULES_BYTES * 2) as u64).read_to_end(&mut raw).is_ok() {
+                    if let Ok(text) = String::from_utf8(raw) {
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            let (content, _) = truncate_utf8(trimmed, MAX_RULES_BYTES);
+                            return Ok(Some(ProjectRulesResult {
+                                filename: name.to_string(),
+                                content,
+                            }));
+                        }
+                    }
                 }
             }
         }
@@ -1259,17 +1358,63 @@ async fn git_info(
     let label = format!("git {}", args.join(" "));
 
     tauri::async_runtime::spawn_blocking(move || {
-        let output = Command::new("git")
-            .args(&args)
-            .current_dir(&root)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+        let mut cmd = Command::new("git");
+        cmd.args([
+            "--no-pager",
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.external=",
+        ])
+        .args(&args)
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("Не удалось запустить git: {e}"))?;
 
+        let (tx_out, rx_out) = mpsc::channel();
+        let (tx_err, rx_err) = mpsc::channel();
+        if let Some(stdout) = child.stdout.take() {
+            spawn_capped_reader(stdout, tx_out);
+        }
+        if let Some(stderr) = child.stderr.take() {
+            spawn_capped_reader(stderr, tx_err);
+        }
+
+        let started = Instant::now();
+        let timeout = Duration::from_secs(GIT_CMD_TIMEOUT_SECS);
+        let mut timed_out = false;
+        let exit_code = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) => {
+                    if started.elapsed() >= timeout {
+                        timed_out = true;
+                        kill_process_tree(&mut child);
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break None,
+            }
+        };
+
+        let out_bytes = rx_out.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+        let err_bytes = rx_err.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+
         let mut combined = String::new();
-        let out_str = String::from_utf8_lossy(&output.stdout);
-        let err_str = String::from_utf8_lossy(&output.stderr);
+        let out_str = String::from_utf8_lossy(&out_bytes);
+        let err_str = String::from_utf8_lossy(&err_bytes);
         if !out_str.trim().is_empty() {
             combined.push_str(out_str.trim_end());
         }
@@ -1279,11 +1424,17 @@ async fn git_info(
             }
             combined.push_str(err_str.trim_end());
         }
+        if timed_out {
+            if !combined.is_empty() {
+                combined.push_str("\n\n");
+            }
+            combined.push_str("[git остановлен по таймауту 15 сек]");
+        }
         let (text, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
         Ok(RunCommandResult {
             command: label,
-            exit_code: output.status.code(),
-            timed_out: false,
+            exit_code,
+            timed_out,
             output: text,
             truncated,
         })
@@ -1324,6 +1475,18 @@ fn kill_process_tree(child: &mut std::process::Child) {
             .stderr(Stdio::null())
             .status();
     }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let pid = child.id();
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -1335,7 +1498,9 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
         return Command::new("cmd")
             .raw_arg("/C")
             .raw_arg(cmd_str)
+            .creation_flags(0x08000000)
             .current_dir(root)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

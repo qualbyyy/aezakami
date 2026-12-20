@@ -126,7 +126,8 @@ if (appJs.includes(swGuardNeedle)) {
     'if (!window.__TAURI__ && "serviceWorker" in navigator && window.location.protocol !== "file:") {'
   );
 } else if (!appJs.includes("window.__TAURI__")) {
-  warnings.push("serviceWorker guard in app.js was not patched (pattern changed)");
+  console.error("sync-ui error: serviceWorker guard in app.js was not patched (pattern changed)");
+  process.exit(1);
 }
 fs.writeFileSync(appPath, appJs, "utf8");
 

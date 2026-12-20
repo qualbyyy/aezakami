@@ -817,9 +817,15 @@
       if (mode === "auto") {
         const media = m.dataset.origMedia || m.getAttribute("media") || "";
         if (media) m.setAttribute("media", media);
+        if (m.dataset.origContent) {
+          m.setAttribute("content", m.dataset.origContent);
+        }
       } else {
         if (!m.dataset.origMedia) {
           m.dataset.origMedia = m.getAttribute("media") || "";
+        }
+        if (!m.dataset.origContent) {
+          m.dataset.origContent = m.getAttribute("content") || "";
         }
         m.removeAttribute("media");
         m.setAttribute("content", hex);
@@ -831,7 +837,12 @@
     const valid = mode === "light" || mode === "dark" ? mode : "auto";
     settings.theme = valid;
     if (valid === "auto") {
-      delete document.documentElement.dataset.theme;
+      const tmaScheme = window.Telegram?.WebApp?.colorScheme;
+      if (tmaScheme === "light" || tmaScheme === "dark") {
+        document.documentElement.dataset.theme = tmaScheme;
+      } else {
+        delete document.documentElement.dataset.theme;
+      }
       els.themeToggleBtn.title = "Тема: авто";
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>`;
@@ -948,11 +959,13 @@
   }
 
   function updatePersonaUI() {
+    const list = getAvailablePersonas();
     const persona = getPersona(settings.personaId);
+    const defaultId = list.some((p) => p.id === "default") ? "default" : (list[0]?.id || "default");
+    const isCustom = Boolean(persona && persona.id !== defaultId);
     els.personaBtnLabel.textContent = persona.name;
-    els.personaBtn.setAttribute("aria-pressed", String(persona.id !== "default"));
+    els.personaBtn.setAttribute("aria-pressed", String(isCustom));
     if (els.personaStatusChip && els.personaStatusChipText) {
-      const isCustom = persona.id !== "default";
       els.personaStatusChip.hidden = !isCustom;
       els.personaStatusChipText.textContent = persona.name;
     }
@@ -1055,6 +1068,15 @@
   function openArtifactPreview(code, lang) {
     activeArtifactCode = code;
     els.artifactModalTitle.textContent = lang === "svg" ? "Превью SVG" : "Превью HTML";
+    const isTauriEnv =
+      typeof window !== "undefined" && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
+    if (isTauriEnv) {
+      // В Tauri WebView на Windows (WebView2) init-скрипты IPC инжектятся во все фреймы,
+      // поэтому исполнение скриптов внутри srcdoc запрещено.
+      els.artifactFrame.setAttribute("sandbox", "");
+    } else {
+      els.artifactFrame.setAttribute("sandbox", "allow-scripts");
+    }
     const doc =
       lang === "svg"
         ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fafaf8;">${code}</body></html>`
@@ -1290,7 +1312,6 @@
 
     stopVoiceVisualizer();
     if (cancelled) {
-      voiceCancelRequested = false;
       els.promptInput.value = voiceBeforeText;
       autoResizeTextarea();
       saveDraft();
@@ -1303,6 +1324,7 @@
       showToast("Браузер не поддерживает запись с микрофона", "error");
       return;
     }
+    const sessionGen = ++voiceTranscribeGen;
     voiceStarting = true;
     voiceCancelRequested = false;
     voiceStopRequested = false;
@@ -1313,7 +1335,7 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
-      voiceStarting = false;
+      if (sessionGen === voiceTranscribeGen) voiceStarting = false;
       const name = err?.name || "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         showToast("Разреши доступ к микрофону в браузере", "error");
@@ -1326,7 +1348,7 @@
     }
 
     voiceStarting = false;
-    if (voiceCancelRequested) {
+    if (voiceCancelRequested || sessionGen !== voiceTranscribeGen) {
       stream.getTracks().forEach((t) => t.stop());
       voiceCancelRequested = false;
       return;
@@ -2019,13 +2041,21 @@
     return clean.length > 44 ? `${clean.slice(0, 44)}…` : clean;
   }
 
+  let toastClearTimer = null;
+
   function showToast(message, type = "") {
+    clearTimeout(toastTimer);
+    clearTimeout(toastClearTimer);
     els.toastText.textContent = message;
     els.toast.className = "toast visible";
     if (type) els.toast.classList.add(type);
-    clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       els.toast.classList.remove("visible");
+      toastClearTimer = setTimeout(() => {
+        if (!els.toast.classList.contains("visible")) {
+          els.toastText.textContent = "";
+        }
+      }, 260);
     }, 3600);
   }
 
@@ -2441,6 +2471,8 @@
     }
   }
 
+  let webStatusRequestSeq = 0;
+
   async function refreshWebStatus({ silent = false, tokenOverride = undefined } = {}) {
     const runtime = getRuntimeSettings();
     if (tokenOverride !== undefined) {
@@ -2448,8 +2480,10 @@
     }
     if (!runtime.webApiUrl) return null;
 
+    const seq = ++webStatusRequestSeq;
     try {
       const data = await fetchWebStatus(runtime);
+      if (seq !== webStatusRequestSeq) return data;
       webStatus = data;
       if (tokenOverride === undefined) {
         saveCachedWebStatus(data);
@@ -2474,6 +2508,7 @@
       }
       return data;
     } catch (err) {
+      if (seq !== webStatusRequestSeq) return null;
       const msg = String(err?.message || "");
       const isAuthErr = /\b401\b|недейств|отозв|ист[её]к|unauthoriz/i.test(msg);
       if (tokenOverride === undefined && isAuthErr && settings.webAccessToken) {
@@ -2497,27 +2532,35 @@
 
   function applyQuotaUpdate(quotaUpdate) {
     if (!quotaUpdate) return;
+    const isPremium = Boolean(quotaUpdate.isPremium || quotaUpdate.tier === "premium");
+    const unlimited = Boolean(quotaUpdate.unlimited || isPremium);
     if (!webStatus) {
       webStatus = {
         available: true,
-        linked: Boolean(settings.webAccessToken),
+        linked: Boolean(settings.webAccessToken || isTelegramMiniApp()),
         tier: quotaUpdate.tier,
-        isPro: quotaUpdate.isPro,
+        isPro: Boolean(quotaUpdate.isPro || isPremium),
+        isPremium,
         quota: {
-          dayUsed: quotaUpdate.dayUsed,
-          dailyLimit: quotaUpdate.dailyLimit,
-          rpmLimit: quotaUpdate.rpmLimit ?? (quotaUpdate.isPro ? 20 : 5),
+          ...(quotaUpdate.dayUsed !== undefined ? { dayUsed: quotaUpdate.dayUsed } : {}),
+          ...(quotaUpdate.dailyLimit !== undefined ? { dailyLimit: quotaUpdate.dailyLimit } : {}),
+          ...(unlimited ? { unlimited: true } : {}),
+          rpmLimit: quotaUpdate.rpmLimit ?? (quotaUpdate.isPro || isPremium ? 20 : 5),
           imageDayUsed: quotaUpdate.imageDayUsed ?? 0,
-          imageDailyLimit: quotaUpdate.imageDailyLimit ?? (quotaUpdate.isPro ? 20 : 5),
+          imageDailyLimit: quotaUpdate.imageDailyLimit ?? (quotaUpdate.isPro || isPremium ? 20 : 5),
         },
       };
     } else {
-      webStatus.tier = quotaUpdate.tier;
-      webStatus.isPro = quotaUpdate.isPro;
+      if (quotaUpdate.tier) webStatus.tier = quotaUpdate.tier;
+      if (quotaUpdate.isPro !== undefined || isPremium) {
+        webStatus.isPro = Boolean(quotaUpdate.isPro || isPremium);
+      }
+      if (isPremium) webStatus.isPremium = true;
       webStatus.quota = {
         ...(webStatus.quota || {}),
-        dayUsed: quotaUpdate.dayUsed,
-        dailyLimit: quotaUpdate.dailyLimit,
+        ...(quotaUpdate.dayUsed !== undefined ? { dayUsed: quotaUpdate.dayUsed } : {}),
+        ...(quotaUpdate.dailyLimit !== undefined ? { dailyLimit: quotaUpdate.dailyLimit } : {}),
+        ...(unlimited ? { unlimited: true } : {}),
         ...(quotaUpdate.rpmLimit !== undefined ? { rpmLimit: quotaUpdate.rpmLimit } : {}),
         ...(quotaUpdate.imageDayUsed !== undefined ? { imageDayUsed: quotaUpdate.imageDayUsed } : {}),
         ...(quotaUpdate.imageDailyLimit !== undefined ? { imageDailyLimit: quotaUpdate.imageDailyLimit } : {}),
@@ -2591,19 +2634,22 @@
 
   function drainMessageQueue() {
     if (currentAbort || messageQueue.length === 0) return;
-    const next = messageQueue.shift();
-    renderQueueTray();
-    if (!next) return;
-    if (next.chatId && next.chatId !== activeChatId) {
-      if (!chats.some((c) => c.id === next.chatId)) {
-        showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
-        return;
+    while (messageQueue.length > 0) {
+      const next = messageQueue.shift();
+      renderQueueTray();
+      if (!next) continue;
+      if (next.chatId && next.chatId !== activeChatId) {
+        if (!chats.some((c) => c.id === next.chatId)) {
+          showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
+          continue;
+        }
+        setActiveChatId(next.chatId);
+        renderChatList();
+        renderMessages();
       }
-      setActiveChatId(next.chatId);
-      renderChatList();
-      renderMessages();
+      sendMessage(next.text, next.webSearch, next.attachments);
+      return;
     }
-    sendMessage(next.text, next.webSearch, next.attachments);
   }
 
   function updateRangeFill(inputEl) {
@@ -3993,7 +4039,7 @@
         applyQuotaUpdate(result.quotaUpdate);
       }
       if (result?.usage) {
-        recordUsageAfterResponse(result.usage, settings.providerId);
+        recordUsageAfterResponse(result.usage, runtime.providerId);
       }
     } catch (err) {
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
@@ -5786,9 +5832,13 @@
       const urlParams = new URLSearchParams(window.location.search);
       const hashMatch = String(window.location.hash || "").match(/token=(qweb_[A-Za-z0-9._-]+)/);
       const urlToken = (urlParams.get("token") || hashMatch?.[1] || "").trim();
-      if (urlToken && /^qweb_\d+\.[A-Za-z0-9_-]{24,64}$/.test(urlToken)) {
-        settings.webAccessToken = urlToken;
-        saveSettingsToStorage();
+      const isValidV2 = /^qweb_\d+\.\d{9,12}\.\d{1,6}\.[A-Za-z0-9_-]{24,64}$/.test(urlToken);
+      const isValidV1 = /^qweb_\d+\.[A-Za-z0-9_-]{24,64}$/.test(urlToken);
+      if (urlToken) {
+        if (isValidV2 || isValidV1) {
+          settings.webAccessToken = urlToken;
+          saveSettingsToStorage();
+        }
         const cleanUrl = `${window.location.pathname}`;
         window.history.replaceState(null, "", cleanUrl);
       }

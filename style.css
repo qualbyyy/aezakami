@@ -2123,14 +2123,23 @@ input[type="search"]::-webkit-search-results-decoration {
   line-height: 1.4;
   box-shadow: var(--md-elev-3);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 180ms var(--ease-standard), transform 240ms var(--spring-spatial);
+  transition:
+    opacity 180ms var(--ease-standard),
+    transform 240ms var(--spring-spatial),
+    visibility 0ms linear 240ms;
   z-index: 10000;
 }
 
 .toast.visible {
   opacity: 1;
+  visibility: visible;
   transform: translate(-50%, 0);
+  transition:
+    opacity 180ms var(--ease-standard),
+    transform 240ms var(--spring-spatial),
+    visibility 0ms;
 }
 
 .toast.error {
