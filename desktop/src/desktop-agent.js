@@ -5510,7 +5510,39 @@
     });
   }
 
+  function bindExternalLinks() {
+    if (document.documentElement.dataset.desktopLinksBound === "1") return;
+    document.documentElement.dataset.desktopLinksBound = "1";
+    document.addEventListener(
+      "click",
+      (e) => {
+        const anchor = e.target?.closest?.("a[href]");
+        if (!anchor) return;
+        const rawHref = String(anchor.getAttribute("href") || "").trim();
+        if (!rawHref || rawHref.startsWith("#")) return;
+        const href = anchor.href || rawHref;
+        if (!/^(https?:\/\/|tg:\/\/)/i.test(href)) return;
+        const isBlank = anchor.target === "_blank";
+        let isSameOrigin = false;
+        try {
+          isSameOrigin = new URL(href).origin === window.location.origin;
+        } catch {
+          isSameOrigin = false;
+        }
+        if (isBlank || !isSameOrigin) {
+          e.preventDefault();
+          e.stopPropagation();
+          invoke("open_external_url", { url: href }).catch((err) => {
+            console.error("Failed to open external URL:", err);
+          });
+        }
+      },
+      true
+    );
+  }
+
   function injectDesktopControls() {
+    bindExternalLinks();
     ensureMessagesObserver();
     injectSettingsSkillsTab();
 

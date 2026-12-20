@@ -2209,6 +2209,52 @@ async fn open_in_os(
     .map_err(|e| format!("Ошибка потока: {e}"))?
 }
 
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim().to_string();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("tg://")) {
+        return Err("Разрешены только ссылки http://, https:// или tg://".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Некорректная ссылка".to_string());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&trimmed)
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| format!("Не удалось открыть ссылку: {e}"))?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Не удалось открыть ссылку: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let mut cmd = Command::new("xdg-open");
+            sanitize_child_env(&mut cmd);
+            cmd.arg(&trimmed)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Не удалось открыть ссылку: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
 const MAX_IMAGE_BYTES: u64 = 1_500_000;
 const MAX_ARCHIVE_ENTRY_BYTES: usize = 32_000;
 const MAX_FETCH_CHARS: usize = 16_000;
@@ -2596,6 +2642,7 @@ pub fn run() {
             run_command,
             run_script,
             open_in_os,
+            open_external_url,
             mcp::mcp_get_snapshot,
             mcp::mcp_connect_all,
             mcp::mcp_reconnect_server,
