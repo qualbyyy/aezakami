@@ -8,14 +8,22 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>AezakamiAI</title>
+  <script src="theme-init.js?v=54"></script>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=53">
+  <link rel="stylesheet" href="style.css?v=54">
   <style>
+    :root{color-scheme:light dark}
+    :root[data-theme="light"]{color-scheme:light}
+    :root[data-theme="dark"]{color-scheme:dark}
+    html,body{background:#F7F6F3;color:#18191C}
+    @media(prefers-color-scheme:dark){html,body{background:#111214;color:#ECEEF2}}
+    :root[data-theme="light"],:root[data-theme="light"] body{background:#F7F6F3;color:#18191C}
+    :root[data-theme="dark"],:root[data-theme="dark"] body{background:#111214;color:#ECEEF2}
     .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F7F6F3;color:#18191C;font-family:"Instrument Sans","Golos Text",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
     @media(prefers-color-scheme:dark){.app-splash{background:#111214;color:#ECEEF2}}
     :root[data-theme="light"] .app-splash{background:#F7F6F3;color:#18191C}
@@ -172,7 +180,7 @@
           </span>
           <span class="sidebar-tariff-dot" aria-hidden="true"></span>
         </button>
-        <button class="icon-btn m3-icon-circle sidebar-theme-btn" id="themeToggleBtn" type="button" title="Тема: авто" aria-label="Переключить тему">
+        <button class="icon-btn m3-icon-circle sidebar-theme-btn" id="themeToggleBtn" type="button" title="Тема: системная" aria-label="Переключить тему">
           <svg class="icon-sm" id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/>
             <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
@@ -907,7 +915,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="config.js"></script>
   <script src="markdown.js"></script>
-  <script src="providers.js?v=53"></script>
-  <script src="app.js?v=53"></script>
+  <script src="providers.js?v=54"></script>
+  <script src="app.js?v=54"></script>
 </body>
 </html>

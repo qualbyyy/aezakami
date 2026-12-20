@@ -6,6 +6,7 @@
    ============================================================ */
 
 :root {
+  color-scheme: light dark;
   /* M3 Tonal Surface Ladder — синхронизировано с AezakamiAI Warm Paper Light */
   --md-surface: #F7F6F3;
   --md-surface-container-lowest: #FFFFFF;
@@ -2645,6 +2646,7 @@ input[type="search"]::-webkit-search-results-decoration {
 /* ---------- Explicit Theme Override (Авто / Светлая / Тёмная) ---------- */
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --md-surface: #111214;
   --md-surface-container-lowest: #0B0C0E;
   --md-surface-container-low: #181A1D;
@@ -2692,6 +2694,7 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   --md-surface: #F7F6F3;
   --md-surface-container-lowest: #FFFFFF;
   --md-surface-container-low: #F0EEE9;

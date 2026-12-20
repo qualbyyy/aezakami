@@ -963,7 +963,7 @@
       } else {
         delete document.documentElement.dataset.theme;
       }
-      els.themeToggleBtn.title = "Тема: авто";
+      els.themeToggleBtn.title = "Тема: системная";
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>`;
     } else if (valid === "light") {
@@ -2310,11 +2310,7 @@
       const showRing = true;
       els.quotaRingBtn.hidden = !showRing;
       if (showRing) {
-        const validCount = chat
-          ? chat.messages.filter(
-              (m) => !m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))
-            ).length
-          : 0;
+        const validCount = chat ? getValidContextIndices(chat.messages).length : 0;
         const ctxUsedCount = maxCtx ? Math.min(validCount, maxCtx) : validCount;
         const usedRatio = maxCtx ? Math.min(1, Math.max(0, ctxUsedCount / maxCtx)) : 0;
         const circ = 56.55; // 2 * PI * 9
@@ -3899,6 +3895,27 @@
     return wrap;
   }
 
+  function getValidContextIndices(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return [];
+    const indices = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (!m || m.error) continue;
+      const hasBody = Boolean(m.content || (Array.isArray(m.attachments) && m.attachments.length > 0));
+      if (!hasBody) continue;
+      const next = messages[i + 1];
+      if (m.role === "user" && next && next.role === "assistant" && next.error) {
+        continue;
+      }
+      indices.push(i);
+    }
+    return indices;
+  }
+
+  function getValidContextMessages(messages) {
+    return getValidContextIndices(messages).map((i) => messages[i]);
+  }
+
   function getActiveContextLimit() {
     if (isBuiltinMode() || isPremiumProviderMode()) {
       if (isPremiumUser()) return Number(webStatus?.tiers?.premium?.maxContextMessages || 120);
@@ -3922,14 +3939,7 @@
     }
 
     const maxCtx = getActiveContextLimit();
-    const validIndices = [];
-    if (maxCtx) {
-      chat.messages.forEach((m, i) => {
-        if (!m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))) {
-          validIndices.push(i);
-        }
-      });
-    }
+    const validIndices = maxCtx ? getValidContextIndices(chat.messages) : [];
     const cutoffIdx =
       maxCtx && validIndices.length > maxCtx ? validIndices[validIndices.length - maxCtx] : -1;
 
@@ -4102,9 +4112,7 @@
       createdAt: Date.now(),
     };
 
-    const historyForApi = chat.messages.filter(
-      (m) => !m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))
-    );
+    const historyForApi = getValidContextMessages(chat.messages);
     chat.messages.push(assistantMsg);
     saveChats();
 
@@ -5763,11 +5771,7 @@
 
     const chat = getActiveChat();
     const maxCtx = getActiveContextLimit();
-    const validCount = chat
-      ? chat.messages.filter(
-          (m) => !m.error && (m.content || (Array.isArray(m.attachments) && m.attachments.length > 0))
-        ).length
-      : 0;
+    const validCount = chat ? getValidContextIndices(chat.messages).length : 0;
 
     const msgLeftRatio = Math.max(0, 1 - dayUsed / dayLimit);
     const imgLeftRatio = Math.max(0, 1 - imgUsed / imgLimit);

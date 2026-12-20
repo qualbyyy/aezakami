@@ -21,6 +21,7 @@ fs.mkdirSync(distDir, { recursive: true });
 
 const filesToCopy = [
   "index.html",
+  "theme-init.js",
   "style.css",
   "config.js",
   "markdown.js",
@@ -90,6 +91,7 @@ if (!providersScriptRe.test(html)) {
 
 // Strip cache-busting query strings for bundled local assets
 html = html.replace(/(href=["']style\.css)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']theme-init\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']app\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']providers\.js)\?v=\d+"/g, '$1"');
 
