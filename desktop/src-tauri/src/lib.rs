@@ -1,5 +1,6 @@
 mod documents;
 mod http_proxy;
+mod mcp;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -25,7 +26,40 @@ const MAX_UNDO_ENTRIES: usize = 40;
 const MAX_RULES_BYTES: usize = 6_000;
 const GIT_CMD_TIMEOUT_SECS: u64 = 15;
 
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "build", ".wrangler", "__pycache__"];
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    "build",
+    ".wrangler",
+    "__pycache__",
+    "proc",
+    "sys",
+    "dev",
+    "lost+found",
+];
+
+pub(crate) fn sanitize_child_env(cmd: &mut Command) {
+    if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
+        for var in [
+            "APPIMAGE",
+            "APPDIR",
+            "ARGV0",
+            "OWD",
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "GTK_PATH",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GIO_MODULE_DIR",
+            "QT_PLUGIN_PATH",
+        ] {
+            cmd.env_remove(var);
+        }
+    }
+}
 
 enum UndoAction {
     Write {
@@ -62,7 +96,7 @@ impl Default for TrustMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ActionKind {
+pub(crate) enum ActionKind {
     Edit,
     ExecOrDelete,
 }
@@ -74,7 +108,7 @@ struct ApprovalRecord {
 }
 
 #[derive(Default)]
-struct AppState {
+pub(crate) struct AppState {
     workspace_root: Arc<Mutex<Option<PathBuf>>>,
     undo_stack: Arc<Mutex<Vec<UndoEntry>>>,
     next_undo_id: Arc<AtomicU64>,
@@ -83,7 +117,7 @@ struct AppState {
     next_approval_id: Arc<AtomicU64>,
 }
 
-fn require_approval(
+pub(crate) fn require_approval(
     state: &tauri::State<'_, AppState>,
     action: &str,
     kind: ActionKind,
@@ -498,7 +532,7 @@ fn rel_display(root: &Path, target: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn truncate_utf8(s: &str, max_bytes: usize) -> (String, bool) {
+pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> (String, bool) {
     if s.len() <= max_bytes {
         return (s.to_string(), false);
     }
@@ -1504,6 +1538,7 @@ async fn git_info(
 
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new("git");
+        sanitize_child_env(&mut cmd);
         cmd.args([
             "--no-pager",
             "--no-optional-locks",
@@ -1609,7 +1644,7 @@ fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Ve
     });
 }
 
-fn kill_process_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         let pid = child.id();
@@ -1659,6 +1694,7 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
             ("/bin/sh", "-c")
         };
         let mut cmd = Command::new(shell_path);
+        sanitize_child_env(&mut cmd);
         cmd.arg(shell_flag)
             .arg(cmd_str)
             .current_dir(root)
@@ -1876,6 +1912,7 @@ fn spawn_script_process(
     };
 
     let mut cmd = Command::new(program);
+    sanitize_child_env(&mut cmd);
     for a in &prefix_args {
         cmd.arg(a);
     }
@@ -2157,8 +2194,9 @@ async fn open_in_os(
             } else {
                 open_path
             };
-            Command::new("xdg-open")
-                .arg(&to_open)
+            let mut cmd = Command::new("xdg-open");
+            sanitize_child_env(&mut cmd);
+            cmd.arg(&to_open)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -2171,14 +2209,369 @@ async fn open_in_os(
     .map_err(|e| format!("Ошибка потока: {e}"))?
 }
 
+const MAX_IMAGE_BYTES: u64 = 1_500_000;
+const MAX_ARCHIVE_ENTRY_BYTES: usize = 32_000;
+const MAX_FETCH_CHARS: usize = 16_000;
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickWorkspaceOption {
+    id: String,
+    label: String,
+    path: String,
+}
+
+#[tauri::command]
+fn get_quick_workspaces() -> Vec<QuickWorkspaceOption> {
+    let mut list = Vec::new();
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        let p = PathBuf::from(&home);
+        if p.is_dir() {
+            list.push(QuickWorkspaceOption {
+                id: "home".to_string(),
+                label: "Домашняя папка".to_string(),
+                path: p.to_string_lossy().into_owned(),
+            });
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let root_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let root_path = format!("{root_drive}\\");
+        if Path::new(&root_path).is_dir() {
+            list.push(QuickWorkspaceOption {
+                id: "root".to_string(),
+                label: format!("Корневой диск ({root_path})"),
+                path: root_path,
+            });
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if Path::new("/").is_dir() {
+            list.push(QuickWorkspaceOption {
+                id: "root".to_string(),
+                label: "Корневая папка (/)".to_string(),
+                path: "/".to_string(),
+            });
+        }
+    }
+    list
+}
+
+#[tauri::command]
+fn get_system_theme(window: tauri::Window) -> String {
+    match window.theme() {
+        Ok(tauri::Theme::Dark) => "dark".to_string(),
+        Ok(tauri::Theme::Light) => {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                // WebKitGTK/Tauri on KDE/SteamOS sometimes reports Light even when Plasma is dark.
+                if let Ok(home) = std::env::var("HOME") {
+                    if let Ok(kde) = fs::read_to_string(PathBuf::from(home).join(".config/kdeglobals")) {
+                        let lc = kde.to_lowercase();
+                        if lc.contains("colorscheme=breezedark")
+                            || lc.contains("colorscheme=vapor")
+                            || lc.contains("dark")
+                        {
+                            return "dark".to_string();
+                        }
+                    }
+                }
+            }
+            "light".to_string()
+        }
+        Ok(_) | Err(_) => "dark".to_string(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadImageResult {
+    path: String,
+    mime_type: String,
+    size_bytes: u64,
+    data_url: String,
+}
+
+#[tauri::command]
+async fn read_image(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<ReadImageResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<ReadImageResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target = resolve_existing_in_workspace(&canonical_root, &path)?;
+        if !target.is_file() {
+            return Err("Указанный путь не является файлом".to_string());
+        }
+        let meta = fs::metadata(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "Изображение слишком большое ({} КБ, лимит {} КБ)",
+                meta.len() / 1024,
+                MAX_IMAGE_BYTES / 1024
+            ));
+        }
+        let ext = target
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let mime_type = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            _ => {
+                return Err(format!(
+                    "Неподдерживаемый формат изображения (.{ext}). Поддерживаются png, jpg, webp, gif."
+                ));
+            }
+        };
+        let bytes = fs::read(&target).map_err(|e| format!("Не удалось прочитать изображение: {e}"))?;
+        let b64 = encode_base64(&bytes);
+        let rel = rel_display(&canonical_root, &target);
+        Ok(ReadImageResult {
+            path: rel,
+            mime_type: mime_type.to_string(),
+            size_bytes: meta.len(),
+            data_url: format!("data:{mime_type};base64,{b64}"),
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveEntryInfo {
+    name: String,
+    size: u64,
+    is_dir: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InspectArchiveResult {
+    path: String,
+    mode: String,
+    entries: Vec<ArchiveEntryInfo>,
+    entry_name: Option<String>,
+    content: Option<String>,
+    truncated: bool,
+}
+
+#[tauri::command]
+async fn inspect_archive(
+    path: String,
+    entry: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<InspectArchiveResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<InspectArchiveResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target = resolve_existing_in_workspace(&canonical_root, &path)?;
+        if !target.is_file() {
+            return Err("Указанный путь не является файлом архива".to_string());
+        }
+        let rel = rel_display(&canonical_root, &target);
+        let file = fs::File::open(&target).map_err(|e| format!("Не удалось открыть архив: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("Файл не является ZIP-архивом: {e}"))?;
+
+        if let Some(req_entry) = entry.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let mut zf = archive
+                .by_name(req_entry)
+                .map_err(|_| format!("Файл «{req_entry}» не найден внутри архива"))?;
+            let mut raw = Vec::new();
+            zf.by_ref()
+                .take((MAX_ARCHIVE_ENTRY_BYTES * 2) as u64)
+                .read_to_end(&mut raw)
+                .map_err(|e| format!("Не удалось прочитать файл из архива: {e}"))?;
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            let (content, truncated) = truncate_utf8(&text, MAX_ARCHIVE_ENTRY_BYTES);
+            return Ok(InspectArchiveResult {
+                path: rel,
+                mode: "read".to_string(),
+                entries: Vec::new(),
+                entry_name: Some(req_entry.to_string()),
+                content: Some(content),
+                truncated,
+            });
+        }
+
+        let mut entries = Vec::new();
+        let total = archive.len();
+        let cap = total.min(120);
+        for i in 0..cap {
+            if let Ok(f) = archive.by_index(i) {
+                entries.push(ArchiveEntryInfo {
+                    name: f.name().to_string(),
+                    size: f.size(),
+                    is_dir: f.is_dir(),
+                });
+            }
+        }
+        Ok(InspectArchiveResult {
+            path: rel,
+            mode: "list".to_string(),
+            entries,
+            entry_name: None,
+            content: None,
+            truncated: total > cap,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn strip_html_to_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len().min(32_000));
+    let mut in_tag = false;
+    let mut in_script_or_style = false;
+    let mut tag_buf = String::new();
+    let mut prev_space = false;
+
+    for ch in html.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+            continue;
+        }
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let tag_lc = tag_buf.trim().to_lowercase();
+                if tag_lc.starts_with("script") || tag_lc.starts_with("style") {
+                    in_script_or_style = true;
+                } else if tag_lc.starts_with("/script") || tag_lc.starts_with("/style") {
+                    in_script_or_style = false;
+                } else if matches!(
+                    tag_lc.split_whitespace().next().unwrap_or(""),
+                    "br" | "p" | "/p" | "div" | "/div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4"
+                ) && !out.ends_with('\n')
+                {
+                    out.push('\n');
+                    prev_space = true;
+                }
+            } else if tag_buf.len() < 40 {
+                tag_buf.push(ch);
+            }
+            continue;
+        }
+        if in_script_or_style {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space {
+                out.push(if ch == '\n' { '\n' } else { ' ' });
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FetchUrlResult {
+    url: String,
+    status: u16,
+    content_type: String,
+    content: String,
+    truncated: bool,
+}
+
+#[tauri::command]
+async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResult, String> {
+    let trimmed = url.trim().to_string();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("URL должен начинаться с http:// или https://".to_string());
+    }
+    let limit = max_chars.unwrap_or(MAX_FETCH_CHARS).clamp(500, 32_000);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("AezakamiAI/0.3")
+        .build()
+        .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
+
+    let resp = client
+        .get(&trimmed)
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки URL: {e}"))?;
+
+    let status = resp.status().as_u16();
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("Не удалось прочитать ответ: {e}"))?;
+
+    let processed = if content_type.to_lowercase().contains("text/html") {
+        strip_html_to_text(&raw)
+    } else {
+        raw
+    };
+    let (content, truncated) = truncate_utf8(&processed, limit);
+    Ok(FetchUrlResult {
+        url: trimmed,
+        status,
+        content_type,
+        content,
+        truncated,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .manage(http_proxy::HttpProxyState::default())
+        .manage(mcp::McpState::default())
         .invoke_handler(tauri::generate_handler![
             http_proxy::http_proxy_stream,
             http_proxy::http_proxy_abort,
+            get_system_theme,
+            get_quick_workspaces,
             pick_workspace_folder,
             set_workspace_root,
             clear_workspace_root,
@@ -2186,6 +2579,9 @@ pub fn run() {
             grant_action_approval,
             inspect_folder,
             read_document,
+            read_image,
+            inspect_archive,
+            fetch_url,
             list_dir,
             read_file,
             edit_file,
@@ -2200,6 +2596,15 @@ pub fn run() {
             run_command,
             run_script,
             open_in_os,
+            mcp::mcp_get_snapshot,
+            mcp::mcp_connect_all,
+            mcp::mcp_reconnect_server,
+            mcp::mcp_save_server,
+            mcp::mcp_delete_server,
+            mcp::mcp_import_json,
+            mcp::mcp_call_tool,
+            mcp::mcp_read_resource,
+            mcp::mcp_detect_local,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

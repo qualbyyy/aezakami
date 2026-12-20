@@ -493,6 +493,103 @@
         parameters: { type: "object", properties: {} },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "read_image",
+        description:
+          "Прочитать изображение (PNG, JPG, WebP, GIF) из рабочей папки, чтобы увидеть его глазами (для моделей с поддержкой зрения).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Относительный путь к изображению." },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "inspect_archive",
+        description:
+          "Посмотреть список файлов внутри ZIP-архива (.zip, .locus, .docx, .epub и др.) или прочитать текстовый файл внутри архива (например scene.json).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Относительный путь к архиву." },
+            entry: { type: "string", description: "Путь к файлу внутри архива для чтения (если пусто — вернёт список файлов)." },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "fetch_url",
+        description:
+          "Загрузить веб-страницу, документацию или JSON API по URL (HTTP/HTTPS GET, HTML очищается до читаемого текста).",
+        parameters: {
+          type: "object",
+          properties: {
+            url: { type: "string", description: "Полный URL (http:// или https://)." },
+            max_chars: { type: "number", description: "Максимум символов ответа (по умолчанию 16000)." },
+          },
+          required: ["url"],
+        },
+      },
+    },
+  ];
+
+  const TOOL_DEFS_MCP = [
+    {
+      type: "function",
+      function: {
+        name: "mcp_list_tools",
+        description:
+          "Показать список подключённых MCP-серверов, их инструментов (со схемами параметров) и ресурсов. Можно фильтровать по server или query.",
+        parameters: {
+          type: "object",
+          properties: {
+            server: { type: "string", description: "ID MCP-сервера (необязательно)." },
+            query: { type: "string", description: "Поиск по имени/описанию инструмента (необязательно)." },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "mcp_call_tool",
+        description:
+          "Вызвать любой инструмент на подключённом MCP-сервере (например locus_status, locus_get_scene, locus_batch, locus_render_preview).",
+        parameters: {
+          type: "object",
+          properties: {
+            server: { type: "string", description: "ID MCP-сервера (например locus)." },
+            tool: { type: "string", description: "Точное имя инструмента MCP." },
+            arguments: { type: "object", description: "JSON-объект аргументов инструмента." },
+          },
+          required: ["server", "tool"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "mcp_read_resource",
+        description: "Прочитать ресурс MCP-сервера по URI (например locus://scene или locus://tools).",
+        parameters: {
+          type: "object",
+          properties: {
+            server: { type: "string", description: "ID MCP-сервера." },
+            uri: { type: "string", description: "URI ресурса." },
+          },
+          required: ["server", "uri"],
+        },
+      },
+    },
   ];
 
   const TOOL_DEF_MULTI_EDIT = {
@@ -521,10 +618,94 @@
     },
   };
 
+  let mcpSnapshot = { servers: [], tools: [], resources: [] };
+  let mcpDetected = [];
+  let quickWorkspaces = [];
+  const mcpToolMap = new Map(); // normalizedToolName -> { serverId, toolName, tool }
+
+  function normalizeMcpFnName(serverId, toolName) {
+    const raw = `mcp__${serverId}__${toolName}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+    return raw.slice(0, 64);
+  }
+
+  function rebuildMcpToolMap() {
+    mcpToolMap.clear();
+    const tools = Array.isArray(mcpSnapshot?.tools) ? mcpSnapshot.tools : [];
+    for (const t of tools) {
+      const fnName = normalizeMcpFnName(t.serverId, t.name);
+      mcpToolMap.set(fnName, { serverId: t.serverId, toolName: t.name, tool: t });
+    }
+  }
+
+  function hasConnectedMcp() {
+    return Array.isArray(mcpSnapshot?.servers) && mcpSnapshot.servers.some((s) => s.connected);
+  }
+
+  function isAgentActive() {
+    return Boolean(workspace) || hasConnectedMcp();
+  }
+
+  function buildMcpPromptSection(compact = false) {
+    const connected = (mcpSnapshot?.servers || []).filter((s) => s.connected);
+    if (connected.length === 0) return "";
+    const lines = [
+      "## Подключённые MCP-серверы",
+      "У тебя ЕСТЬ прямой доступ к следующим MCP-серверам (вызывай их через mcp_call_tool / mcp_list_tools / mcp_read_resource или прямые mcp__* инструменты):",
+    ];
+    for (const s of connected) {
+      const sTools = (mcpSnapshot.tools || []).filter((t) => t.serverId === s.id);
+      const sRes = (mcpSnapshot.resources || []).filter((r) => r.serverId === s.id);
+      const namesPreview = sTools
+        .slice(0, compact ? 18 : 30)
+        .map((t) => t.name)
+        .join(", ");
+      const more = sTools.length > (compact ? 18 : 30) ? ` (+ ещё ${sTools.length - (compact ? 18 : 30)}, см. mcp_list_tools)` : "";
+      lines.push(`- Сервер "${s.id}" (${s.name}${s.serverInfo ? `, ${s.serverInfo}` : ""}): ${sTools.length} инструментов: ${namesPreview}${more}`);
+      if (sRes.length > 0) {
+        lines.push(`  Ресурсы: ${sRes.slice(0, 8).map((r) => r.uri).join(", ")}`);
+      }
+    }
+    lines.push(
+      "Правила работы с MCP:",
+      "- Если пользователь просит поработать с приложением (например Locus) или MCP-сервером — СРАЗУ используй его MCP-инструменты, НЕ пытайся вручную редактировать бинарные файлы проекта через shell.",
+      "- Если нужно узнать точные параметры MCP-инструмента — вызови mcp_list_tools({ server, query }).",
+      "- Для вызова инструмента: mcp_call_tool({ server: \"<id>\", tool: \"<name>\", arguments: {...} })."
+    );
+    return lines.join("\n");
+  }
+
   function getToolDefs(isExtended, isGitRepo = false) {
-    const out = [...TOOL_DEFS_BASE];
-    if (isGitRepo) out.push(...TOOL_DEFS_GIT);
-    if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
+    const out = [];
+    if (workspace) {
+      out.push(...TOOL_DEFS_BASE);
+      if (isGitRepo) out.push(...TOOL_DEFS_GIT);
+      if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
+    } else {
+      // Without workspace, fetch_url is still useful alongside MCP
+      const fetchDef = TOOL_DEFS_BASE.find((t) => t.function?.name === "fetch_url");
+      if (fetchDef) out.push(fetchDef);
+    }
+    if (hasConnectedMcp()) {
+      out.push(...TOOL_DEFS_MCP);
+      // Expose up to 36 direct MCP tools for native function-calling models
+      let count = 0;
+      for (const [fnName, entry] of mcpToolMap.entries()) {
+        if (count >= 36) break;
+        const schema =
+          entry.tool?.inputSchema && typeof entry.tool.inputSchema === "object"
+            ? entry.tool.inputSchema
+            : { type: "object", properties: {} };
+        out.push({
+          type: "function",
+          function: {
+            name: fnName,
+            description: `[MCP ${entry.serverId}] ${entry.tool?.description || entry.toolName}`.slice(0, 400),
+            parameters: schema,
+          },
+        });
+        count++;
+      }
+    }
     return out;
   }
 
@@ -539,8 +720,10 @@
 
   let lastTurnSteps = [];
   let folderBtn = null;
+  let rootFolderBtn = null;
   let folderChip = null;
   let folderChipName = null;
+  let mcpChip = null;
   let trustBtn = null;
   let trustPopover = null;
   let skillsBtn = null;
@@ -549,6 +732,10 @@
   let settingsSkillsPane = null;
   let editingSkillId = null;
   let showSkillEditor = false;
+  let showMcpEditor = false;
+  let showMcpJsonImport = false;
+  let editingMcpServer = null;
+  let mcpBusyId = null;
 
   function loadAgentPrefs() {
     try {
@@ -773,6 +960,21 @@
         else pre.textContent = step.detail;
         card.appendChild(pre);
       }
+      if (Array.isArray(step.images) && step.images.length > 0) {
+        const imgRow = document.createElement("div");
+        imgRow.className = "agent-step-images";
+        for (const src of step.images) {
+          const img = document.createElement("img");
+          img.className = "agent-step-img";
+          img.src = src;
+          img.alt = step.target || "Превью";
+          img.addEventListener("click", () => {
+            window.open(src, "_blank", "noopener");
+          });
+          imgRow.appendChild(img);
+        }
+        card.appendChild(imgRow);
+      }
       list.appendChild(card);
     }
 
@@ -987,44 +1189,59 @@
 
   function buildAgentSystemPrompt(baseSystem, ws, isExtended = false) {
     const isGit = Boolean(ws?.is_git_repo);
-    const toolLines = [
-      "- inspect_folder({ path?, max_depth? }) — быстрый обзор папки за 1 шаг (дерево, типы файлов, недавно изменённые). Всегда начинай знакомство с папкой с него!",
-      "- read_document({ path, sheet?, start_row?, max_rows?, offset_chars?, max_chars? }) — прочитать PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV/TSV",
-      "- list_dir({ path? }) — список файлов в конкретной подпапке",
-      "- read_file({ path, start_line?, end_line? }) — прочитать текстовый файл UTF-8",
-      "- search_text({ query, path?, max_results? }) — быстрый поиск текста по файлам",
-      "- find_files({ pattern, path?, max_results? }) — поиск файлов по имени или маске (*.pdf, *.docx, *.xlsx)",
-      "- edit_file({ path, target?, replacement?, content?, replace_all? }) — изменить или создать файл",
-      ...(isExtended
-        ? ["- multi_edit({ path, edits: [{ target, replacement }] }) — атомарно применить несколько замен в файле"]
-        : []),
-      "- move_file({ from, to }) — переместить или переименовать файл/папку",
-      "- delete_file({ path }) — удалить файл (с возможностью отката)",
-      ...(isGit
-        ? ["- git_status() / git_diff({ full? }) / git_log() — проверка состояния git"]
-        : []),
-      `- run_script({ runtime: "python"|"node"|"shell", filename?, code?, args?, timeout_secs? }) — сохранить и выполнить скрипт автоматизации; возвращает вывод и список созданных/изменённых файлов`,
-      `- configure_harness({ action: "get"|"add_skill"|"remove_skill"|"toggle_builtin_skill"|"set_rules"|"set_prefs", ... }) — посмотреть или обновить настройки харнесса (личные правила, свои навыки, встроенные навыки, таймаут скриптов, автозапуск навыков, запоминание папки; уровень доверия менять нельзя)`,
-      `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"})`,
+    const wsToolLines = ws
+      ? [
+          "- inspect_folder({ path?, max_depth? }) — быстрый обзор папки за 1 шаг (дерево, типы файлов, недавно изменённые). Всегда начинай знакомство с папкой с него!",
+          "- read_document({ path, sheet?, start_row?, max_rows?, offset_chars?, max_chars? }) — прочитать PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV/TSV",
+          "- read_image({ path }) — открыть PNG/JPG/WebP/GIF изображение в папке, чтобы увидеть его глазами",
+          "- inspect_archive({ path, entry? }) — посмотреть содержимое ZIP/.locus архива или прочитать текстовый файл внутри (например scene.json)",
+          "- list_dir({ path? }) — список файлов в конкретной подпапке",
+          "- read_file({ path, start_line?, end_line? }) — прочитать текстовый файл UTF-8",
+          "- search_text({ query, path?, max_results? }) — быстрый поиск текста по файлам",
+          "- find_files({ pattern, path?, max_results? }) — поиск файлов по имени или маске (*.pdf, *.docx, *.xlsx)",
+          "- edit_file({ path, target?, replacement?, content?, replace_all? }) — изменить или создать файл",
+          ...(isExtended
+            ? ["- multi_edit({ path, edits: [{ target, replacement }] }) — атомарно применить несколько замен в файле"]
+            : []),
+          "- move_file({ from, to }) — переместить или переименовать файл/папку",
+          "- delete_file({ path }) — удалить файл (с возможностью отката)",
+          ...(isGit
+            ? ["- git_status() / git_diff({ full? }) / git_log() — проверка состояния git"]
+            : []),
+          `- run_script({ runtime: "python"|"node"|"shell", filename?, code?, args?, timeout_secs? }) — сохранить и выполнить скрипт автоматизации; возвращает вывод и список созданных/изменённых файлов`,
+          `- configure_harness({ action: "get"|"add_skill"|"remove_skill"|"toggle_builtin_skill"|"set_rules"|"set_prefs", ... }) — посмотреть или обновить настройки харнесса`,
+          `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"})`,
+        ]
+      : [];
+    const commonTools = [
+      "- fetch_url({ url, max_chars? }) — загрузить веб-страницу, документацию или JSON по HTTP/HTTPS",
     ];
+    const mcpBlock = buildMcpPromptSection(false);
+    const headerLine = ws
+      ? `## Режим автономного агента (рабочая папка: ${ws.name})\nПуть: ${ws.path}\nУ тебя ЕСТЬ реальный доступ к выбранной папке. Никогда не говори, что доступа нет.`
+      : `## Режим автономного агента (MCP-инструменты)\nРабочая папка не выбрана, но подключены MCP-серверы — используй их инструменты напрямую.`;
+
     const agentBlock = [
-      `## Режим автономного агента (рабочая папка: ${ws.name})`,
-      `Путь: ${ws.path}`,
-      "У тебя ЕСТЬ реальный доступ к выбранной папке. Никогда не говори, что доступа нет.",
+      headerLine,
       "Инструменты:",
-      ...toolLines,
+      ...wsToolLines,
+      ...commonTools,
+      ...(mcpBlock ? ["", mcpBlock] : []),
       "Правила поведения агента:",
-      "- Чтобы понять содержимое папки, сначала вызови inspect_folder (экономит шаги и лимиты).",
-      "- Для PDF, DOCX, PPTX, XLSX/ODS и CSV используй read_document, а не read_file и не shell-команды.",
-      "- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть.",
-      "- Действуй сам и сразу: на просьбы вроде «разбери папку», «поищи документы», «сделай отчёт», «собери таблицу» сразу вызывай инструменты (не задавай лишних вопросов до изучения папки!).",
+      ...(ws
+        ? [
+            "- Чтобы понять содержимое папки, сначала вызови inspect_folder (экономит шаги и лимиты).",
+            "- Для PDF, DOCX, PPTX, XLSX/ODS и CSV используй read_document, для изображений — read_image, для .zip/.locus — inspect_archive.",
+            "- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть.",
+          ]
+        : []),
+      "- Действуй сам и сразу: сразу вызывай нужные инструменты (не задавай лишних вопросов до изучения данных!).",
       "- Не переспрашивай про формат, структуру или объём — выбирай разумный дефолт сам.",
       "- Уточняй максимум 1 короткий вопрос, только если без ответа реально нельзя продолжить.",
-      "- Сначала читай файл перед правкой; не выдумывай содержимое непрочитанных файлов.",
+      "- Сначала читай файл или состояние MCP перед правкой; не выдумывай содержимое.",
       "- Если пользователь отклонил действие — не повторяй его слепо, предложи альтернативу.",
       "- Если нативные tool_calls недоступны, выводи ТОЛЬКО тег <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call> без лишнего текста.",
       "- Запрещено использовать DeepSeek DSML (<｜DSML｜calls>, <｜DSML｜invoke>) или <function_calls> — используй только JSON внутри <tool_call>...</tool_call>.",
-      "- Предпочитай относительные пути внутри рабочей папки.",
       "- Отвечай кратко, структурно и понятным языком без лишнего жаргона.",
     ].join("\n");
     const customInstr = loadAgentPrefs().customInstructions.trim();
@@ -2006,6 +2223,214 @@
         return JSON.stringify(res);
       }
 
+      if (name === "read_image") {
+        const path = String(args?.path || "").trim();
+        setLiveStepStatus(`Открываю изображение ${path}…`);
+        const res = await invoke("read_image", { path });
+        if (Array.isArray(opts.pendingImages) && res?.dataUrl) {
+          opts.pendingImages.push({ label: res.path || path, dataUrl: res.dataUrl });
+        }
+        steps.push({
+          kind: "read",
+          desc: "Изображение",
+          target: res.path || path,
+          detail: `${res.mimeType} · ${Math.round((res.sizeBytes || 0) / 1024)} КБ`,
+          images: res?.dataUrl ? [res.dataUrl] : [],
+        });
+        return JSON.stringify({
+          path: res.path,
+          mime_type: res.mimeType,
+          size_bytes: res.sizeBytes,
+          note: "Изображение передано модели в следующем блоке для визуального анализа.",
+        });
+      }
+
+      if (name === "inspect_archive") {
+        const path = String(args?.path || "").trim();
+        const entry = args?.entry ? String(args.entry).trim() : null;
+        setLiveStepStatus(entry ? `Читаю ${entry} из ${path}…` : `Смотрю архив ${path}…`);
+        const res = await invoke("inspect_archive", { path, entry });
+        const detail =
+          res.mode === "read"
+            ? `${res.entryName}\n${String(res.content || "").slice(0, 1200)}`
+            : `${(res.entries || []).length} файлов\n${(res.entries || [])
+                .slice(0, 25)
+                .map((e) => `${e.isDir ? "[dir] " : ""}${e.name} (${e.size} B)`)
+                .join("\n")}`;
+        steps.push({
+          kind: "read",
+          desc: entry ? "Файл из архива" : "Архив",
+          target: entry ? `${res.path} → ${entry}` : res.path,
+          detail,
+        });
+        return JSON.stringify(res);
+      }
+
+      if (name === "fetch_url") {
+        const url = String(args?.url || "").trim();
+        const maxChars = Number.isFinite(Number(args?.max_chars)) ? Number(args.max_chars) : undefined;
+        setLiveStepStatus(`Загружаю ${url}…`);
+        const res = await invoke("fetch_url", { url, maxChars });
+        steps.push({
+          kind: res.status >= 400 ? "error" : "read",
+          desc: "HTTP-запрос",
+          target: url,
+          detail: `HTTP ${res.status} · ${res.contentType || "text"}\n${String(res.content || "").slice(0, 1000)}`,
+        });
+        return JSON.stringify(res);
+      }
+
+      if (name === "mcp_list_tools") {
+        const serverFilter = String(args?.server || "").trim().toLowerCase();
+        const queryFilter = String(args?.query || "").trim().toLowerCase();
+        setLiveStepStatus("Читаю список MCP-инструментов…");
+        const snap = await invoke("mcp_get_snapshot").catch(() => mcpSnapshot);
+        if (snap && Array.isArray(snap.servers)) {
+          mcpSnapshot = snap;
+          rebuildMcpToolMap();
+        }
+        const servers = (mcpSnapshot.servers || [])
+          .filter((s) => s.connected && (!serverFilter || s.id.toLowerCase() === serverFilter || s.name.toLowerCase().includes(serverFilter)));
+        let tools = (mcpSnapshot.tools || []).filter((t) => {
+          if (serverFilter && t.serverId.toLowerCase() !== serverFilter && !t.serverName.toLowerCase().includes(serverFilter)) {
+            return false;
+          }
+          if (queryFilter) {
+            return (
+              t.name.toLowerCase().includes(queryFilter) ||
+              (t.description || "").toLowerCase().includes(queryFilter)
+            );
+          }
+          return true;
+        });
+        const totalMatched = tools.length;
+        tools = tools.slice(0, 40).map((t) => ({
+          server: t.serverId,
+          name: t.name,
+          description: (t.description || "").slice(0, 220),
+          parameters: t.inputSchema,
+        }));
+        const resources = (mcpSnapshot.resources || [])
+          .filter((r) => !serverFilter || r.serverId.toLowerCase() === serverFilter)
+          .slice(0, 20);
+        steps.push({
+          kind: "read",
+          desc: "MCP-инструменты",
+          target: serverFilter || "все серверы",
+          detail: `Серверов: ${servers.length}, инструментов: ${totalMatched}`,
+        });
+        return JSON.stringify({
+          servers: servers.map((s) => ({ id: s.id, name: s.name, toolCount: s.toolCount, info: s.serverInfo })),
+          tools,
+          totalMatched,
+          resources,
+        });
+      }
+
+      if (name === "mcp_read_resource") {
+        const serverId = String(args?.server || args?.server_id || "").trim();
+        const uri = String(args?.uri || "").trim();
+        setLiveStepStatus(`MCP ресурс ${uri}…`);
+        const res = await invoke("mcp_read_resource", { serverId, uri });
+        steps.push({
+          kind: "read",
+          desc: `MCP (${serverId})`,
+          target: uri,
+          detail: String(res.text || "").slice(0, 1200),
+        });
+        return JSON.stringify(res);
+      }
+
+      // Direct MCP tool (mcp__<server>__<tool>), explicit mcp_call_tool, or bare MCP tool name fallback
+      let resolvedMcp = null;
+      if (name === "mcp_call_tool") {
+        resolvedMcp = {
+          serverId: String(args?.server || args?.server_id || "").trim(),
+          toolName: String(args?.tool || args?.name || "").trim(),
+          toolArgs: args?.arguments && typeof args.arguments === "object" ? args.arguments : {},
+        };
+      } else if (mcpToolMap.has(name)) {
+        const entry = mcpToolMap.get(name);
+        resolvedMcp = {
+          serverId: entry.serverId,
+          toolName: entry.toolName,
+          toolArgs: args && typeof args === "object" ? args : {},
+        };
+      } else if (hasConnectedMcp()) {
+        const directMatch = (mcpSnapshot.tools || []).find((t) => t.name === name);
+        if (directMatch) {
+          resolvedMcp = {
+            serverId: directMatch.serverId,
+            toolName: directMatch.name,
+            toolArgs: args && typeof args === "object" ? args : {},
+          };
+        }
+      }
+
+      if (resolvedMcp) {
+        const { serverId, toolName, toolArgs } = resolvedMcp;
+        if (!serverId || !toolName) {
+          return JSON.stringify({ error: "Укажи server и tool для вызова MCP." });
+        }
+        const srvObj = (mcpSnapshot.servers || []).find((s) => s.id === serverId);
+        const needsApproval = !srvObj?.autoApprove && trustMode === "ask";
+        let approvalToken = null;
+        if (needsApproval) {
+          setLiveStepStatus(`Жду подтверждения MCP: ${toolName}`);
+          const previewJson = JSON.stringify(toolArgs, null, 2);
+          const gate = await requestActionApproval("mcp_call_tool", true, {
+            title: `Вызвать MCP «${toolName}»?`,
+            subtitle: `Сервер: ${srvObj?.name || serverId}`,
+            riskLabel: "MCP",
+            riskLevel: "normal",
+            previewHtml: previewJson.slice(0, 1800),
+            isDiff: false,
+            expandDetails: previewJson.length > 4,
+            detailsLabel: "параметры",
+            signal,
+          });
+          if (!gate.approved) {
+            if (signal?.aborted) throw createAbortError();
+            steps.push({ kind: "error", desc: `MCP (${serverId})`, target: toolName, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил вызов MCP-инструмента." });
+          }
+          approvalToken = gate.token;
+        }
+        setLiveStepStatus(`MCP ${srvObj?.name || serverId}: ${toolName}…`);
+        const res = await invoke("mcp_call_tool", {
+          serverId,
+          tool: toolName,
+          arguments: toolArgs,
+          approvalToken,
+        });
+        const stepImgs = [];
+        if (Array.isArray(res.images)) {
+          for (const img of res.images) {
+            if (img?.data) {
+              const url = `data:${img.mimeType || "image/png"};base64,${img.data}`;
+              stepImgs.push(url);
+              if (Array.isArray(opts.pendingImages)) {
+                opts.pendingImages.push({ label: `${toolName} (${serverId})`, dataUrl: url });
+              }
+            }
+          }
+        }
+        steps.push({
+          kind: res.isError ? "error" : "edit",
+          desc: `MCP · ${srvObj?.name || serverId}`,
+          target: toolName,
+          detail: String(res.text || "(пустой ответ)").slice(0, 1600),
+          images: stepImgs,
+        });
+        return JSON.stringify({
+          server: serverId,
+          tool: toolName,
+          is_error: Boolean(res.isError),
+          text: res.text,
+          images_count: stepImgs.length,
+        });
+      }
+
       steps.push({ kind: "error", desc: "Инструмент", target: name, detail: "Неизвестный инструмент" });
       return JSON.stringify({ error: `Неизвестный инструмент: ${name}` });
     } catch (err) {
@@ -2345,16 +2770,18 @@
           .filter(Boolean)
           .join("\n\n")
       : buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace, isExtended);
-    try {
-      const rules = await invoke("read_project_rules");
-      if (rules?.content) {
-        systemPrompt = [
-          systemPrompt,
-          `## Правила проекта (${rules.filename})\n${rules.content}`,
-        ].filter(Boolean).join("\n\n");
+    if (workspace) {
+      try {
+        const rules = await invoke("read_project_rules");
+        if (rules?.content) {
+          systemPrompt = [
+            systemPrompt,
+            `## Правила проекта (${rules.filename})\n${rules.content}`,
+          ].filter(Boolean).join("\n\n");
+        }
+      } catch {
+        // не блокируем ход, если файла правил нет
       }
-    } catch {
-      // не блокируем ход, если файла правил нет
     }
 
     const searchInfo = await prepareAgentWebSearch({
@@ -2388,12 +2815,15 @@
         : undefined;
 
     const hasTextFiles = hasAnyTextFileAttachments(messages);
+    const mcpSummaryText = buildMcpPromptSection(true);
     const buildBody = (msgs, includeTools = true) => {
       const body = { messages: msgs, stream: false };
       if (usesWebApi) {
         body.desktopAgent = true;
+        body.hasWorkspace = Boolean(workspace);
         body.workspaceName = workspace?.name || "";
         body.isGitRepo = Boolean(workspace?.is_git_repo);
+        if (mcpSummaryText) body.mcpSummary = mcpSummaryText;
         if (hasTextFiles) body.hasTextFiles = true;
       }
       if (usesWebApi && settings.activeProjectId) {
@@ -2421,16 +2851,18 @@
 
     // Автоматически читаем корень выбранной папки на старте хода (чтение безопасно во всех режимах),
     // чтобы даже слабые/бесплатные модели сразу видели реальные файлы и не придумывали свои темы.
-    try {
-      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
-      attachLiveSteps(steps, activeAgentMsgId);
-      apiMessages.push({
-        role: "user",
-        content: `[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${initialListing.slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`,
-      });
-    } catch (err) {
-      // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
-      if (err?.name === "AbortError") throw err;
+    if (workspace) {
+      try {
+        const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
+        attachLiveSteps(steps, activeAgentMsgId);
+        apiMessages.push({
+          role: "user",
+          content: `[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${initialListing.slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`,
+        });
+      } catch (err) {
+        // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
+        if (err?.name === "AbortError") throw err;
+      }
     }
 
     let accumulatedUsage = null;
@@ -2526,6 +2958,7 @@
           content: assistantContent || null,
           tool_calls: limitedCalls,
         });
+        const pendingImages = [];
         for (const tc of limitedCalls) {
           let fnArgs = {};
           try {
@@ -2533,12 +2966,27 @@
           } catch {
             fnArgs = {};
           }
-          const resultStr = await executeTool(tc.function.name, fnArgs, steps, signal, { isExtended });
+          const resultStr = await executeTool(tc.function.name, fnArgs, steps, signal, { isExtended, pendingImages });
           attachLiveSteps(steps, activeAgentMsgId);
           apiMessages.push({
             role: "tool",
             tool_call_id: tc.id,
             content: truncateToolResult(resultStr, 9000),
+          });
+        }
+        if (pendingImages.length > 0) {
+          apiMessages.push({
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `[Визуальные превью от инструментов: ${pendingImages.map((i) => i.label).join(", ")}]`,
+              },
+              ...pendingImages.slice(0, 2).map((i) => ({
+                type: "image_url",
+                image_url: { url: i.dataUrl },
+              })),
+            ],
           });
         }
         continue;
@@ -2552,12 +3000,26 @@
         // Normalize into clean <tool_call> JSON in history so the model stops emitting DSML
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
         const results = [];
+        const pendingImages = [];
         for (const xc of limitedXml) {
-          const resultStr = await executeTool(xc.name, xc.args, steps, signal, { isExtended });
+          const resultStr = await executeTool(xc.name, xc.args, steps, signal, { isExtended, pendingImages });
           attachLiveSteps(steps, activeAgentMsgId);
           results.push(`<tool_result name="${xc.name}">\n${truncateToolResult(resultStr)}\n</tool_result>`);
         }
-        apiMessages.push({ role: "user", content: results.join("\n\n") });
+        if (pendingImages.length > 0) {
+          apiMessages.push({
+            role: "user",
+            content: [
+              { type: "text", text: results.join("\n\n") },
+              ...pendingImages.slice(0, 2).map((i) => ({
+                type: "image_url",
+                image_url: { url: i.dataUrl },
+              })),
+            ],
+          });
+        } else {
+          apiMessages.push({ role: "user", content: results.join("\n\n") });
+        }
         continue;
       }
 
@@ -2646,24 +3108,26 @@
 
     let isExtended = true;
     let systemPrompt = buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace, isExtended);
-    try {
-      const rules = await invoke("read_project_rules");
-      if (rules?.content) {
-        systemPrompt = [
-          systemPrompt,
-          `## Правила проекта (${rules.filename})\n${rules.content}`,
-        ].filter(Boolean).join("\n\n");
+    if (workspace) {
+      try {
+        const rules = await invoke("read_project_rules");
+        if (rules?.content) {
+          systemPrompt = [
+            systemPrompt,
+            `## Правила проекта (${rules.filename})\n${rules.content}`,
+          ].filter(Boolean).join("\n\n");
+        }
+      } catch {
+        // ignore missing rules
       }
-    } catch {
-      // ignore missing rules
-    }
-    try {
-      const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
-      attachLiveSteps(steps, activeAgentMsgId);
-      systemPrompt += `\n\n[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${String(initialListing).slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`;
-    } catch (err) {
-      // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
-      if (err?.name === "AbortError") throw err;
+      try {
+        const initialListing = await executeTool("list_dir", { path: "" }, steps, signal, { isExtended });
+        attachLiveSteps(steps, activeAgentMsgId);
+        systemPrompt += `\n\n[Содержимое рабочей папки "${workspace?.name || ""}" (${workspace?.path || ""})]\n<tool_result name="list_dir">\n${String(initialListing).slice(0, 4500)}\n</tool_result>\nИспользуй эти реальные файлы (и при необходимости search_text / find_files / read_file / edit_file / move_file / git_status / run_command), не выдумывай свои темы и не говори, что доступа нет.`;
+      } catch (err) {
+        // не блокируем ход при ошибке чтения корня, но отмену пробрасываем
+        if (err?.name === "AbortError") throw err;
+      }
     }
 
     const searchInfo = await prepareAgentWebSearch(settings, messages, webSearch, signal);
@@ -2896,7 +3360,7 @@
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
     window.QChatProviders.sendChat = async function (params) {
-      if (!workspace) {
+      if (!isAgentActive()) {
         return origSendChat(params);
       }
       if (!isUserRegistered()) {
@@ -2911,6 +3375,44 @@
     };
   }
 
+  async function refreshMcpSnapshot(connect = false) {
+    try {
+      const snap = await invoke(connect ? "mcp_connect_all" : "mcp_get_snapshot");
+      if (snap && Array.isArray(snap.servers)) {
+        mcpSnapshot = snap;
+        rebuildMcpToolMap();
+        updateDesktopUI();
+        if (settingsSkillsPane && !settingsSkillsPane.hidden) {
+          renderSettingsSkillsTab();
+        }
+      }
+    } catch (err) {
+      console.error("MCP refresh error:", err);
+    }
+  }
+
+  async function selectWorkspacePath(path) {
+    if (!isUserRegistered()) {
+      promptRequireRegistration();
+      return;
+    }
+    try {
+      const info = await invoke("set_workspace_root", { path });
+      if (info && info.path) {
+        workspace = info;
+        if (loadAgentPrefs().rememberWorkspace) {
+          localStorage.setItem(STORAGE_WORKSPACE, JSON.stringify(info));
+        }
+        updateDesktopUI();
+        if (settingsSkillsPane && !settingsSkillsPane.hidden) {
+          renderSettingsSkillsTab();
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
   function updateDesktopUI() {
     const composerBox = document.getElementById("composerBox");
     const promptInput = document.getElementById("promptInput");
@@ -2918,7 +3420,30 @@
       defaultPromptPlaceholder = promptInput.getAttribute("placeholder") || "Спроси что угодно…";
     }
     if (!folderChip || !trustBtn) return;
-    if (!workspace) {
+
+    const connectedMcp = (mcpSnapshot?.servers || []).filter((s) => s.connected);
+    const mcpActive = connectedMcp.length > 0;
+    const active = Boolean(workspace) || mcpActive;
+
+    if (mcpChip) {
+      if (mcpActive) {
+        mcpChip.hidden = false;
+        const labelEl = mcpChip.querySelector(".desktop-mcp-chip-label");
+        if (labelEl) {
+          labelEl.textContent =
+            connectedMcp.length === 1
+              ? `MCP · ${connectedMcp[0].name}`
+              : `MCP · ${connectedMcp.length}`;
+        }
+        mcpChip.title = connectedMcp
+          .map((s) => `${s.name} (${s.toolCount} тулов)`)
+          .join("\n");
+      } else {
+        mcpChip.hidden = true;
+      }
+    }
+
+    if (!active) {
       folderChip.hidden = true;
       trustBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
@@ -2931,22 +3456,45 @@
       }
       return;
     }
-    folderChip.hidden = false;
-    folderChipName.textContent = workspace.name;
-    folderChip.title = workspace.path;
+
+    if (workspace) {
+      folderChip.hidden = false;
+      folderChipName.textContent = workspace.name;
+      folderChip.title = workspace.path;
+      if (skillsBtn) skillsBtn.hidden = false;
+    } else {
+      folderChip.hidden = true;
+      if (skillsBtn) skillsBtn.hidden = true;
+      if (skillsPopover) skillsPopover.hidden = true;
+    }
+
     trustBtn.hidden = false;
-    if (skillsBtn) skillsBtn.hidden = false;
     const mode = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
     trustBtn.textContent = mode.label;
     trustBtn.dataset.mode = mode.id;
+
     if (headerAgentBadge) {
       headerAgentBadge.hidden = false;
-      headerAgentBadge.title = `Режим агента · ${workspace.path} (${mode.label})`;
-      if (headerAgentFolder) headerAgentFolder.textContent = workspace.name;
+      const badgeText = workspace
+        ? mcpActive
+          ? `${workspace.name} + MCP`
+          : workspace.name
+        : connectedMcp.length === 1
+        ? `MCP · ${connectedMcp[0].name}`
+        : `MCP (${connectedMcp.length})`;
+      headerAgentBadge.title = workspace
+        ? `Режим агента · ${workspace.path} (${mode.label})`
+        : `Режим агента · MCP (${mode.label})`;
+      if (headerAgentFolder) headerAgentFolder.textContent = badgeText;
     }
     if (composerBox) composerBox.classList.add("is-agent-mode");
     if (promptInput) {
-      promptInput.setAttribute("placeholder", `Что сделать с файлами в «${workspace.name}»?`);
+      promptInput.setAttribute(
+        "placeholder",
+        workspace
+          ? `Что сделать с файлами в «${workspace.name}»?`
+          : `Дай задачу для ${connectedMcp.map((s) => s.name).join(", ")}…`
+      );
     }
   }
 
@@ -3249,6 +3797,49 @@
     const disabledSet = new Set(prefs.disabledBuiltins);
     const custom = loadCustomSkills();
 
+    // 0. Quick workspace selection (pick custom, home, or root folder)
+    const secWs = document.createElement("div");
+    secWs.className = "desktop-settings-group";
+    const wsTitle = document.createElement("h4");
+    wsTitle.className = "desktop-settings-group-title";
+    wsTitle.textContent = "Рабочая папка";
+    const wsRow = document.createElement("div");
+    wsRow.className = "desktop-quick-ws-row";
+
+    const pickBtn = document.createElement("button");
+    pickBtn.type = "button";
+    pickBtn.className = "desktop-quick-ws-btn";
+    pickBtn.textContent = "Выбрать папку…";
+    pickBtn.addEventListener("click", () => pickFolder());
+    wsRow.appendChild(pickBtn);
+
+    for (const qws of quickWorkspaces) {
+      const qBtn = document.createElement("button");
+      qBtn.type = "button";
+      qBtn.className = `desktop-quick-ws-btn${workspace?.path === qws.path ? " active" : ""}`;
+      qBtn.textContent = qws.label;
+      qBtn.title = qws.path;
+      qBtn.addEventListener("click", () => selectWorkspacePath(qws.path));
+      wsRow.appendChild(qBtn);
+    }
+
+    if (workspace) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "desktop-quick-ws-btn";
+      clearBtn.textContent = "Отключить";
+      clearBtn.addEventListener("click", () => clearFolder());
+      wsRow.appendChild(clearBtn);
+    }
+    secWs.append(wsTitle, wsRow);
+    if (workspace) {
+      const curPath = document.createElement("p");
+      curPath.className = "desktop-settings-trust-desc";
+      curPath.textContent = `Сейчас: ${workspace.path}`;
+      secWs.appendChild(curPath);
+    }
+    settingsSkillsPane.appendChild(secWs);
+
     // 1. Trust mode (native M3 segmented control + concise description)
     const secTrust = document.createElement("div");
     secTrust.className = "desktop-settings-group";
@@ -3278,6 +3869,453 @@
     trustDesc.textContent = activeTrustObj.desc;
     secTrust.append(trustSeg, trustDesc);
     settingsSkillsPane.appendChild(secTrust);
+
+    // 1b. MCP Servers section
+    const secMcp = document.createElement("div");
+    secMcp.className = "desktop-settings-group";
+    const mcpHead = document.createElement("div");
+    mcpHead.className = "desktop-settings-group-head";
+    const mcpTitle = document.createElement("h4");
+    mcpTitle.className = "desktop-settings-group-title";
+    const connectedCount = (mcpSnapshot.servers || []).filter((s) => s.connected).length;
+    mcpTitle.textContent = connectedCount > 0 ? `MCP-серверы (${connectedCount} актив.)` : "MCP-серверы";
+
+    const mcpHeadBtns = document.createElement("div");
+    mcpHeadBtns.className = "desktop-mcp-actions-row";
+
+    const addMcpBtn = document.createElement("button");
+    addMcpBtn.type = "button";
+    addMcpBtn.className = "desktop-mcp-mini-btn";
+    addMcpBtn.textContent = "+ Сервер";
+    addMcpBtn.addEventListener("click", () => {
+      showMcpJsonImport = false;
+      editingMcpServer = null;
+      showMcpEditor = !showMcpEditor;
+      renderSettingsSkillsTab();
+    });
+
+    const importMcpBtn = document.createElement("button");
+    importMcpBtn.type = "button";
+    importMcpBtn.className = "desktop-mcp-mini-btn";
+    importMcpBtn.textContent = "Импорт JSON";
+    importMcpBtn.addEventListener("click", () => {
+      showMcpEditor = false;
+      editingMcpServer = null;
+      showMcpJsonImport = !showMcpJsonImport;
+      renderSettingsSkillsTab();
+    });
+
+    const refreshMcpBtn = document.createElement("button");
+    refreshMcpBtn.type = "button";
+    refreshMcpBtn.className = "desktop-mcp-mini-btn";
+    refreshMcpBtn.textContent = "Обновить";
+    refreshMcpBtn.addEventListener("click", () => {
+      refreshMcpBtn.disabled = true;
+      refreshMcpBtn.textContent = "…";
+      refreshMcpSnapshot(true).finally(() => {
+        if (settingsSkillsPane && !settingsSkillsPane.hidden) renderSettingsSkillsTab();
+      });
+    });
+
+    mcpHeadBtns.append(addMcpBtn, importMcpBtn, refreshMcpBtn);
+    mcpHead.append(mcpTitle, mcpHeadBtns);
+    secMcp.appendChild(mcpHead);
+
+    // Auto-detected local MCP servers (e.g. Locus) not yet configured
+    const existingIds = new Set((mcpSnapshot.servers || []).map((s) => s.id));
+    for (const det of mcpDetected) {
+      if (existingIds.has(det.id)) continue;
+      const banner = document.createElement("div");
+      banner.className = "desktop-mcp-detected";
+      const meta = document.createElement("div");
+      meta.className = "desktop-mcp-detected-meta";
+      const bTitle = document.createElement("span");
+      bTitle.className = "desktop-mcp-detected-title";
+      bTitle.textContent = `Найден локальный MCP: ${det.name}`;
+      const bSub = document.createElement("span");
+      bSub.className = "desktop-mcp-detected-sub";
+      bSub.textContent = det.hint;
+      meta.append(bTitle, bSub);
+      const connectBtn = document.createElement("button");
+      connectBtn.type = "button";
+      connectBtn.className = "save-btn";
+      connectBtn.style.height = "28px";
+      connectBtn.style.padding = "0 12px";
+      connectBtn.style.fontSize = "12px";
+      connectBtn.textContent = "Подключить";
+      connectBtn.addEventListener("click", async () => {
+        connectBtn.disabled = true;
+        connectBtn.textContent = "Подключаю…";
+        try {
+          mcpSnapshot = await invoke("mcp_save_server", {
+            config: {
+              id: det.id,
+              name: det.name,
+              transport: "stdio",
+              enabled: true,
+              autoApprove: false,
+              command: det.command,
+              args: det.args,
+              env: {},
+              cwd: null,
+              url: null,
+              headers: {},
+            },
+          });
+          rebuildMcpToolMap();
+          updateDesktopUI();
+          renderSettingsSkillsTab();
+        } catch (err) {
+          connectBtn.disabled = false;
+          connectBtn.textContent = "Ошибка";
+          console.error(err);
+        }
+      });
+      banner.append(meta, connectBtn);
+      secMcp.appendChild(banner);
+    }
+
+    // Inline JSON import box
+    if (showMcpJsonImport) {
+      const box = document.createElement("div");
+      box.className = "desktop-mcp-editor";
+      const area = document.createElement("textarea");
+      area.className = "text-input";
+      area.style.minHeight = "110px";
+      area.style.fontFamily = "var(--mono)";
+      area.style.fontSize = "11.5px";
+      area.style.paddingTop = "8px";
+      area.placeholder = '{\n  "mcpServers": {\n    "locus": {\n      "command": "node",\n      "args": ["/path/to/locus/mcp/dist/server.mjs", "--compact"]\n    }\n  }\n}';
+      const errEl = document.createElement("div");
+      errEl.className = "desktop-mcp-editor-error";
+      errEl.hidden = true;
+      const row = document.createElement("div");
+      row.className = "desktop-mcp-actions-row";
+      const saveJsonBtn = document.createElement("button");
+      saveJsonBtn.type = "button";
+      saveJsonBtn.className = "save-btn";
+      saveJsonBtn.style.height = "30px";
+      saveJsonBtn.style.padding = "0 14px";
+      saveJsonBtn.style.fontSize = "12.5px";
+      saveJsonBtn.textContent = "Импортировать и подключить";
+      const cancelJsonBtn = document.createElement("button");
+      cancelJsonBtn.type = "button";
+      cancelJsonBtn.className = "btn-secondary";
+      cancelJsonBtn.style.height = "30px";
+      cancelJsonBtn.style.padding = "0 12px";
+      cancelJsonBtn.style.fontSize = "12.5px";
+      cancelJsonBtn.textContent = "Отмена";
+      cancelJsonBtn.addEventListener("click", () => {
+        showMcpJsonImport = false;
+        renderSettingsSkillsTab();
+      });
+      saveJsonBtn.addEventListener("click", async () => {
+        errEl.hidden = true;
+        saveJsonBtn.disabled = true;
+        saveJsonBtn.textContent = "Подключаю…";
+        try {
+          mcpSnapshot = await invoke("mcp_import_json", { rawJson: area.value });
+          rebuildMcpToolMap();
+          showMcpJsonImport = false;
+          updateDesktopUI();
+          renderSettingsSkillsTab();
+        } catch (err) {
+          errEl.textContent = typeof err === "string" ? err : err?.message || "Ошибка импорта";
+          errEl.hidden = false;
+          saveJsonBtn.disabled = false;
+          saveJsonBtn.textContent = "Импортировать и подключить";
+        }
+      });
+      row.append(saveJsonBtn, cancelJsonBtn);
+      box.append(area, errEl, row);
+      secMcp.appendChild(box);
+    }
+
+    // Inline Add / Edit MCP server form
+    if (showMcpEditor) {
+      const base = editingMcpServer?.config || {
+        id: "",
+        name: "",
+        transport: "stdio",
+        enabled: true,
+        autoApprove: false,
+        command: "node",
+        args: [],
+        env: {},
+        cwd: "",
+        url: "",
+        headers: {},
+      };
+      let currentTransport = base.transport === "http" ? "http" : "stdio";
+      const box = document.createElement("div");
+      box.className = "desktop-mcp-editor";
+
+      const trSeg = document.createElement("div");
+      trSeg.className = "m3-segmented-tabs";
+      const stdioTab = document.createElement("button");
+      stdioTab.type = "button";
+      stdioTab.className = `m3-seg-tab${currentTransport === "stdio" ? " active" : ""}`;
+      stdioTab.textContent = "Локальный (Stdio)";
+      const httpTab = document.createElement("button");
+      httpTab.type = "button";
+      httpTab.className = `m3-seg-tab${currentTransport === "http" ? " active" : ""}`;
+      httpTab.textContent = "Удалённый (HTTP)";
+      trSeg.append(stdioTab, httpTab);
+
+      const nameIn = document.createElement("input");
+      nameIn.type = "text";
+      nameIn.className = "text-input";
+      nameIn.placeholder = "Название (например Locus)";
+      nameIn.value = base.name || "";
+
+      const cmdIn = document.createElement("input");
+      cmdIn.type = "text";
+      cmdIn.className = "text-input";
+      cmdIn.placeholder = "Команда (например node, python3, npx)";
+      cmdIn.value = base.command || "";
+
+      const argsIn = document.createElement("input");
+      argsIn.type = "text";
+      argsIn.className = "text-input";
+      argsIn.placeholder = "Аргументы (по одному в строке или через пробел, например /path/server.mjs --compact)";
+      argsIn.value = Array.isArray(base.args) ? base.args.join(" ") : "";
+
+      const urlIn = document.createElement("input");
+      urlIn.type = "text";
+      urlIn.className = "text-input";
+      urlIn.placeholder = "URL MCP-сервера (https://…/mcp)";
+      urlIn.value = base.url || "";
+
+      const syncTransportFields = () => {
+        const isHttp = currentTransport === "http";
+        stdioTab.classList.toggle("active", !isHttp);
+        httpTab.classList.toggle("active", isHttp);
+        cmdIn.hidden = isHttp;
+        argsIn.hidden = isHttp;
+        urlIn.hidden = !isHttp;
+      };
+      stdioTab.addEventListener("click", () => {
+        currentTransport = "stdio";
+        syncTransportFields();
+      });
+      httpTab.addEventListener("click", () => {
+        currentTransport = "http";
+        syncTransportFields();
+      });
+      syncTransportFields();
+
+      const errEl = document.createElement("div");
+      errEl.className = "desktop-mcp-editor-error";
+      errEl.hidden = true;
+
+      const row = document.createElement("div");
+      row.className = "desktop-mcp-actions-row";
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "save-btn";
+      saveBtn.style.height = "30px";
+      saveBtn.style.padding = "0 14px";
+      saveBtn.style.fontSize = "12.5px";
+      saveBtn.textContent = "Сохранить и подключить";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn-secondary";
+      cancelBtn.style.height = "30px";
+      cancelBtn.style.padding = "0 12px";
+      cancelBtn.style.fontSize = "12.5px";
+      cancelBtn.textContent = "Отмена";
+      cancelBtn.addEventListener("click", () => {
+        showMcpEditor = false;
+        editingMcpServer = null;
+        renderSettingsSkillsTab();
+      });
+
+      saveBtn.addEventListener("click", async () => {
+        errEl.hidden = true;
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Подключаю…";
+        const parsedArgs = argsIn.value
+          .trim()
+          .match(/(?:[^\s"]+|"[^"]*")+/g)
+          ?.map((s) => s.replace(/^"(.*)"$/, "$1")) || [];
+        try {
+          mcpSnapshot = await invoke("mcp_save_server", {
+            config: {
+              id: base.id || "",
+              name: nameIn.value.trim(),
+              transport: currentTransport,
+              enabled: base.enabled !== false,
+              autoApprove: Boolean(base.autoApprove),
+              command: currentTransport === "stdio" ? cmdIn.value.trim() : null,
+              args: currentTransport === "stdio" ? parsedArgs : [],
+              env: base.env || {},
+              cwd: base.cwd || null,
+              url: currentTransport === "http" ? urlIn.value.trim() : null,
+              headers: base.headers || {},
+            },
+          });
+          rebuildMcpToolMap();
+          showMcpEditor = false;
+          editingMcpServer = null;
+          updateDesktopUI();
+          renderSettingsSkillsTab();
+        } catch (err) {
+          errEl.textContent = typeof err === "string" ? err : err?.message || "Не удалось сохранить MCP-сервер";
+          errEl.hidden = false;
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Сохранить и подключить";
+        }
+      });
+
+      row.append(saveBtn, cancelBtn);
+      box.append(trSeg, nameIn, cmdIn, argsIn, urlIn, errEl, row);
+      secMcp.appendChild(box);
+    }
+
+    // List of configured MCP servers
+    const mcpList = document.createElement("div");
+    mcpList.className = "desktop-mcp-list";
+    const servers = mcpSnapshot.servers || [];
+    if (servers.length === 0 && !showMcpEditor && !showMcpJsonImport) {
+      const empty = document.createElement("p");
+      empty.className = "desktop-settings-trust-desc";
+      empty.textContent = "Пока нет подключённых MCP-серверов. Нажми «+ Сервер» или вставь конфиг через «Импорт JSON».";
+      mcpList.appendChild(empty);
+    }
+    for (const srv of servers) {
+      const card = document.createElement("div");
+      card.className = "desktop-mcp-card";
+
+      const top = document.createElement("div");
+      top.className = "desktop-mcp-card-top";
+      const info = document.createElement("div");
+      info.className = "desktop-mcp-card-info";
+      const dot = document.createElement("span");
+      dot.className = `desktop-mcp-status-dot${srv.connected ? " is-ok" : srv.error ? " is-err" : ""}`;
+      const title = document.createElement("span");
+      title.className = "desktop-mcp-card-title";
+      title.textContent = srv.name;
+      const badge = document.createElement("span");
+      badge.className = "desktop-mcp-card-badge";
+      badge.textContent = srv.connected
+        ? `${srv.toolCount} тулов`
+        : srv.enabled
+        ? "Не подключён"
+        : "Выкл";
+      info.append(dot, title, badge);
+
+      const enToggle = createM3Toggle({
+        id: `mcpToggle_${srv.id}`,
+        checked: Boolean(srv.enabled),
+        ariaLabel: `Включить MCP ${srv.name}`,
+        onChange: async (checked) => {
+          mcpBusyId = srv.id;
+          try {
+            mcpSnapshot = await invoke("mcp_save_server", {
+              config: { ...srv.config, enabled: checked },
+            });
+            rebuildMcpToolMap();
+            updateDesktopUI();
+          } finally {
+            mcpBusyId = null;
+            renderSettingsSkillsTab();
+          }
+        },
+      });
+      top.append(info, enToggle);
+      card.appendChild(top);
+
+      const sub = document.createElement("div");
+      sub.className = "desktop-mcp-card-sub";
+      sub.textContent =
+        srv.transport === "http"
+          ? srv.config?.url || ""
+          : [srv.config?.command || "", ...(srv.config?.args || [])].join(" ");
+      card.appendChild(sub);
+
+      if (srv.error) {
+        const errBox = document.createElement("div");
+        errBox.className = "desktop-mcp-card-err";
+        errBox.textContent = srv.error;
+        card.appendChild(errBox);
+      }
+
+      const controls = document.createElement("div");
+      controls.className = "desktop-mcp-card-controls";
+
+      const autoWrap = document.createElement("label");
+      autoWrap.style.display = "inline-flex";
+      autoWrap.style.alignItems = "center";
+      autoWrap.style.gap = "7px";
+      autoWrap.style.fontSize = "11.5px";
+      autoWrap.style.color = "var(--md-on-surface-variant)";
+      autoWrap.style.cursor = "pointer";
+      const autoToggle = createM3Toggle({
+        id: `mcpAuto_${srv.id}`,
+        checked: Boolean(srv.autoApprove),
+        ariaLabel: `Авто-одобрение для ${srv.name}`,
+        onChange: async (checked) => {
+          mcpSnapshot = await invoke("mcp_save_server", {
+            config: { ...srv.config, autoApprove: checked },
+          });
+          rebuildMcpToolMap();
+          renderSettingsSkillsTab();
+        },
+      });
+      const autoText = document.createElement("span");
+      autoText.textContent = "Без спроса";
+      autoWrap.append(autoToggle, autoText);
+
+      const btns = document.createElement("div");
+      btns.className = "desktop-mcp-card-btns";
+
+      const reconBtn = document.createElement("button");
+      reconBtn.type = "button";
+      reconBtn.className = "desktop-mcp-mini-btn";
+      reconBtn.disabled = mcpBusyId === srv.id;
+      reconBtn.textContent = mcpBusyId === srv.id ? "…" : "Переподкл.";
+      reconBtn.addEventListener("click", async () => {
+        mcpBusyId = srv.id;
+        renderSettingsSkillsTab();
+        try {
+          mcpSnapshot = await invoke("mcp_reconnect_server", { id: srv.id });
+          rebuildMcpToolMap();
+          updateDesktopUI();
+        } finally {
+          mcpBusyId = null;
+          renderSettingsSkillsTab();
+        }
+      });
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "desktop-mcp-mini-btn";
+      editBtn.textContent = "Изменить";
+      editBtn.addEventListener("click", () => {
+        editingMcpServer = srv;
+        showMcpJsonImport = false;
+        showMcpEditor = true;
+        renderSettingsSkillsTab();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "desktop-mcp-mini-btn is-danger";
+      delBtn.textContent = "Удалить";
+      delBtn.addEventListener("click", async () => {
+        mcpSnapshot = await invoke("mcp_delete_server", { id: srv.id });
+        rebuildMcpToolMap();
+        updateDesktopUI();
+        renderSettingsSkillsTab();
+      });
+
+      btns.append(reconBtn, editBtn, delBtn);
+      controls.append(autoWrap, btns);
+      card.appendChild(controls);
+      mcpList.appendChild(card);
+    }
+    secMcp.appendChild(mcpList);
+    settingsSkillsPane.appendChild(secMcp);
 
     // 2. Harness behavior switches (native M3 Expressive switch-cards)
     const secBehavior = document.createElement("div");
@@ -3732,6 +4770,26 @@
         if (plus) plus.setAttribute("aria-expanded", "false");
         pickFolder();
       });
+
+      rootFolderBtn = document.createElement("button");
+      rootFolderBtn.type = "button";
+      rootFolderBtn.id = "desktopRootFolderMenuBtn";
+      rootFolderBtn.className = "tool-chip composer-menu-item";
+      rootFolderBtn.title = "Открыть корневую папку системы (доступ ко всем дискам и папкам)";
+      rootFolderBtn.innerHTML =
+        `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+        `<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 10h.01"/><path d="M10 10h8"/></svg>` +
+        `<span class="tool-chip-label">Корневая папка</span>`;
+      rootFolderBtn.addEventListener("click", async () => {
+        menu.classList.remove("is-open");
+        const plus = document.getElementById("mobileToolsBtn");
+        if (plus) plus.setAttribute("aria-expanded", "false");
+        const opts = quickWorkspaces.length ? quickWorkspaces : await invoke("get_quick_workspaces").catch(() => []);
+        const rootOpt = opts.find((o) => o.id === "root") || opts[0];
+        if (rootOpt?.path) selectWorkspacePath(rootOpt.path);
+      });
+
+      menu.prepend(rootFolderBtn);
       menu.prepend(folderBtn);
     }
 
@@ -3815,7 +4873,20 @@
         else skillsPopover.hidden = true;
       });
 
-      chips.append(folderChip, trustBtn, skillsBtn);
+      mcpChip = document.createElement("button");
+      mcpChip.type = "button";
+      mcpChip.id = "desktopMcpChip";
+      mcpChip.className = "desktop-mcp-chip";
+      mcpChip.hidden = true;
+      mcpChip.innerHTML =
+        `<span class="desktop-mcp-chip-dot" aria-hidden="true"></span>` +
+        `<span class="desktop-mcp-chip-label">MCP</span>`;
+      mcpChip.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openSettingsSkillsTab();
+      });
+
+      chips.append(folderChip, mcpChip, trustBtn, skillsBtn);
 
       trustPopover = document.createElement("div");
       trustPopover.className = "desktop-trust-popover";
@@ -3895,6 +4966,38 @@
         // ignore
       }
     }
+
+    // Sync real OS theme on Linux/SteamOS WebKitGTK when user theme is still "auto"
+    try {
+      const rawSettings = JSON.parse(localStorage.getItem("qchat_settings_v1") || "null");
+      const savedTheme = rawSettings?.theme;
+      if (savedTheme !== "light" && savedTheme !== "dark") {
+        invoke("get_system_theme")
+          .then((osTheme) => {
+            if (osTheme === "dark" && !document.documentElement.dataset.theme) {
+              document.documentElement.dataset.theme = "dark";
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+
+    // Load quick workspace options (Home / Root)
+    invoke("get_quick_workspaces")
+      .then((list) => {
+        if (Array.isArray(list)) quickWorkspaces = list;
+      })
+      .catch(() => {});
+
+    // Detect local MCP servers (e.g. Locus) and connect saved enabled servers
+    invoke("mcp_detect_local")
+      .then((list) => {
+        if (Array.isArray(list)) mcpDetected = list;
+      })
+      .catch(() => {});
+    refreshMcpSnapshot(true);
 
     updateDesktopUI();
   }

@@ -981,9 +981,15 @@
   }
 
   function cycleTheme() {
-    const order = ["auto", "light", "dark"];
-    const next = order[(order.indexOf(settings.theme) + 1) % order.length];
-    applyTheme(next);
+    if (settings.theme === "auto") {
+      const explicit = document.documentElement.dataset.theme;
+      const isDarkNow =
+        explicit === "dark" ||
+        (explicit !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+      applyTheme(isDarkNow ? "light" : "dark");
+    } else {
+      applyTheme(settings.theme === "dark" ? "light" : "dark");
+    }
     saveSettingsToStorage();
   }
 

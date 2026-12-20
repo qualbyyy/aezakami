@@ -487,17 +487,33 @@ details[open] > summary .agent-steps-chevron {
 /* Inline Approval Dock above composer input */
 .agent-confirm-dock {
   width: 100%;
-  margin: 0 0 8px 0;
+  max-width: 760px;
+  box-sizing: border-box;
+  margin: 0 auto 8px;
   border-radius: var(--shape-lg);
-  background: var(--md-surface-container-high);
+  background: var(--md-surface-container-lowest);
   color: var(--md-on-surface);
-  box-shadow: var(--md-elev-3);
-  border: 1px solid color-mix(in srgb, var(--md-primary) 42%, var(--md-outline-variant));
+  box-shadow: var(--md-elev-2);
+  border: 1.5px solid color-mix(in srgb, var(--md-primary) 42%, var(--md-outline-variant));
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   animation: agentDockIn 150ms var(--ease-standard);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .agent-confirm-dock {
+    background: var(--md-surface-container-low);
+  }
+}
+
+:root[data-theme="dark"] .agent-confirm-dock {
+  background: var(--md-surface-container-low);
+}
+
+:root[data-theme="light"] .agent-confirm-dock {
+  background: var(--md-surface-container-lowest);
 }
 
 .agent-confirm-dock[data-risk="high"] {
@@ -1169,4 +1185,265 @@ details[open] > summary .agent-steps-chevron {
 .agent-step-undo-btn:disabled {
   opacity: 0.65;
   cursor: default;
+}
+
+/* Step inline images (MCP render_preview / read_image) */
+.agent-step-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.agent-step-img {
+  max-width: 240px;
+  max-height: 200px;
+  border-radius: var(--shape-sm);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  object-fit: contain;
+  background: var(--md-surface-container-lowest);
+  cursor: pointer;
+}
+
+/* Composer MCP pill */
+.desktop-mcp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--md-tertiary) 35%, transparent);
+  border-radius: var(--shape-pill);
+  background: var(--md-tertiary-container);
+  color: var(--md-on-tertiary-container);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: filter 140ms var(--ease-standard);
+}
+
+.desktop-mcp-chip[hidden] {
+  display: none !important;
+}
+
+.desktop-mcp-chip:hover {
+  filter: brightness(0.96);
+}
+
+.desktop-mcp-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+  flex-shrink: 0;
+}
+
+/* Quick workspace buttons in Agent settings */
+.desktop-quick-ws-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.desktop-quick-ws-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--shape-pill);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  background: var(--md-surface-container);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-standard), border-color 120ms var(--ease-standard);
+}
+
+.desktop-quick-ws-btn:hover {
+  background: var(--md-surface-container-high);
+}
+
+.desktop-quick-ws-btn.active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-color: color-mix(in srgb, var(--md-primary) 45%, transparent);
+}
+
+/* MCP servers management inside Agent settings */
+.desktop-mcp-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.desktop-mcp-detected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--shape-md);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-size: 12px;
+}
+
+.desktop-mcp-detected-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-mcp-detected-title {
+  font-weight: 650;
+}
+
+.desktop-mcp-detected-sub {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.desktop-mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.desktop-mcp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+}
+
+.desktop-mcp-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.desktop-mcp-card-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.desktop-mcp-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--md-outline);
+}
+
+.desktop-mcp-status-dot.is-ok {
+  background: #10b981;
+}
+
+.desktop-mcp-status-dot.is-err {
+  background: var(--md-error);
+}
+
+.desktop-mcp-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--md-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-mcp-card-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--shape-pill);
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+  flex-shrink: 0;
+}
+
+.desktop-mcp-card-sub {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-mcp-card-err {
+  font-size: 11.5px;
+  color: var(--md-error);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+  padding: 5px 8px;
+  border-radius: var(--shape-sm);
+  word-break: break-word;
+}
+
+.desktop-mcp-card-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desktop-mcp-card-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.desktop-mcp-mini-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--shape-pill);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.desktop-mcp-mini-btn:hover {
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+}
+
+.desktop-mcp-mini-btn.is-danger:hover {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+  border-color: transparent;
+}
+
+.desktop-mcp-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container-low);
+  border: 1px solid color-mix(in srgb, var(--md-primary) 35%, var(--md-outline-variant));
+}
+
+.desktop-mcp-editor-error {
+  font-size: 11.5px;
+  color: var(--md-error);
 }
