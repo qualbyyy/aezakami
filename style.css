@@ -2027,6 +2027,51 @@ input[type="search"]::-webkit-search-results-decoration {
   flex-wrap: wrap;
 }
 
+.settings-credits {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--md-outline-variant);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--md-on-surface-variant);
+}
+
+.settings-credits-label {
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.settings-credits-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.settings-credits-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--md-on-surface-variant);
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 140ms var(--ease-standard);
+}
+
+.settings-credits-link:hover,
+.settings-credits-link:focus-visible {
+  color: var(--md-primary);
+}
+
+.settings-credits-link .icon-xs {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
 .save-btn {
   background: var(--md-primary);
   color: var(--md-on-primary);
