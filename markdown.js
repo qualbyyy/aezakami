@@ -254,27 +254,67 @@
     return lastLines.length > 220 ? `…${lastLines.slice(-220).trimStart()}` : lastLines;
   }
 
+  const THINKING_PHRASES = [
+    "Размышляю…",
+    "Прикидываю…",
+    "Собираю мысли…",
+    "Взвешиваю варианты…",
+    "Копаюсь в деталях…",
+    "Выстраиваю логику…",
+    "Проверяю гипотезу…",
+    "Свожу концы…",
+    "Ищу лучший ход…",
+    "Полирую ответ…",
+    "Обдумываю…",
+    "Настраиваю фокус…",
+    "Сверяю факты…",
+    "Раскладываю по полочкам…",
+    "Просчитываю шаги…",
+  ];
+  let thinkingPhraseIdx = Math.floor(Math.random() * THINKING_PHRASES.length);
+  let thinkingTickerStarted = false;
+
+  function getCurrentThinkingPhrase() {
+    return THINKING_PHRASES[thinkingPhraseIdx % THINKING_PHRASES.length];
+  }
+
+  function ensureThinkingTicker() {
+    if (thinkingTickerStarted || typeof document === "undefined") return;
+    thinkingTickerStarted = true;
+    setInterval(() => {
+      const nodes = document.querySelectorAll('[data-thinking-live="1"]');
+      if (!nodes.length) return;
+      thinkingPhraseIdx = (thinkingPhraseIdx + 1 + Math.floor(Math.random() * 3)) % THINKING_PHRASES.length;
+      const next = getCurrentThinkingPhrase();
+      nodes.forEach((el) => {
+        el.textContent = next;
+      });
+    }, 2600);
+  }
+
   function renderMarkdown(raw, options = {}) {
     const parts = splitThinkBlocks(raw);
     const openIndices = options.openThinkIndices instanceof Set ? options.openThinkIndices : null;
     let html = "";
     let thinkIdx = 0;
+    const livePhrase = getCurrentThinkingPhrase();
 
     for (const part of parts) {
       if (part.type === "think") {
         const idx = thinkIdx++;
         const isThinking = !part.closed;
         const isOpen = openIndices ? openIndices.has(idx) : false;
-        const label = isThinking ? "Думает…" : "Размышления";
+        const label = isThinking ? livePhrase : "Размышления";
         const tail = isThinking ? extractThinkTail(part.value) : "";
         const tailHtml = tail
           ? `<div class="think-tail-preview" aria-hidden="true">${escapeHtml(tail)}</div>`
           : "";
+        if (isThinking) ensureThinkingTicker();
         html +=
           `<details class="think-block${isThinking ? " is-thinking" : ""}" data-think-idx="${idx}"${isOpen ? " open" : ""}>` +
           `<summary>` +
           `<span class="think-summary-row">` +
-          `<span class="think-summary-label">${label}</span>` +
+          `<span class="think-summary-label"${isThinking ? ' data-thinking-live="1"' : ""}>${label}</span>` +
           (isThinking ? `<span class="think-pulse" aria-hidden="true"></span>` : "") +
           `</span>` +
           tailHtml +
@@ -287,7 +327,12 @@
     }
 
     if (options.streaming) {
-      html += `<span class="streaming-dot" aria-label="Генерация ответа"></span>`;
+      if (!String(raw || "").trim()) {
+        ensureThinkingTicker();
+        html += `<span class="thinking-inline-wrap"><span class="streaming-dot" aria-label="Генерация ответа"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(livePhrase)}</span></span>`;
+      } else {
+        html += `<span class="streaming-dot" aria-label="Генерация ответа"></span>`;
+      }
     }
 
     return `<div class="md">${html}</div>`;

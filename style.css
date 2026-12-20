@@ -452,6 +452,119 @@ body {
   font-weight: 600;
 }
 
+.chat-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+}
+
+.chat-status-indicator.is-running {
+  color: var(--md-primary);
+}
+
+.chat-status-spinner {
+  width: 13px;
+  height: 13px;
+  animation: chat-spin 0.9s linear infinite;
+}
+
+.chat-status-indicator.is-ready::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3b82f6;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #3b82f6 22%, transparent);
+}
+
+@keyframes chat-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.search-provider-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.search-provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--shape-pill);
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-standard), border-color 140ms var(--ease-standard), color 140ms var(--ease-standard);
+}
+
+.search-provider-chip:hover {
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+}
+
+.search-provider-chip.is-active {
+  background: var(--md-secondary-container);
+  border-color: color-mix(in srgb, var(--md-primary) 45%, transparent);
+  color: var(--md-on-secondary-container);
+  font-weight: 600;
+}
+
+.thinking-inline-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--md-on-surface-variant);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.thinking-inline-label {
+  opacity: 0.9;
+  transition: opacity 220ms var(--ease-standard);
+}
+
+.msg-compacted-card {
+  border-radius: 16px;
+  background: var(--md-surface-container);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  padding: 8px 12px;
+}
+
+.msg-compacted-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.msg-compacted-summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-compacted-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 40%, transparent);
+  font-size: 13px;
+}
+
 .chat-item-actions {
   display: flex;
   align-items: center;

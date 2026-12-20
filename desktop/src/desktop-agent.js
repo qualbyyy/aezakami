@@ -540,6 +540,51 @@
         },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "update_todo",
+        description:
+          "Обновить живой чеклист подзадач над ответом, чтобы пользователь видел прогресс на многошаговой задаче.",
+        parameters: {
+          type: "object",
+          properties: {
+            items: {
+              type: "array",
+              description: "Полный список шагов в порядке выполнения.",
+              items: {
+                type: "object",
+                properties: {
+                  title: { type: "string", description: "Короткое название шага." },
+                  status: {
+                    type: "string",
+                    enum: ["pending", "in_progress", "done", "failed"],
+                    description: "Статус шага.",
+                  },
+                },
+                required: ["title", "status"],
+              },
+            },
+          },
+          required: ["items"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "remember_project_note",
+        description:
+          "Сохранить постоянное правило или заметку в файл правил рабочей папки (AGENTS.md), когда пользователь просит что-то запомнить для этой папки.",
+        parameters: {
+          type: "object",
+          properties: {
+            note: { type: "string", description: "Краткое правило или факт для запоминания." },
+          },
+          required: ["note"],
+        },
+      },
+    },
   ];
 
   const TOOL_DEFS_MCP = [
@@ -674,6 +719,25 @@
     return lines.join("\n");
   }
 
+  const STORAGE_AGENT_MODE = "qchat_desktop_mode_v1";
+  const PLAN_MODE_READONLY_TOOLS = new Set([
+    "inspect_folder",
+    "list_dir",
+    "read_file",
+    "read_document",
+    "search_text",
+    "find_files",
+    "read_image",
+    "inspect_archive",
+    "fetch_url",
+    "git_status",
+    "git_diff",
+    "git_log",
+    "update_todo",
+    "mcp_list_tools",
+    "mcp_read_resource",
+  ]);
+
   function getToolDefs(isExtended, isGitRepo = false) {
     const out = [];
     if (workspace) {
@@ -681,9 +745,11 @@
       if (isGitRepo) out.push(...TOOL_DEFS_GIT);
       if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
     } else {
-      // Without workspace, fetch_url is still useful alongside MCP
+      // Without workspace, fetch_url & update_todo are still useful alongside MCP
       const fetchDef = TOOL_DEFS_BASE.find((t) => t.function?.name === "fetch_url");
+      const todoDef = TOOL_DEFS_BASE.find((t) => t.function?.name === "update_todo");
       if (fetchDef) out.push(fetchDef);
+      if (todoDef) out.push(todoDef);
     }
     if (hasConnectedMcp()) {
       out.push(...TOOL_DEFS_MCP);
@@ -706,12 +772,28 @@
         count++;
       }
     }
+    if (agentMode === "plan") {
+      return out.filter((t) => PLAN_MODE_READONLY_TOOLS.has(t?.function?.name));
+    }
     return out;
   }
 
   let workspace = null; // { path, name, is_git_repo }
   let trustMode = localStorage.getItem(STORAGE_TRUST) || "ask";
   if (!TRUST_MODES.some((m) => m.id === trustMode)) trustMode = "ask";
+  let agentMode = localStorage.getItem(STORAGE_AGENT_MODE) === "plan" ? "plan" : "act";
+  const todosByMsgId = new Map();
+  const planMsgIds = new Set();
+
+  function setAgentMode(nextMode) {
+    agentMode = nextMode === "plan" ? "plan" : "act";
+    try {
+      localStorage.setItem(STORAGE_AGENT_MODE, agentMode);
+    } catch {
+      // ignore
+    }
+    updateDesktopUI();
+  }
 
   function syncTrustModeToRust(mode) {
     invoke("set_trust_mode", { mode }).catch(() => {});
@@ -726,6 +808,10 @@
   let mcpChip = null;
   let trustBtn = null;
   let trustPopover = null;
+  let modeSegWrap = null;
+  let modeActBtn = null;
+  let modePlanBtn = null;
+  let rulesBtn = null;
   let skillsBtn = null;
   let skillsPopover = null;
   let settingsSkillsTabBtn = null;
@@ -1215,11 +1301,19 @@
       : [];
     const commonTools = [
       "- fetch_url({ url, max_chars? }) — загрузить веб-страницу, документацию или JSON по HTTP/HTTPS",
+      "- update_todo({ items: [{ title, status: \"pending\"|\"in_progress\"|\"done\"|\"failed\" }] }) — вести живой чеклист шагов на задачах от 3 шагов",
+      ...(ws
+        ? ["- remember_project_note({ note }) — сохранить правило в AGENTS.md этой папки по просьбе пользователя"]
+        : []),
     ];
     const mcpBlock = buildMcpPromptSection(false);
     const headerLine = ws
       ? `## Режим автономного агента (рабочая папка: ${ws.name})\nПуть: ${ws.path}\nУ тебя ЕСТЬ реальный доступ к выбранной папке. Никогда не говори, что доступа нет.`
       : `## Режим автономного агента (MCP-инструменты)\nРабочая папка не выбрана, но подключены MCP-серверы — используй их инструменты напрямую.`;
+    const planModeBlock =
+      agentMode === "plan"
+        ? "## РЕЖИМ ПЛАНА (ТОЛЬКО ЧТЕНИЕ)\nСейчас включён режим «План». Изменения файлов, удаление и запуск команд ЗАБЛОКИРОВАНЫ. Сначала изучи нужные файлы инструментами чтения, затем выдай короткий, понятный пошаговый план работ на русском языке. Не пытайся редактировать файлы до переключения в режим «Действие»."
+        : "";
 
     const agentBlock = [
       headerLine,
@@ -1246,7 +1340,7 @@
     ].join("\n");
     const customInstr = loadAgentPrefs().customInstructions.trim();
     const customBlock = customInstr ? `## Личные правила пользователя для агента\n${customInstr}` : "";
-    return [agentBlock, customBlock, baseSystem].filter(Boolean).join("\n\n");
+    return [agentBlock, planModeBlock, customBlock, baseSystem].filter(Boolean).join("\n\n");
   }
 
   function decodeXmlEntities(str) {
@@ -1291,34 +1385,112 @@
     return out;
   }
 
+  function escapeRawNewlinesInJsonStrings(input) {
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (inString) {
+        if (escaped) {
+          out += ch;
+          escaped = false;
+        } else if (ch === "\\") {
+          out += ch;
+          escaped = true;
+        } else if (ch === '"') {
+          out += ch;
+          inString = false;
+        } else if (ch === "\n") {
+          out += "\\n";
+        } else if (ch === "\r") {
+          out += "\\r";
+        } else if (ch === "\t") {
+          out += "\\t";
+        } else {
+          out += ch;
+        }
+        continue;
+      }
+      if (ch === '"') inString = true;
+      out += ch;
+    }
+    return out;
+  }
+
+  function tryParseJsonObj(candidate) {
+    if (!candidate) return null;
+    const attempts = [
+      candidate,
+      removeTrailingJsonCommas(candidate),
+      escapeRawNewlinesInJsonStrings(candidate),
+      escapeRawNewlinesInJsonStrings(removeTrailingJsonCommas(candidate)),
+    ];
+    for (const s of attempts) {
+      try {
+        const parsed = JSON.parse(s);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      } catch {
+        // try next repair
+      }
+    }
+    return null;
+  }
+
   function parseJsonToolObject(raw) {
     const cleaned = String(raw || "")
       .replace(/^```(?:json)?\s*/i, "")
       .replace(/\s*```$/i, "")
       .trim();
     if (!cleaned) return null;
-    try {
-      const parsed = JSON.parse(cleaned);
-      return parsed && typeof parsed === "object" ? parsed : null;
-    } catch {
-      const start = cleaned.indexOf("{");
-      const end = cleaned.lastIndexOf("}");
-      if (start >= 0 && end > start) {
-        const candidate = cleaned.slice(start, end + 1);
-        try {
-          const parsed = JSON.parse(candidate);
-          return parsed && typeof parsed === "object" ? parsed : null;
-        } catch {
-          try {
-            const parsed = JSON.parse(removeTrailingJsonCommas(candidate));
-            return parsed && typeof parsed === "object" ? parsed : null;
-          } catch {
-            return null;
+    const direct = tryParseJsonObj(cleaned);
+    if (direct) return direct;
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return tryParseJsonObj(cleaned.slice(start, end + 1));
+    }
+    return null;
+  }
+
+  function normalizeToolArgs(fnName, rawArgs) {
+    const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? { ...rawArgs } : {};
+    if (fnName === "run_command") {
+      if (!String(args.command || "").trim()) {
+        for (const alias of ["cmd", "command_line", "commandLine", "shell", "bash", "script", "input", "code"]) {
+          if (typeof args[alias] === "string" && args[alias].trim()) {
+            args.command = args[alias];
+            break;
           }
         }
       }
-      return null;
+    } else if (
+      fnName === "read_file" ||
+      fnName === "edit_file" ||
+      fnName === "delete_file" ||
+      fnName === "read_document" ||
+      fnName === "read_image" ||
+      fnName === "inspect_archive"
+    ) {
+      if (!String(args.path || "").trim()) {
+        for (const alias of ["file_path", "filePath", "file", "filename", "target_file"]) {
+          if (typeof args[alias] === "string" && args[alias].trim()) {
+            args.path = args[alias];
+            break;
+          }
+        }
+      }
+    } else if (fnName === "list_dir" || fnName === "inspect_folder") {
+      if (args.path === undefined || args.path === null) {
+        for (const alias of ["dir", "directory", "folder", "dir_path"]) {
+          if (typeof args[alias] === "string") {
+            args.path = args[alias];
+            break;
+          }
+        }
+      }
     }
+    return args;
   }
 
   // Matches DeepSeek DSML invoke blocks (`<｜DSML｜invoke name="...">...</｜DSML｜invoke>`, ASCII `|`, fullwidth `｜`, `¦`, `∣`)
@@ -1360,15 +1532,10 @@
           args[paramName] = rawVal;
         }
       }
-      // Normalize command/path trimming
-      if (fnName === "run_command" && typeof args.cmd === "string" && !args.command) {
-        args.command = args.cmd;
-        delete args.cmd;
-      }
       calls.push({
         id: `xml_${Date.now()}_${startIdx + calls.length}`,
         name: fnName,
-        args,
+        args: normalizeToolArgs(fnName, args),
       });
     }
     return calls;
@@ -1385,18 +1552,25 @@
     let m;
     while ((m = jsonTagRe.exec(src)) !== null) {
       const parsed = parseJsonToolObject(m[2]);
-      if (parsed && typeof parsed.name === "string" && parsed.name.trim()) {
-        const rawArgs = parsed.arguments ?? parsed.args ?? parsed.parameters ?? {};
-        const argsObj =
-          typeof rawArgs === "string"
-            ? parseJsonToolObject(rawArgs) || {}
-            : rawArgs && typeof rawArgs === "object"
-            ? rawArgs
-            : {};
+      const fnName = String(parsed?.name || parsed?.tool || parsed?.function?.name || "").trim();
+      if (parsed && fnName) {
+        let rawArgs = parsed.arguments ?? parsed.args ?? parsed.parameters ?? parsed.function?.arguments;
+        let argsObj = {};
+        if (typeof rawArgs === "string") {
+          argsObj = parseJsonToolObject(rawArgs) || {};
+        } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+          argsObj = rawArgs;
+        } else {
+          // Fallback: model placed tool parameters directly at the top level of the JSON object
+          for (const [k, v] of Object.entries(parsed)) {
+            if (k === "name" || k === "tool" || k === "function" || k === "type" || k === "id") continue;
+            argsObj[k] = v;
+          }
+        }
         calls.push({
           id: `xml_${Date.now()}_${calls.length}`,
-          name: parsed.name.trim(),
-          args: argsObj,
+          name: fnName,
+          args: normalizeToolArgs(fnName, argsObj),
         });
       }
     }
@@ -1413,7 +1587,7 @@
     let out = String(text || "");
     // Complete paired JSON tool blocks (same opening/closing tag name)
     out = out.replace(
-      /<(tool_call|function_call|tool_use)(?:\s[^>]*)?>\s*[\s\S]*?<\/\1\s*>/gi,
+      /<(tool_call|function_call|tool_use|tool_result)(?:\s[^>]*)?>\s*[\s\S]*?<\/\1\s*>/gi,
       ""
     );
     // Complete DSML calls/function_calls/tool_calls wrapper
@@ -1433,10 +1607,10 @@
       ),
       ""
     );
-    // Unclosed trailing <tool_call>/<function_call>/<tool_use>: only strip real
+    // Unclosed trailing <tool_call>/<function_call>/<tool_use>/<tool_result>: only strip real
     // truncated payloads (JSON object/array or "name":), never prose mentioning the tag.
     out = out.replace(
-      /<(tool_call|function_call|tool_use)(?:\s[^>]*)?>\s*(?:\{|\[|"name"\s*:)[\s\S]*$/gi,
+      /<(tool_call|function_call|tool_use|tool_result)(?:\s[^>]*)?>\s*(?:\{|\[|"name"\s*:)[\s\S]*$/gi,
       ""
     );
     // Unclosed Anthropic function_calls wrapper or <invoke name="..."> with body
@@ -1447,10 +1621,10 @@
     );
     // Stray closing tags
     out = out.replace(
-      new RegExp(`<\\/${DSML_PREFIX}?(?:calls|function_calls|tool_calls|function_call|tool_call|invoke|parameter)\\s*>`, "gi"),
+      new RegExp(`<\\/${DSML_PREFIX}?(?:calls|function_calls|tool_calls|function_call|tool_call|tool_result|invoke|parameter)\\s*>`, "gi"),
       ""
     );
-    out = out.replace(/<\/(?:tool_call|function_calls|function_call|tool_use|invoke|parameter)\s*>/gi, "");
+    out = out.replace(/<\/(?:tool_call|tool_result|function_calls|function_call|tool_use|invoke|parameter)\s*>/gi, "");
     return out.trim();
   }
 
@@ -1534,6 +1708,209 @@
     }
     if (targetId !== activeAgentMsgId) activeAgentMsgId = targetId;
     attachStepsToMsgId(targetId, steps);
+    if (typeof window.QChatScrollToBottom === "function") {
+      window.QChatScrollToBottom(false);
+    }
+  }
+
+  function renderTodoIntoAssistantEl(el, items) {
+    if (!el || !Array.isArray(items) || items.length === 0) return;
+    const existing = el.querySelector(":scope > .agent-todo-card[data-agent-todo='1']");
+    if (existing) existing.remove();
+
+    const doneCount = items.filter((i) => i.status === "done").length;
+    const pct = Math.round((doneCount / items.length) * 100);
+
+    const card = document.createElement("div");
+    card.className = "agent-todo-card";
+    card.dataset.agentTodo = "1";
+
+    const head = document.createElement("div");
+    head.className = "agent-todo-head";
+    head.innerHTML =
+      `<span class="agent-todo-title">План шагов</span>` +
+      `<span class="agent-todo-count">${doneCount} / ${items.length}</span>`;
+
+    const bar = document.createElement("div");
+    bar.className = "agent-todo-progress";
+    bar.innerHTML = `<div class="agent-todo-progress-fill" style="width:${pct}%"></div>`;
+
+    const list = document.createElement("ul");
+    list.className = "agent-todo-list";
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.className = `agent-todo-item is-${item.status || "pending"}`;
+      const iconSvg =
+        item.status === "done"
+          ? `<svg class="agent-todo-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 5"/></svg>`
+          : item.status === "in_progress"
+          ? `<svg class="agent-todo-icon is-spin" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="2" stroke-dasharray="22 14" stroke-linecap="round"/></svg>`
+          : item.status === "failed"
+          ? `<svg class="agent-todo-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4.5" y1="4.5" x2="11.5" y2="11.5"/><line x1="11.5" y1="4.5" x2="4.5" y2="11.5"/></svg>`
+          : `<span class="agent-todo-dot" aria-hidden="true"></span>`;
+      const textSpan = document.createElement("span");
+      textSpan.className = "agent-todo-text";
+      textSpan.textContent = item.title;
+      li.innerHTML = iconSvg;
+      li.appendChild(textSpan);
+      list.appendChild(li);
+    }
+
+    card.append(head, bar, list);
+    const stepsWrap = el.querySelector(":scope > .agent-steps-wrap[data-agent-steps='1']");
+    if (stepsWrap) {
+      stepsWrap.after(card);
+    } else {
+      el.prepend(card);
+    }
+  }
+
+  function renderCheckpointIntoAssistantEl(el, steps) {
+    if (!el || !Array.isArray(steps)) return;
+    const mutating = steps.filter((s) => s && s.snapshotId);
+    const existing = el.querySelector(":scope > .agent-checkpoint-card[data-agent-checkpoint='1']");
+    if (mutating.length === 0) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing && existing.__cpCount === mutating.length) return;
+    if (existing) existing.remove();
+
+    const card = document.createElement("div");
+    card.className = "agent-checkpoint-card";
+    card.dataset.agentCheckpoint = "1";
+    card.__cpCount = mutating.length;
+
+    const uniqueFiles = [];
+    const seen = new Set();
+    for (const s of mutating) {
+      const key = String(s.target || s.desc || "");
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        uniqueFiles.push(s);
+      }
+    }
+
+    const head = document.createElement("div");
+    head.className = "agent-checkpoint-head";
+    const meta = document.createElement("div");
+    meta.className = "agent-checkpoint-meta";
+    meta.innerHTML =
+      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>` +
+      `<span>Изменено файлов: ${uniqueFiles.length}</span>`;
+
+    const allUndone = mutating.every((s) => s.undone);
+    const undoAllBtn = document.createElement("button");
+    undoAllBtn.type = "button";
+    undoAllBtn.className = "agent-checkpoint-undo-btn";
+    undoAllBtn.textContent = allUndone ? "Ход откачен" : "Откатить весь ход";
+    undoAllBtn.disabled = allUndone;
+    undoAllBtn.addEventListener("click", async () => {
+      undoAllBtn.disabled = true;
+      undoAllBtn.textContent = "Откатываю…";
+      const toUndo = mutating.filter((s) => !s.undone).reverse();
+      let failed = 0;
+      for (const s of toUndo) {
+        try {
+          await invoke("undo_snapshot", { id: s.snapshotId });
+          s.undone = true;
+        } catch {
+          failed++;
+        }
+      }
+      if (failed === 0) {
+        undoAllBtn.textContent = "Ход откачен";
+      } else {
+        undoAllBtn.disabled = false;
+        undoAllBtn.textContent = `Откатить остаток (${failed})`;
+      }
+    });
+
+    head.append(meta, undoAllBtn);
+
+    const filesRow = document.createElement("div");
+    filesRow.className = "agent-checkpoint-files";
+    const diffBox = document.createElement("pre");
+    diffBox.className = "agent-checkpoint-diff";
+    diffBox.hidden = true;
+
+    let activeDiffTarget = null;
+    for (const s of uniqueFiles) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "agent-checkpoint-file-chip";
+      chip.textContent = String(s.target || s.desc);
+      chip.title = s.detail ? "Нажми, чтобы посмотреть diff" : String(s.target || "");
+      chip.addEventListener("click", () => {
+        if (!s.detail) return;
+        if (activeDiffTarget === s) {
+          activeDiffTarget = null;
+          diffBox.hidden = true;
+          chip.classList.remove("is-active");
+          return;
+        }
+        filesRow.querySelectorAll(".agent-checkpoint-file-chip").forEach((c) => c.classList.remove("is-active"));
+        activeDiffTarget = s;
+        chip.classList.add("is-active");
+        diffBox.textContent = String(s.detail).slice(0, 6000);
+        diffBox.hidden = false;
+      });
+      filesRow.appendChild(chip);
+    }
+
+    card.append(head, filesRow, diffBox);
+    const footer = el.querySelector(":scope > .msg-footer");
+    if (footer) el.insertBefore(card, footer);
+    else el.appendChild(card);
+  }
+
+  function renderPlanBarIntoAssistantEl(el, msgId) {
+    if (!el || !msgId || !planMsgIds.has(msgId)) return;
+    if (el.querySelector(":scope > .agent-plan-bar[data-agent-plan='1']")) return;
+
+    const bar = document.createElement("div");
+    bar.className = "agent-plan-bar";
+    bar.dataset.agentPlan = "1";
+
+    const label = document.createElement("span");
+    label.className = "agent-plan-bar-label";
+    label.textContent = "План готов — переключиться в «Действие» и выполнить?";
+
+    const actions = document.createElement("div");
+    actions.className = "agent-plan-bar-actions";
+
+    const refineBtn = document.createElement("button");
+    refineBtn.type = "button";
+    refineBtn.className = "btn-secondary agent-plan-btn";
+    refineBtn.textContent = "Уточнить";
+    refineBtn.addEventListener("click", () => {
+      const inp = document.getElementById("promptInput");
+      if (inp) inp.focus();
+    });
+
+    const execBtn = document.createElement("button");
+    execBtn.type = "button";
+    execBtn.className = "save-btn agent-plan-btn";
+    execBtn.textContent = "Выполнить план";
+    execBtn.addEventListener("click", () => {
+      setAgentMode("act");
+      planMsgIds.delete(msgId);
+      bar.remove();
+      const inp = document.getElementById("promptInput");
+      const sendBtn = document.getElementById("sendBtn");
+      if (inp && sendBtn) {
+        inp.value = "Выполняй согласованный план по шагам.";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        sendBtn.click();
+      }
+    });
+
+    actions.append(refineBtn, execBtn);
+    bar.append(label, actions);
+    const footer = el.querySelector(":scope > .msg-footer");
+    if (footer) el.insertBefore(bar, footer);
+    else el.appendChild(bar);
   }
 
   function reattachStoredSteps() {
@@ -1543,7 +1920,13 @@
       const id = el?.dataset?.msgId;
       if (!id) continue;
       const steps = stepsByMsgId.get(id);
-      if (steps && steps.length > 0) renderStepsIntoAssistantEl(el, steps);
+      if (steps && steps.length > 0) {
+        renderStepsIntoAssistantEl(el, steps);
+        renderCheckpointIntoAssistantEl(el, steps);
+      }
+      const todo = todosByMsgId.get(id);
+      if (todo && todo.length > 0) renderTodoIntoAssistantEl(el, todo);
+      if (planMsgIds.has(id)) renderPlanBarIntoAssistantEl(el, id);
     }
   }
 
@@ -1580,6 +1963,9 @@
     }
     const span = pill.querySelector(".agent-live-text");
     if (span) span.textContent = `Агент · ${text}`;
+    if (typeof window.QChatScrollToBottom === "function") {
+      window.QChatScrollToBottom(false);
+    }
   }
 
   function parsePositiveLine(raw) {
@@ -1608,11 +1994,80 @@
     return text;
   }
 
-  async function executeTool(name, args, steps, signal, opts = {}) {
+  async function executeTool(name, rawArgs, steps, signal, opts = {}) {
+    const args = normalizeToolArgs(name, rawArgs);
     const isExtended = Boolean(opts.isExtended);
     const maxTimeoutSecs = isExtended ? CMD_TIMEOUT_EXTENDED : CMD_TIMEOUT_STANDARD;
     try {
       if (signal?.aborted) throw createAbortError();
+
+      if (agentMode === "plan" && !PLAN_MODE_READONLY_TOOLS.has(name)) {
+        return JSON.stringify({
+          error:
+            "Включён режим «План» (только чтение). Изменения файлов и запуск команд заблокированы — сначала согласуй план с пользователем.",
+        });
+      }
+
+      if (name === "update_todo") {
+        const rawItems = Array.isArray(args?.items) ? args.items : [];
+        const clean = rawItems
+          .map((it) => ({
+            title: String(it?.title || "").trim().slice(0, 120),
+            status: ["pending", "in_progress", "done", "failed"].includes(it?.status)
+              ? it.status
+              : "pending",
+          }))
+          .filter((it) => it.title)
+          .slice(0, 14);
+        const targetMsgId = activeAgentMsgId || getActiveAssistantMsgId();
+        if (targetMsgId && clean.length > 0) {
+          todosByMsgId.set(targetMsgId, clean);
+          const el = findAssistantElByMsgId(targetMsgId);
+          if (el) renderTodoIntoAssistantEl(el, clean);
+          if (typeof window.QChatScrollToBottom === "function") window.QChatScrollToBottom(false);
+        }
+        return JSON.stringify({ ok: true, count: clean.length });
+      }
+
+      if (name === "remember_project_note") {
+        const note = String(args?.note || "").trim();
+        if (!note) return JSON.stringify({ error: "Пустая заметка" });
+        const existing = await invoke("read_project_rules").catch(() => null);
+        const filename = existing?.filename || "AGENTS.md";
+        const prevContent = String(existing?.content || "").trimEnd();
+        const nextContent = prevContent
+          ? `${prevContent}\n- ${note}\n`
+          : `# Правила проекта\n\n- ${note}\n`;
+        let approvalToken = null;
+        if (trustMode === "ask") {
+          const gate = await requestActionApproval("edit_file", false, {
+            title: `Сохранить правило в ${filename}?`,
+            subtitle: note,
+            riskLabel: "Память проекта",
+            riskLevel: "edit",
+            previewHtml: `+ - ${note}`,
+            isDiff: true,
+            signal,
+          });
+          if (!gate.approved) {
+            return JSON.stringify({ error: "Пользователь отклонил сохранение правила." });
+          }
+          approvalToken = gate.token;
+        }
+        const res = await invoke("edit_file", {
+          path: filename,
+          content: nextContent,
+          approvalToken,
+        });
+        steps.push({
+          kind: "edit",
+          desc: "Память проекта",
+          target: filename,
+          detail: `+ - ${note}`,
+          snapshotId: res?.snapshot_id || null,
+        });
+        return JSON.stringify({ ok: true, filename, saved: note });
+      }
       if (name === "inspect_folder") {
         const rel = typeof args?.path === "string" ? args.path : "";
         const maxDepth = parsePositiveLine(args?.max_depth);
@@ -2183,6 +2638,12 @@
 
       if (name === "run_command") {
         const command = String(args?.command || "").trim();
+        if (!command) {
+          return JSON.stringify({
+            error:
+              'Пустая команда: передай непустую shell-строку в аргументе "command", например {"name":"run_command","arguments":{"command":"ls -la"}}.',
+          });
+        }
         const reqTimeout = Number(args?.timeout_secs);
         const timeoutSecs = Number.isFinite(reqTimeout) && reqTimeout > 0
           ? Math.min(maxTimeoutSecs, Math.max(5, Math.round(reqTimeout)))
@@ -2695,9 +3156,21 @@
     if (!query) return result;
     result.searchQuery = query;
     const maxResults = settings.searchMaxResults || 5;
+    const searchProvider = String(settings.searchProvider || "tavily").trim();
     const tavilyKey = String(settings.tavilyKey || "").trim();
     let found = [];
-    if (tavilyKey && typeof P.searchTavily === "function") {
+    if (
+      searchProvider === "tavily" &&
+      !tavilyKey &&
+      !(settings.tavilySynced && (settings.webAccessToken || String(window?.Telegram?.WebApp?.initData || "").trim())) &&
+      settings.providerId === "openrouter"
+    ) {
+      result.useOpenRouterWebTool = true;
+      return result;
+    }
+    if (typeof P.runWebSearch === "function") {
+      found = await P.runWebSearch({ settings, query, maxResults, signal });
+    } else if (tavilyKey && typeof P.searchTavily === "function") {
       found = await P.searchTavily({ query, apiKey: tavilyKey, maxResults, signal });
     } else if (
       settings.tavilySynced &&
@@ -2705,12 +3178,9 @@
       typeof P.searchWebTavily === "function"
     ) {
       found = await P.searchWebTavily({ settings, query, maxResults, signal });
-    } else if (settings.providerId === "openrouter") {
-      result.useOpenRouterWebTool = true;
-      return result;
     } else {
       throw new Error(
-        "Для поиска в интернете добавь ключ Tavily в «Настройки → Поиск» (либо используй OpenRouter)."
+        "Для поиска в интернете настрой провайдер в «Настройки → Поиск» (например DuckDuckGo без ключа или Tavily)."
       );
     }
     if (Array.isArray(found)) {
@@ -2960,12 +3430,10 @@
         });
         const pendingImages = [];
         for (const tc of limitedCalls) {
-          let fnArgs = {};
-          try {
-            fnArgs = JSON.parse(tc.function.arguments || "{}");
-          } catch {
-            fnArgs = {};
-          }
+          const fnArgs = normalizeToolArgs(
+            tc.function.name,
+            parseJsonToolObject(tc.function.arguments || "{}") || {}
+          );
           const resultStr = await executeTool(tc.function.name, fnArgs, steps, signal, { isExtended, pendingImages });
           attachLiveSteps(steps, activeAgentMsgId);
           apiMessages.push({
@@ -3082,6 +3550,12 @@
       finalAnswer =
         "Агент выполнил шаги выше, но модель не вернула текстовый итог. Открой сводку шагов над сообщением или повтори запрос.";
       onDelta(finalAnswer);
+    }
+
+    if (agentMode === "plan" && activeAgentMsgId && finalAnswer) {
+      planMsgIds.add(activeAgentMsgId);
+      setTimeout(() => reattachStoredSteps(), 60);
+      setTimeout(() => reattachStoredSteps(), 180);
     }
 
     if (steps.length > 0) {
@@ -3239,6 +3713,12 @@
       onDelta(finalAnswer);
     }
 
+    if (agentMode === "plan" && activeAgentMsgId && finalAnswer) {
+      planMsgIds.add(activeAgentMsgId);
+      setTimeout(() => reattachStoredSteps(), 60);
+      setTimeout(() => reattachStoredSteps(), 180);
+    }
+
     if (steps.length > 0) {
       attachLiveSteps(steps, activeAgentMsgId);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 40);
@@ -3272,31 +3752,51 @@
     return false;
   }
 
-  function openSettingsTariffTab() {
+  function hasByokProviderConfigured(settingsOverride = null) {
+    try {
+      const s = settingsOverride || JSON.parse(localStorage.getItem("qchat_settings_v1") || "{}");
+      const pid = String(s?.providerId || "qualby_builtin").trim();
+      if (!pid || pid === "qualby_builtin" || pid.startsWith("tg:")) return false;
+      if (String(s?.apiKey || "").trim()) return true;
+      if (String(s?.keysByProvider?.[pid] || "").trim()) return true;
+      try {
+        const sessKey = sessionStorage.getItem(`qchat_session_key_v1_${pid}`);
+        if (String(sessKey || "").trim()) return true;
+      } catch {
+        // ignore
+      }
+      const baseUrl = String(s?.baseUrl || "").trim();
+      const isLocalFn = window.QChatProviders?.isLocalEndpoint;
+      if (pid === "ollama" || (baseUrl && typeof isLocalFn === "function" && isLocalFn(baseUrl))) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
+  function canUseDesktopAgent(settingsOverride = null) {
+    return isUserRegistered() || hasByokProviderConfigured(settingsOverride);
+  }
+
+  function openSettingsTabById(tabId) {
     const settingsBtn = document.getElementById("settingsBtn");
     if (settingsBtn) settingsBtn.click();
     const modal = document.getElementById("settingsModal");
-    const tariffBtn =
-      document.getElementById("settingsTabTariff") ||
-      modal?.querySelector('.m3-seg-tab[data-tab="tariff"]');
-    if (tariffBtn) {
-      tariffBtn.click();
+    const targetBtn = modal?.querySelector(`.m3-seg-tab[data-tab="${tabId}"]`);
+    if (targetBtn) {
+      targetBtn.click();
       return;
     }
-    // Fallback if app.js tab handlers are not wired
     if (modal) {
       modal.classList.add("active");
       modal.setAttribute("aria-hidden", "false");
     }
-    ["tabTariff", "tabConnection", "tabSearch", "tabParams"].forEach((id) => {
-      const panel = document.getElementById(id);
-      if (panel) panel.hidden = id !== "tabTariff";
-    });
-    document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
-      const active = btn.dataset.tab === "tariff";
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", String(active));
-    });
+  }
+
+  function openSettingsTariffTab() {
+    openSettingsTabById("tariff");
   }
 
   function promptRequireRegistration() {
@@ -3310,13 +3810,13 @@
 
     const h = document.createElement("h3");
     h.className = "agent-confirm-title";
-    h.textContent = "Нужна привязка аккаунта";
+    h.textContent = "Подключи ключ или аккаунт";
 
     const p = document.createElement("p");
     p.className = "modal-hint";
     p.style.margin = "0";
     p.textContent =
-      "Режим агента (работа с локальными файлами и командами) доступен только для зарегистрированных пользователей. Привяжи Telegram-аккаунт в «Настройки → Тариф».";
+      "Режим агента работает со своим API-ключом (OpenAI, OpenRouter, Gemini, Claude, DeepSeek, Ollama) даже без регистрации, либо после привязки Telegram-аккаунта.";
 
     const actions = document.createElement("div");
     actions.className = "agent-confirm-actions";
@@ -3326,10 +3826,15 @@
     closeBtn.className = "btn-secondary";
     closeBtn.textContent = "Позже";
 
+    const byokBtn = document.createElement("button");
+    byokBtn.type = "button";
+    byokBtn.className = "btn-secondary";
+    byokBtn.textContent = "Добавить ключ";
+
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "save-btn";
-    openBtn.textContent = "Открыть тариф";
+    openBtn.textContent = "Привязать Telegram";
 
     const close = () => {
       document.removeEventListener("keydown", onKey);
@@ -3340,6 +3845,10 @@
     };
 
     closeBtn.addEventListener("click", close);
+    byokBtn.addEventListener("click", () => {
+      close();
+      openSettingsTabById("connection");
+    });
     openBtn.addEventListener("click", () => {
       close();
       openSettingsTariffTab();
@@ -3349,11 +3858,11 @@
     });
     document.addEventListener("keydown", onKey);
 
-    actions.append(closeBtn, openBtn);
+    actions.append(closeBtn, byokBtn, openBtn);
     card.append(h, p, actions);
     overlay.appendChild(card);
     document.body.appendChild(overlay);
-    openBtn.focus();
+    byokBtn.focus();
   }
 
   function hookSendChat() {
@@ -3363,9 +3872,11 @@
       if (!isAgentActive()) {
         return origSendChat(params);
       }
-      if (!isUserRegistered()) {
+      if (!canUseDesktopAgent(params?.settings)) {
         promptRequireRegistration();
-        throw new Error("Режим агента доступен только после привязки Telegram-аккаунта в «Настройки → Тариф».");
+        throw new Error(
+          "Чтобы запустить агента, добавь свой API-ключ в «Настройки → Подключение» или привяжи Telegram-аккаунт в «Настройки → Тариф»."
+        );
       }
       const preset = window.QChatProviders.getPreset(params.settings.providerId);
       if (preset.type === "anthropic") {
@@ -3392,7 +3903,7 @@
   }
 
   async function selectWorkspacePath(path) {
-    if (!isUserRegistered()) {
+    if (!canUseDesktopAgent()) {
       promptRequireRegistration();
       return;
     }
@@ -3446,6 +3957,8 @@
     if (!active) {
       folderChip.hidden = true;
       trustBtn.hidden = true;
+      if (modeSegWrap) modeSegWrap.hidden = true;
+      if (rulesBtn) rulesBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
       if (trustPopover) trustPopover.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
@@ -3461,11 +3974,25 @@
       folderChip.hidden = false;
       folderChipName.textContent = workspace.name;
       folderChip.title = workspace.path;
+      if (rulesBtn) rulesBtn.hidden = false;
       if (skillsBtn) skillsBtn.hidden = false;
     } else {
       folderChip.hidden = true;
+      if (rulesBtn) rulesBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
+    }
+
+    if (modeSegWrap) {
+      modeSegWrap.hidden = false;
+      if (modeActBtn) {
+        modeActBtn.classList.toggle("is-active", agentMode === "act");
+        modeActBtn.setAttribute("aria-pressed", String(agentMode === "act"));
+      }
+      if (modePlanBtn) {
+        modePlanBtn.classList.toggle("is-active", agentMode === "plan");
+        modePlanBtn.setAttribute("aria-pressed", String(agentMode === "plan"));
+      }
     }
 
     trustBtn.hidden = false;
@@ -4723,7 +5250,7 @@
   }
 
   async function pickFolder() {
-    if (!isUserRegistered()) {
+    if (!canUseDesktopAgent()) {
       promptRequireRegistration();
       return;
     }
@@ -4746,6 +5273,241 @@
     localStorage.removeItem(STORAGE_WORKSPACE);
     await invoke("clear_workspace_root").catch(() => {});
     updateDesktopUI();
+  }
+
+  async function openProjectRulesModal() {
+    if (!workspace) return;
+    const existing = await invoke("read_project_rules").catch(() => null);
+    const filename = existing?.filename || "AGENTS.md";
+    const initialContent = String(existing?.content || "");
+
+    const overlay = document.createElement("div");
+    overlay.className = "agent-confirm-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+
+    const card = document.createElement("div");
+    card.className = "agent-confirm-card desktop-rules-card";
+
+    const head = document.createElement("div");
+    head.className = "desktop-rules-head";
+    const title = document.createElement("h3");
+    title.className = "agent-confirm-title";
+    title.textContent = `Правила и память · ${filename}`;
+    const sub = document.createElement("p");
+    sub.className = "modal-hint";
+    sub.style.margin = "2px 0 0";
+    sub.textContent =
+      "Агент читает этот файл перед каждым ходом в папке. Можно редактировать вручную или просто писать в чате: «Запомни для этой папки…».";
+    head.append(title, sub);
+
+    const ta = document.createElement("textarea");
+    ta.className = "text-input textarea-input desktop-rules-textarea";
+    ta.rows = 10;
+    ta.placeholder = "# Правила проекта\n\n- Пиши кратко и по делу\n- Стиль и шрифты: ...";
+    ta.value = initialContent;
+
+    const status = document.createElement("div");
+    status.className = "desktop-rules-status";
+
+    const actions = document.createElement("div");
+    actions.className = "agent-confirm-actions";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn-secondary";
+    closeBtn.textContent = "Закрыть";
+
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "save-btn";
+    saveBtn.textContent = "Сохранить";
+
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+
+    closeBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Сохраняю…";
+      status.textContent = "";
+      try {
+        const token = await invoke("grant_action_approval", { action: "edit_file" });
+        await invoke("edit_file", {
+          path: filename,
+          content: ta.value,
+          approvalToken: token,
+        });
+        status.textContent = `Сохранено в ${filename}`;
+        status.className = "desktop-rules-status is-ok";
+        setTimeout(close, 420);
+      } catch (err) {
+        status.textContent = typeof err === "string" ? err : err?.message || "Не удалось сохранить";
+        status.className = "desktop-rules-status is-err";
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Сохранить";
+      }
+    });
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) close();
+    });
+    document.addEventListener("keydown", onKey);
+
+    actions.append(closeBtn, saveBtn);
+    card.append(head, ta, status, actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    ta.focus();
+  }
+
+  let mentionPopover = null;
+  let mentionItems = [];
+  let mentionIndex = 0;
+  let mentionStartPos = -1;
+  let mentionTimer = null;
+
+  function closeMentionPopover() {
+    if (mentionPopover) mentionPopover.hidden = true;
+    mentionItems = [];
+    mentionIndex = 0;
+    mentionStartPos = -1;
+  }
+
+  function applyMentionSelection(promptInput, item) {
+    if (!promptInput || !item || mentionStartPos < 0) return;
+    const val = promptInput.value;
+    const caret = promptInput.selectionStart ?? val.length;
+    const before = val.slice(0, mentionStartPos);
+    const after = val.slice(caret);
+    const inserted = `@${item.path} `;
+    promptInput.value = `${before}${inserted}${after}`;
+    const nextPos = before.length + inserted.length;
+    promptInput.setSelectionRange(nextPos, nextPos);
+    promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+    closeMentionPopover();
+    promptInput.focus();
+  }
+
+  function renderMentionPopover(promptInput) {
+    if (!mentionPopover) return;
+    if (!mentionItems.length) {
+      mentionPopover.hidden = true;
+      return;
+    }
+    const composerBox = document.getElementById("composerBox");
+    if (composerBox) {
+      const rect = composerBox.getBoundingClientRect();
+      mentionPopover.style.left = `${Math.max(12, rect.left)}px`;
+      mentionPopover.style.width = `${Math.min(460, Math.max(240, rect.width - 24))}px`;
+      mentionPopover.style.bottom = `${Math.max(16, window.innerHeight - rect.top + 8)}px`;
+    }
+    mentionPopover.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "desktop-mention-head";
+    head.textContent = `Файлы в ${workspace?.name || "папке"} · Tab или Enter`;
+    mentionPopover.appendChild(head);
+
+    mentionItems.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `desktop-mention-item${idx === mentionIndex ? " is-active" : ""}`;
+      const icon = item.isDir
+        ? `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`
+        : `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "desktop-mention-path";
+      pathSpan.textContent = item.path;
+      btn.innerHTML = icon;
+      btn.appendChild(pathSpan);
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        applyMentionSelection(promptInput, item);
+      });
+      mentionPopover.appendChild(btn);
+    });
+    mentionPopover.hidden = false;
+  }
+
+  function initMentionAutocomplete() {
+    const promptInput = document.getElementById("promptInput");
+    if (!promptInput || promptInput.dataset.desktopMentionBound === "1") return;
+    promptInput.dataset.desktopMentionBound = "1";
+
+    mentionPopover = document.createElement("div");
+    mentionPopover.className = "desktop-mention-popover";
+    mentionPopover.hidden = true;
+    document.body.appendChild(mentionPopover);
+
+    promptInput.addEventListener("input", () => {
+      if (!workspace) return closeMentionPopover();
+      const caret = promptInput.selectionStart ?? promptInput.value.length;
+      const beforeCaret = promptInput.value.slice(0, caret);
+      const match = beforeCaret.match(/(?:^|\s)@([^\s@]{0,80})$/);
+      if (!match) return closeMentionPopover();
+      const query = match[1] || "";
+      mentionStartPos = caret - query.length - 1;
+      clearTimeout(mentionTimer);
+      mentionTimer = setTimeout(async () => {
+        if (!workspace || mentionStartPos < 0) return;
+        try {
+          let results = [];
+          if (!query) {
+            const entries = await invoke("list_dir", { path: "" });
+            results = (Array.isArray(entries) ? entries : []).slice(0, 14).map((e) => ({
+              path: e.path || e.name,
+              isDir: Boolean(e.is_dir),
+            }));
+          } else {
+            const found = await invoke("find_files", { pattern: query, maxResults: 14 });
+            const files = Array.isArray(found?.files) ? found.files : [];
+            results = files.map((f) => ({ path: String(f), isDir: false }));
+          }
+          mentionItems = results;
+          mentionIndex = 0;
+          renderMentionPopover(promptInput);
+        } catch {
+          closeMentionPopover();
+        }
+      }, 110);
+    });
+
+    promptInput.addEventListener(
+      "keydown",
+      (e) => {
+        if (!mentionPopover || mentionPopover.hidden || mentionItems.length === 0) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          e.stopPropagation();
+          mentionIndex = (mentionIndex + 1) % mentionItems.length;
+          renderMentionPopover(promptInput);
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          mentionIndex = (mentionIndex - 1 + mentionItems.length) % mentionItems.length;
+          renderMentionPopover(promptInput);
+        } else if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          applyMentionSelection(promptInput, mentionItems[mentionIndex]);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMentionPopover();
+        }
+      },
+      true
+    );
+
+    document.addEventListener("click", (e) => {
+      if (mentionPopover && !mentionPopover.hidden && !mentionPopover.contains(e.target) && e.target !== promptInput) {
+        closeMentionPopover();
+      }
+    });
   }
 
   function injectDesktopControls() {
@@ -4873,6 +5635,41 @@
         else skillsPopover.hidden = true;
       });
 
+      modeSegWrap = document.createElement("div");
+      modeSegWrap.id = "desktopModeSeg";
+      modeSegWrap.className = "desktop-mode-seg";
+      modeSegWrap.hidden = true;
+      modeSegWrap.setAttribute("role", "group");
+      modeSegWrap.setAttribute("aria-label", "Режим агента");
+
+      modeActBtn = document.createElement("button");
+      modeActBtn.type = "button";
+      modeActBtn.className = "desktop-mode-btn is-active";
+      modeActBtn.textContent = "Действие";
+      modeActBtn.title = "Агент сразу выполняет правки и команды";
+      modeActBtn.addEventListener("click", () => setAgentMode("act"));
+
+      modePlanBtn = document.createElement("button");
+      modePlanBtn.type = "button";
+      modePlanBtn.className = "desktop-mode-btn";
+      modePlanBtn.textContent = "План";
+      modePlanBtn.title = "Только чтение: сначала план, потом выполнение";
+      modePlanBtn.addEventListener("click", () => setAgentMode("plan"));
+
+      modeSegWrap.append(modeActBtn, modePlanBtn);
+
+      rulesBtn = document.createElement("button");
+      rulesBtn.type = "button";
+      rulesBtn.id = "desktopRulesBtn";
+      rulesBtn.className = "desktop-skills-btn";
+      rulesBtn.hidden = true;
+      rulesBtn.title = "Правила и память проекта (AGENTS.md)";
+      rulesBtn.textContent = "Правила";
+      rulesBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openProjectRulesModal();
+      });
+
       mcpChip = document.createElement("button");
       mcpChip.type = "button";
       mcpChip.id = "desktopMcpChip";
@@ -4886,7 +5683,8 @@
         openSettingsSkillsTab();
       });
 
-      chips.append(folderChip, mcpChip, trustBtn, skillsBtn);
+      chips.append(folderChip, mcpChip, modeSegWrap, trustBtn, rulesBtn, skillsBtn);
+      initMentionAutocomplete();
 
       trustPopover = document.createElement("div");
       trustPopover.className = "desktop-trust-popover";

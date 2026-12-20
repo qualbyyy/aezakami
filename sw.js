@@ -1,13 +1,13 @@
-const CACHE_NAME = "aezakami-chat-v56";
+const CACHE_NAME = "aezakami-chat-v57";
 const ASSETS = [
   "./",
   "./index.html",
-  "./theme-init.js?v=56",
-  "./style.css?v=56",
+  "./theme-init.js?v=57",
+  "./style.css?v=57",
   "./config.js",
-  "./markdown.js",
-  "./providers.js?v=56",
-  "./app.js?v=56",
+  "./markdown.js?v=57",
+  "./providers.js?v=57",
+  "./app.js?v=57",
   "./favicon.svg",
   "./manifest.webmanifest",
 ];

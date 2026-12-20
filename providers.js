@@ -596,13 +596,91 @@
     return rest;
   }
 
+  const SEARCH_PROVIDERS = [
+    {
+      id: "tavily",
+      name: "Tavily",
+      needsKey: true,
+      needsUrl: false,
+      keyPlaceholder: "tvly-...",
+      keyUrl: "https://app.tavily.com/home",
+      hint: "AI-поиск с чистыми сниппетами. 1 000 запросов/мес бесплатно, работает и в браузере, и в десктопе.",
+    },
+    {
+      id: "ddg",
+      name: "DuckDuckGo (без ключа)",
+      needsKey: false,
+      needsUrl: false,
+      keyPlaceholder: "",
+      keyUrl: "",
+      hint: "Работает сразу без API-ключа. В десктопе даёт полноценную веб-выдачу, в браузере — справки и Wikipedia.",
+    },
+    {
+      id: "brave",
+      name: "Brave Search",
+      needsKey: true,
+      needsUrl: false,
+      keyPlaceholder: "BSA...",
+      keyUrl: "https://api-dashboard.search.brave.com/",
+      hint: "Независимый индекс Brave, 2 000 бесплатных запросов/мес. Лучше всего работает в десктоп-клиенте.",
+    },
+    {
+      id: "exa",
+      name: "Exa",
+      needsKey: true,
+      needsUrl: false,
+      keyPlaceholder: "exa-...",
+      keyUrl: "https://dashboard.exa.ai/api-keys",
+      hint: "Нейропоиск для статей, кода, документации и исследований.",
+    },
+    {
+      id: "serper",
+      name: "Serper (Google)",
+      needsKey: true,
+      needsUrl: false,
+      keyPlaceholder: "API-ключ Serper",
+      keyUrl: "https://serper.dev/api-key",
+      hint: "Реальная выдача Google Search. 2 500 бесплатных запросов при регистрации.",
+    },
+    {
+      id: "searxng",
+      name: "SearXNG (свой URL)",
+      needsKey: false,
+      needsUrl: true,
+      urlPlaceholder: "https://searx.be",
+      keyUrl: "",
+      hint: "Свой или публичный инстанс SearXNG с включённым JSON-выводом, без API-ключа.",
+    },
+  ];
+
+  function getSearchFetcher() {
+    if (typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function") {
+      return window.QChatDesktopHttp.fetch;
+    }
+    return fetch;
+  }
+
+  function decodeHtmlEntitiesBasic(str) {
+    return String(str || "")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, " ")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   async function searchTavily({ query, apiKey, maxResults = 5, signal }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("Укажи Tavily API-ключ в Настройки → Поиск");
 
+    const doFetch = getSearchFetcher();
     let res;
     try {
-      res = await fetch("https://api.tavily.com/search", {
+      res = await doFetch("https://api.tavily.com/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -630,6 +708,306 @@
         url: String(r.url).trim(),
         snippet: String(r.content || "").trim().slice(0, 600),
       }));
+  }
+
+  async function searchBrave({ query, apiKey, maxResults = 5, signal }) {
+    const key = String(apiKey || "").trim();
+    if (!key) throw new Error("Укажи Brave Search API-ключ в Настройки → Поиск");
+    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(String(query || "").trim())}&count=${count}`;
+    const doFetch = getSearchFetcher();
+    let res;
+    try {
+      res = await doFetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "X-Subscription-Token": key,
+        },
+        signal,
+      });
+    } catch (err) {
+      throw wrapFetchError(err, "https://api.search.brave.com");
+    }
+    if (!res.ok) {
+      throw new Error(`Ошибка поиска Brave: ${await extractErrorMessage(res)}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data?.web?.results) ? data.web.results : [];
+    return results
+      .filter((r) => r?.url)
+      .slice(0, count)
+      .map((r) => ({
+        title: decodeHtmlEntitiesBasic(r.title || r.url),
+        url: String(r.url).trim(),
+        snippet: decodeHtmlEntitiesBasic(r.description || "").slice(0, 600),
+      }));
+  }
+
+  async function searchExa({ query, apiKey, maxResults = 5, signal }) {
+    const key = String(apiKey || "").trim();
+    if (!key) throw new Error("Укажи Exa API-ключ в Настройки → Поиск");
+    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const doFetch = getSearchFetcher();
+    let res;
+    try {
+      res = await doFetch("https://api.exa.ai/search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": key,
+        },
+        body: JSON.stringify({
+          query: String(query || "").trim(),
+          numResults: count,
+          contents: { text: { maxCharacters: 600 } },
+        }),
+        signal,
+      });
+    } catch (err) {
+      throw wrapFetchError(err, "https://api.exa.ai/search");
+    }
+    if (!res.ok) {
+      throw new Error(`Ошибка поиска Exa: ${await extractErrorMessage(res)}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
+    return results
+      .filter((r) => r?.url)
+      .slice(0, count)
+      .map((r) => ({
+        title: String(r.title || r.url).trim(),
+        url: String(r.url).trim(),
+        snippet: String(r.text || r.highlights?.join(" ") || "").trim().slice(0, 600),
+      }));
+  }
+
+  async function searchSerper({ query, apiKey, maxResults = 5, signal }) {
+    const key = String(apiKey || "").trim();
+    if (!key) throw new Error("Укажи Serper API-ключ в Настройки → Поиск");
+    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const doFetch = getSearchFetcher();
+    let res;
+    try {
+      res = await doFetch("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": key,
+        },
+        body: JSON.stringify({
+          q: String(query || "").trim(),
+          num: count,
+        }),
+        signal,
+      });
+    } catch (err) {
+      throw wrapFetchError(err, "https://google.serper.dev/search");
+    }
+    if (!res.ok) {
+      throw new Error(`Ошибка поиска Serper: ${await extractErrorMessage(res)}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data?.organic) ? data.organic : [];
+    return results
+      .filter((r) => r?.link)
+      .slice(0, count)
+      .map((r) => ({
+        title: String(r.title || r.link).trim(),
+        url: String(r.link).trim(),
+        snippet: String(r.snippet || "").trim().slice(0, 600),
+      }));
+  }
+
+  async function searchSearxng({ query, baseUrl, maxResults = 5, signal }) {
+    const cleanBase = normalizeBaseUrl(baseUrl);
+    if (!cleanBase) throw new Error("Укажи URL инстанса SearXNG в Настройки → Поиск");
+    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const url = `${cleanBase}/search?format=json&q=${encodeURIComponent(String(query || "").trim())}`;
+    const doFetch = getSearchFetcher();
+    let res;
+    try {
+      res = await doFetch(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal,
+      });
+    } catch (err) {
+      throw wrapFetchError(err, cleanBase);
+    }
+    if (!res.ok) {
+      throw new Error(`Ошибка поиска SearXNG: ${await extractErrorMessage(res)}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
+    return results
+      .filter((r) => r?.url)
+      .slice(0, count)
+      .map((r) => ({
+        title: String(r.title || r.url).trim(),
+        url: String(r.url).trim(),
+        snippet: decodeHtmlEntitiesBasic(r.content || "").slice(0, 600),
+      }));
+  }
+
+  async function searchDuckDuckGo({ query, maxResults = 5, signal }) {
+    const q = String(query || "").trim();
+    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const hasDesktopHttp =
+      typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function";
+
+    if (hasDesktopHttp) {
+      const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+      let res;
+      try {
+        res = await window.QChatDesktopHttp.fetch(url, {
+          method: "GET",
+          headers: {
+            Accept: "text/html,application/xhtml+xml",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36",
+          },
+          signal,
+        });
+      } catch (err) {
+        throw wrapFetchError(err, "https://html.duckduckgo.com");
+      }
+      if (!res.ok) {
+        throw new Error(`Ошибка поиска DuckDuckGo (HTTP ${res.status})`);
+      }
+      const html = await res.text();
+      const out = [];
+      const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      const snippetRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+      const snippets = [];
+      let sm;
+      while ((sm = snippetRe.exec(html)) !== null) {
+        snippets.push(decodeHtmlEntitiesBasic(sm[1] || sm[2] || ""));
+      }
+      let lm;
+      let idx = 0;
+      while ((lm = linkRe.exec(html)) !== null && out.length < count) {
+        let href = decodeHtmlEntitiesBasic(lm[1]);
+        if (href.startsWith("//")) href = `https:${href}`;
+        try {
+          const parsed = new URL(href);
+          const uddg = parsed.searchParams.get("uddg");
+          if (uddg) href = uddg;
+        } catch {
+          // keep href as-is
+        }
+        const title = decodeHtmlEntitiesBasic(lm[2]);
+        const snippet = snippets[idx] || "";
+        idx++;
+        if (href && /^https?:\/\//i.test(href)) {
+          out.push({ title: title || href, url: href, snippet: snippet.slice(0, 600) });
+        }
+      }
+      if (out.length > 0) return out;
+    }
+
+    // Browser-safe fallback: DuckDuckGo Instant Answer + Wikipedia OpenSearch
+    const out = [];
+    try {
+      const ddgRes = await fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`,
+        { signal }
+      );
+      if (ddgRes.ok) {
+        const ddg = await ddgRes.json();
+        if (ddg?.AbstractText && ddg?.AbstractURL) {
+          out.push({
+            title: String(ddg.Heading || q),
+            url: String(ddg.AbstractURL),
+            snippet: String(ddg.AbstractText).slice(0, 600),
+          });
+        }
+        const related = Array.isArray(ddg?.RelatedTopics) ? ddg.RelatedTopics : [];
+        for (const item of related) {
+          if (out.length >= count) break;
+          if (item?.FirstURL && item?.Text) {
+            out.push({
+              title: String(item.Text).split(" - ")[0].slice(0, 120),
+              url: String(item.FirstURL),
+              snippet: String(item.Text).slice(0, 600),
+            });
+          }
+        }
+      }
+    } catch {
+      // ignore and fall through to Wikipedia
+    }
+    if (out.length < count) {
+      try {
+        const lang = /[а-яё]/i.test(q) ? "ru" : "en";
+        const wikiRes = await fetch(
+          `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${count}&format=json&origin=*`,
+          { signal }
+        );
+        if (wikiRes.ok) {
+          const wiki = await wikiRes.json();
+          const hits = Array.isArray(wiki?.query?.search) ? wiki.query.search : [];
+          for (const h of hits) {
+            if (out.length >= count) break;
+            const title = String(h.title || "").trim();
+            if (!title) continue;
+            out.push({
+              title,
+              url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+              snippet: decodeHtmlEntitiesBasic(h.snippet || "").slice(0, 600),
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return out;
+  }
+
+  function hasConfiguredWebSearch(settings) {
+    const provider = String(settings?.searchProvider || "tavily").trim();
+    if (provider === "ddg") return true;
+    if (provider === "searxng") return Boolean(normalizeBaseUrl(settings?.searxngUrl || ""));
+    if (provider === "brave" || provider === "exa" || provider === "serper") {
+      return Boolean(String(settings?.searchApiKeys?.[provider] || "").trim());
+    }
+    // default: tavily (or synced tavily, or openrouter native)
+    return Boolean(
+      String(settings?.tavilyKey || "").trim() ||
+        (settings?.tavilySynced && (settings?.webAccessToken || isTelegramMiniApp())) ||
+        settings?.providerId === "openrouter"
+    );
+  }
+
+  async function runWebSearch({ settings, query, maxResults = 5, signal }) {
+    const provider = String(settings?.searchProvider || "tavily").trim();
+    const limit = Math.min(8, Math.max(1, Number(maxResults || settings?.searchMaxResults) || 5));
+    if (provider === "ddg") {
+      return searchDuckDuckGo({ query, maxResults: limit, signal });
+    }
+    if (provider === "brave") {
+      return searchBrave({ query, apiKey: settings?.searchApiKeys?.brave, maxResults: limit, signal });
+    }
+    if (provider === "exa") {
+      return searchExa({ query, apiKey: settings?.searchApiKeys?.exa, maxResults: limit, signal });
+    }
+    if (provider === "serper") {
+      return searchSerper({ query, apiKey: settings?.searchApiKeys?.serper, maxResults: limit, signal });
+    }
+    if (provider === "searxng") {
+      return searchSearxng({ query, baseUrl: settings?.searxngUrl, maxResults: limit, signal });
+    }
+    // Default: Tavily
+    const tavilyKey = String(settings?.tavilyKey || "").trim();
+    if (tavilyKey) {
+      return searchTavily({ query, apiKey: tavilyKey, maxResults: limit, signal });
+    }
+    if (settings?.tavilySynced && (settings?.webAccessToken || isTelegramMiniApp())) {
+      return searchWebTavily({ settings, query, maxResults: limit, signal });
+    }
+    throw new Error(
+      "Для поиска в интернете настрой провайдер в «Настройки → Поиск» (например DuckDuckGo без ключа или Tavily)."
+    );
   }
 
   function formatSearchContext(sources, searchQuery = "") {
@@ -1079,23 +1457,22 @@
     let useOpenRouterWebTool = false;
 
     if (webSearch) {
+      const searchProvider = String(settings.searchProvider || "tavily").trim();
       const tavilyKey = String(settings.tavilyKey || "").trim();
       const lastUser = [...messages].reverse().find((m) => m.role === "user");
       const needsSearch = shouldRunWebSearch(lastUser?.content, messages);
       if (needsSearch) {
         searchQueryUsed = buildWebSearchQuery(messages);
         if (searchQueryUsed) {
-          if (tavilyKey) {
-            sources = await searchTavily({
-              query: searchQueryUsed,
-              apiKey: tavilyKey,
-              maxResults: settings.searchMaxResults || 5,
-              signal,
-            });
-            const ctx = formatSearchContext(sources, searchQueryUsed);
-            systemPrompt = [baseSystemPrompt, ctx].filter(Boolean).join("\n\n");
-          } else if (settings.tavilySynced && (settings.webAccessToken || isTelegramMiniApp())) {
-            sources = await searchWebTavily({
+          if (
+            searchProvider === "tavily" &&
+            !tavilyKey &&
+            !(settings.tavilySynced && (settings.webAccessToken || isTelegramMiniApp())) &&
+            settings.providerId === "openrouter"
+          ) {
+            useOpenRouterWebTool = true;
+          } else {
+            sources = await runWebSearch({
               settings,
               query: searchQueryUsed,
               maxResults: settings.searchMaxResults || 5,
@@ -1103,12 +1480,6 @@
             });
             const ctx = formatSearchContext(sources, searchQueryUsed);
             systemPrompt = [baseSystemPrompt, ctx].filter(Boolean).join("\n\n");
-          } else if (settings.providerId === "openrouter") {
-            useOpenRouterWebTool = true;
-          } else {
-            throw new Error(
-              "Для поиска в интернете добавь ключ Tavily в «Настройки → Поиск» (либо используй OpenRouter)."
-            );
           }
         }
       }
@@ -1755,6 +2126,9 @@
     fetchWebProjectSources,
     addWebProjectSource,
     deleteWebProjectSource,
+    SEARCH_PROVIDERS,
+    hasConfiguredWebSearch,
+    runWebSearch,
     searchTavily,
     shouldRunWebSearch,
     buildWebSearchQuery,

@@ -8,14 +8,14 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>AezakamiAI</title>
-  <script src="theme-init.js?v=56"></script>
+  <script src="theme-init.js?v=57"></script>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=56">
+  <link rel="stylesheet" href="style.css?v=57">
   <style>
     :root{color-scheme:light dark}
     :root[data-theme="light"]{color-scheme:light}
@@ -336,6 +336,14 @@
                     </svg>
                     <span class="tool-chip-label" id="reasoningBtnLabel">Авто</span>
                   </button>
+
+                  <button class="tool-chip composer-menu-item" id="compactChatBtn" type="button" title="Сжать старую часть диалога (/compact)">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
+                      <line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>
+                    </svg>
+                    <span class="tool-chip-label">Сжать контекст</span>
+                  </button>
                 </div>
               </div>
 
@@ -621,8 +629,8 @@
 
           <!-- Tab: Web Search -->
           <div class="tab-panel" id="tabSearch" role="tabpanel" aria-labelledby="settingsTabSearch" hidden>
-            <p class="modal-hint">
-              Включи кнопку <strong>«Поиск»</strong> в поле ввода. На <strong>OpenRouter</strong> веб-поиск работает нативно через <code>openrouter:web_search</code>. Для остальных провайдеров (OpenAI, Gemini, Claude, DeepSeek, Groq, Ollama) укажи бесплатный ключ <strong>Tavily</strong> — он поддерживает CORS прямо из браузера.
+            <p class="modal-hint" id="searchProviderHint">
+              Включи кнопку <strong>«Поиск»</strong> в поле ввода. Выбери любой поисковик: <strong>DuckDuckGo</strong> работает сразу без API-ключа, а <strong>Tavily</strong>, <strong>Brave</strong>, <strong>Exa</strong>, <strong>Serper</strong> и <strong>SearXNG</strong> дают расширенную выдачу.
             </p>
 
             <label class="switch-card" for="webSearchDefaultCheckbox">
@@ -642,20 +650,31 @@
               </span>
             </label>
 
-            <label class="field-label" for="tavilyKeyInput">Tavily API-ключ (для любых провайдеров)</label>
-            <form class="secret-form" autocomplete="off">
-              <div class="setup-row">
-                <input type="password" id="tavilyKeyInput" name="qchat-tavily-key" class="text-input" placeholder="tvly-..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                <a class="btn-secondary tavily-link-btn" href="https://app.tavily.com/home" target="_blank" rel="noopener noreferrer">
-                  <span>Получить</span>
-                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                    <polyline points="15 3 21 3 21 9"/>
-                    <line x1="10" y1="14" x2="21" y2="3"/>
-                  </svg>
-                </a>
-              </div>
-            </form>
+            <label class="field-label">Провайдер поиска</label>
+            <div class="search-provider-chips" id="searchProviderChips" role="radiogroup" aria-label="Провайдер поиска"></div>
+            <p class="modal-hint" id="searchProviderDesc"></p>
+
+            <div id="searchKeyFieldGroup">
+              <label class="field-label" id="searchKeyLabel" for="tavilyKeyInput">Tavily API-ключ</label>
+              <form class="secret-form" autocomplete="off">
+                <div class="setup-row">
+                  <input type="password" id="tavilyKeyInput" name="qchat-tavily-key" class="text-input" placeholder="tvly-..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                  <a class="btn-secondary tavily-link-btn" id="searchKeyLinkBtn" href="https://app.tavily.com/home" target="_blank" rel="noopener noreferrer">
+                    <span>Получить</span>
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                      <polyline points="15 3 21 3 21 9"/>
+                      <line x1="10" y1="14" x2="21" y2="3"/>
+                    </svg>
+                  </a>
+                </div>
+              </form>
+            </div>
+
+            <div id="searchUrlFieldGroup" hidden>
+              <label class="field-label" for="searxngUrlInput">URL инстанса SearXNG</label>
+              <input type="url" id="searxngUrlInput" class="text-input" placeholder="https://searx.be" autocomplete="off" spellcheck="false">
+            </div>
 
             <label class="field-label" for="searchMaxResultsInput">Сколько источников добавлять <span class="label-value" id="searchMaxResultsValue">5</span></label>
             <input type="range" id="searchMaxResultsInput" class="range-input" min="1" max="8" step="1" value="5">
@@ -935,8 +954,8 @@
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="config.js"></script>
-  <script src="markdown.js"></script>
-  <script src="providers.js?v=56"></script>
-  <script src="app.js?v=56"></script>
+  <script src="markdown.js?v=57"></script>
+  <script src="providers.js?v=57"></script>
+  <script src="app.js?v=57"></script>
 </body>
 </html>

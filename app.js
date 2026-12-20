@@ -33,6 +33,8 @@
     fetchWebProjectSources,
     addWebProjectSource,
     deleteWebProjectSource,
+    SEARCH_PROVIDERS,
+    hasConfiguredWebSearch,
     shouldRunWebSearch,
     getAscengatePrices,
     filterPremiumModelIds,
@@ -175,7 +177,10 @@
     stream: true,
     persistKey: true,
     webSearchDefault: false,
+    searchProvider: "tavily",
     tavilyKey: "",
+    searchApiKeys: {},
+    searxngUrl: "",
     searchMaxResults: 5,
     keysByProvider: {},
   };
@@ -236,6 +241,7 @@
     personaPopover: $("personaPopover"),
     reasoningBtn: $("reasoningBtn"),
     reasoningBtnLabel: $("reasoningBtnLabel"),
+    compactChatBtn: $("compactChatBtn"),
     reasoningMetaBtn: $("reasoningMetaBtn"),
     reasoningMetaLabel: $("reasoningMetaLabel"),
     reasoningPopover: $("reasoningPopover"),
@@ -308,6 +314,13 @@
     healthStatus: $("healthStatus"),
 
     webSearchDefaultCheckbox: $("webSearchDefaultCheckbox"),
+    searchProviderChips: $("searchProviderChips"),
+    searchProviderDesc: $("searchProviderDesc"),
+    searchKeyFieldGroup: $("searchKeyFieldGroup"),
+    searchKeyLabel: $("searchKeyLabel"),
+    searchKeyLinkBtn: $("searchKeyLinkBtn"),
+    searchUrlFieldGroup: $("searchUrlFieldGroup"),
+    searxngUrlInput: $("searxngUrlInput"),
     tavilyKeyInput: $("tavilyKeyInput"),
     searchMaxResultsInput: $("searchMaxResultsInput"),
     searchMaxResultsValue: $("searchMaxResultsValue"),
@@ -396,12 +409,35 @@
   let chats = loadChats();
   let activeChatId = loadActiveChatId();
   let webSearchActive = Boolean(settings.webSearchDefault);
-  let currentAbort = null;
+  const runningChats = new Map(); // chatId -> { abortController, stoppedByUser, msgId, searching, openThinkIndices }
+  const readyChats = new Set(); // chatId finished while not active
   let toastTimer = null;
+
+  function isChatRunning(chatId = activeChatId) {
+    return Boolean(chatId && runningChats.has(chatId));
+  }
+
+  function stopChatRun(chatId = activeChatId, { byUser = true } = {}) {
+    if (!chatId) return false;
+    const run = runningChats.get(chatId);
+    if (!run) return false;
+    run.stoppedByUser = Boolean(byUser);
+    run.abortController.abort();
+    return true;
+  }
+
+  function stopAllRuns({ byUser = true } = {}) {
+    for (const run of runningChats.values()) {
+      run.stoppedByUser = Boolean(byUser);
+      run.abortController.abort();
+    }
+  }
   let searchQuery = "";
   let editingMsgId = null;
   let confirmResolver = null;
   let draftKeys = {};
+  let draftSearchProvider = "tavily";
+  let draftSearchKeys = {};
   let draftBaseUrls = {};
   let draftModels = {};
   let pendingAttachments = [];
@@ -437,7 +473,6 @@
   let pendingProjectFile = null;
   let creatingProjectInline = false;
   let messageQueue = [];
-  let stoppedByUser = false;
 
   const PERSONA_DESCS = {
     Ассистент: "Точный и практичный, сразу к сути",
@@ -905,6 +940,7 @@
       ...settings,
       keysByProvider: settings.persistKey ? { ...settings.keysByProvider } : {},
       tavilyKey: settings.persistKey ? settings.tavilyKey : "",
+      searchApiKeys: settings.persistKey ? settings.searchApiKeys || {} : {},
     };
     const ok = safeStorageSet(localStorage, STORAGE_KEYS.settings, JSON.stringify(toPersist));
     if (!ok) {
@@ -1818,7 +1854,7 @@
       webAccessToken: String(settings.webAccessToken || "").trim(),
       tavilySynced: Boolean(webStatus?.tavilyConfigured),
       reasoningEffort: canUseReasoningLevels() ? settings.reasoningEffort : "auto",
-      activeProjectId: isCloudAccountLinked() ? String(settings.activeProjectId || "").trim() : "",
+      activeProjectId: isCloudAccountLinked() ? getActiveProjectId() : "",
     };
   }
 
@@ -1833,18 +1869,46 @@
     return `${(n / 1000).toFixed(1)} КБ`;
   }
 
+  function getActiveProjectId() {
+    const chat = getActiveChat();
+    if (chat && typeof chat.projectId === "string") {
+      return chat.projectId.trim();
+    }
+    return String(settings.activeProjectId || "").trim();
+  }
+
+  function setDialogueProjectId(projectId, { silent = false } = {}) {
+    const clean = String(projectId || "").trim();
+    const chat = getActiveChat();
+    if (chat) {
+      chat.projectId = clean;
+      chat.updatedAt = Date.now();
+      saveChats();
+    }
+    settings.activeProjectId = clean;
+    saveSettingsToStorage();
+    renderProjectsUI();
+    if (!silent) {
+      if (clean) {
+        const proj = getSyncedProjects().find((p) => p.id === clean);
+        showToast(proj ? `Блокнот «${proj.name}» добавлен в диалог` : "Блокнот добавлен в диалог");
+      } else {
+        showToast("Блокнот убран из диалога");
+      }
+    }
+  }
+
   function renderActiveProjectBar() {
     if (!isCloudAccountLinked()) {
       els.activeProjectBar.hidden = true;
       return;
     }
     const projects = getSyncedProjects();
-    const activeId = String(settings.activeProjectId || "").trim();
+    const activeId = getActiveProjectId();
     const active = projects.find((p) => p.id === activeId);
     if (!active) {
       if (activeId && webStatus?.projects) {
-        settings.activeProjectId = "";
-        saveSettingsToStorage();
+        setDialogueProjectId("", { silent: true });
       }
       els.activeProjectBar.hidden = true;
       return;
@@ -1923,7 +1987,7 @@
       els.sidebarProjectsList.appendChild(empty);
     }
 
-    const activeId = String(settings.activeProjectId || "").trim();
+    const activeId = getActiveProjectId();
     for (const proj of projects) {
       const row = document.createElement("div");
       row.className = `sidebar-project-item${proj.id === activeId ? " active" : ""}`;
@@ -1931,7 +1995,7 @@
       const mainBtn = document.createElement("button");
       mainBtn.type = "button";
       mainBtn.className = "sidebar-project-main";
-      mainBtn.title = proj.id === activeId ? "Отключить блокнот в чате" : "Подключить блокнот к чату";
+      mainBtn.title = proj.id === activeId ? "Убрать блокнот из диалога" : "Добавить блокнот в диалог";
       mainBtn.innerHTML = `
         <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
@@ -1940,10 +2004,11 @@
         <span class="sidebar-project-count">${Number(proj.source_count || 0)}</span>
       `;
       mainBtn.addEventListener("click", () => {
-        settings.activeProjectId = settings.activeProjectId === proj.id ? "" : proj.id;
-        saveSettingsToStorage();
-        renderProjectsUI();
+        const currentId = getActiveProjectId();
+        const nextId = currentId === proj.id ? "" : proj.id;
+        setDialogueProjectId(nextId);
         if (window.innerWidth <= 900) closeMobileSidebar();
+        els.promptInput.focus();
       });
 
       const openBtn = document.createElement("button");
@@ -1994,8 +2059,8 @@
     const pct = maxTotalChars > 0 ? Math.min(100, Math.round((totalChars / maxTotalChars) * 100)) : 0;
     els.projectQuotaFill.style.width = `${pct}%`;
 
-    const isActive = settings.activeProjectId === projectId;
-    els.projectToggleActiveBtn.textContent = isActive ? "Отключить от чата" : "Подключить к чату";
+    const isActive = getActiveProjectId() === projectId;
+    els.projectToggleActiveBtn.textContent = isActive ? "Убрать из диалога" : "Добавить в диалог";
     els.projectToggleActiveBtn.classList.toggle("is-active", isActive);
   }
 
@@ -2122,6 +2187,7 @@
   function setActiveChatId(id) {
     activeChatId = id;
     if (id) {
+      readyChats.delete(id);
       safeStorageSet(localStorage, STORAGE_KEYS.activeChat, id);
     } else {
       try {
@@ -2140,6 +2206,7 @@
     const chat = {
       id: uid(),
       title: "Новый чат",
+      projectId: "",
       messages: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -2152,6 +2219,7 @@
       renderAttachmentTray();
       webSearchActive = Boolean(settings.webSearchDefault);
       setActiveChatId(chat.id);
+      setStreamingUI(false);
       renderChatList();
       renderMessages();
       updateComposerState();
@@ -2378,7 +2446,7 @@
     const raw = els.promptInput.value;
     const len = raw.trim().length;
     const hasPayload = len > 0 || pendingAttachments.length > 0;
-    const isStreaming = Boolean(currentAbort);
+    const isStreaming = isChatRunning(activeChatId);
 
     els.sendBtn.disabled = !hasPayload;
     els.sendBtn.title = isStreaming ? "Добавить в очередь (Enter)" : "Отправить (Enter)";
@@ -2563,7 +2631,7 @@
           changed = true;
         } else if (rUpdated > (Number(local.updatedAt) || 0)) {
           // Не перезаписываем чат, в котором прямо сейчас идёт генерация
-          if (currentAbort && activeChatNow && local.id === activeChatNow.id) continue;
+          if (isChatRunning(local.id)) continue;
           const localById = new Map(
             (Array.isArray(local.messages) ? local.messages : []).map((m) => [m.id, m])
           );
@@ -2584,7 +2652,7 @@
       if (changed) {
         saveChats();
         renderChatList();
-        if (!currentAbort) renderMessages();
+        if (!isChatRunning(activeChatId)) renderMessages();
       }
     } catch {
       // не мешаем работе офлайн
@@ -2738,11 +2806,11 @@
       nowBtn.addEventListener("click", () => {
         messageQueue = [item, ...messageQueue.filter((q) => q.id !== item.id)];
         renderQueueTray();
-        if (currentAbort) {
-          stoppedByUser = false;
-          currentAbort.abort();
+        const targetChatId = item.chatId || activeChatId;
+        if (isChatRunning(targetChatId)) {
+          stopChatRun(targetChatId, { byUser: false });
         } else {
-          drainMessageQueue();
+          drainMessageQueue(targetChatId);
         }
       });
 
@@ -2763,24 +2831,33 @@
     }
   }
 
-  function drainMessageQueue() {
-    if (currentAbort || messageQueue.length === 0) return;
-    while (messageQueue.length > 0) {
-      const next = messageQueue.shift();
+  function drainMessageQueue(forChatId = null) {
+    if (messageQueue.length === 0) return;
+    const idx = forChatId
+      ? messageQueue.findIndex((q) => (q.chatId || activeChatId) === forChatId)
+      : messageQueue.findIndex((q) => !isChatRunning(q.chatId || activeChatId));
+    if (idx < 0) return;
+    const [next] = messageQueue.splice(idx, 1);
+    renderQueueTray();
+    if (!next) return;
+    const targetId = next.chatId || activeChatId;
+    if (isChatRunning(targetId)) {
+      messageQueue.unshift(next);
       renderQueueTray();
-      if (!next) continue;
-      if (next.chatId && next.chatId !== activeChatId) {
-        if (!chats.some((c) => c.id === next.chatId)) {
-          showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
-          continue;
-        }
-        setActiveChatId(next.chatId);
-        renderChatList();
-        renderMessages();
-      }
-      sendMessage(next.text, next.webSearch, next.attachments);
       return;
     }
+    if (next.chatId && next.chatId !== activeChatId) {
+      if (!chats.some((c) => c.id === next.chatId)) {
+        showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
+        drainMessageQueue(forChatId);
+        return;
+      }
+      setActiveChatId(next.chatId);
+      setStreamingUI(isChatRunning(next.chatId));
+      renderChatList();
+      renderMessages();
+    }
+    sendMessage(next.text, next.webSearch, next.attachments);
   }
 
   function updateRangeFill(inputEl) {
@@ -3343,9 +3420,16 @@
     updateComposerState();
   }
 
+  let autoScrollPinned = true;
+  let lastProgrammaticScrollTs = 0;
+
   function updateScrollBottomBtn() {
     const el = els.messagesScroll;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (performance.now() - lastProgrammaticScrollTs > 80) {
+      if (distance <= 48) autoScrollPinned = true;
+      else if (distance > 120) autoScrollPinned = false;
+    }
     const show = !els.chatStage.classList.contains("is-empty") && distance > 180;
     els.scrollBottomBtn.hidden = !show;
   }
@@ -3353,11 +3437,14 @@
   function scrollToBottom(force = false) {
     const el = els.messagesScroll;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (force || distance < 140) {
+    if (force) autoScrollPinned = true;
+    if (force || autoScrollPinned || distance < 160) {
+      lastProgrammaticScrollTs = performance.now();
       el.scrollTop = el.scrollHeight;
     }
     updateScrollBottomBtn();
   }
+  window.QChatScrollToBottom = scrollToBottom;
 
   function closeUnclosedThink(text) {
     const s = String(text || "");
@@ -3464,6 +3551,22 @@
       li.className = `chat-item${chat.id === activeChatId ? " active" : ""}`;
       li.dataset.chatId = chat.id;
 
+      let statusEl = null;
+      if (runningChats.has(chat.id)) {
+        statusEl = document.createElement("span");
+        statusEl.className = "chat-status-indicator is-running";
+        statusEl.title = "Работает…";
+        statusEl.setAttribute("aria-label", "Диалог работает");
+        statusEl.innerHTML =
+          `<svg class="chat-status-spinner" viewBox="0 0 16 16" fill="none" aria-hidden="true">` +
+          `<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="2" stroke-dasharray="22 14" stroke-linecap="round"/></svg>`;
+      } else if (readyChats.has(chat.id)) {
+        statusEl = document.createElement("span");
+        statusEl.className = "chat-status-indicator is-ready";
+        statusEl.title = "Готов";
+        statusEl.setAttribute("aria-label", "Ответ готов");
+      }
+
       const title = document.createElement("span");
       title.className = "chat-item-title";
       title.textContent = chat.title || "Новый чат";
@@ -3512,34 +3615,33 @@
         `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
       delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (activeChatId === chat.id && currentAbort) {
-          stoppedByUser = true;
-          currentAbort.abort();
+        if (isChatRunning(chat.id)) {
+          stopChatRun(chat.id, { byUser: true });
         }
+        readyChats.delete(chat.id);
         chats = chats.filter((c) => c.id !== chat.id);
         saveChats();
         deleteChatFromCloud(chat.id);
         if (activeChatId === chat.id) {
           editingMsgId = null;
           setActiveChatId(chats[0]?.id || null);
+          setStreamingUI(isChatRunning(activeChatId));
         }
         renderChatList();
         renderMessages();
       });
 
       actions.append(pinBtn, renameBtn, delBtn);
-      li.append(title, actions);
+      if (statusEl) li.append(statusEl, title, actions);
+      else li.append(title, actions);
       li.addEventListener("click", () => {
-        if (currentAbort) {
-          showToast("Дождись ответа или нажми «Стоп»");
-          return;
-        }
         editingMsgId = null;
         if (activeChatId !== chat.id) {
           pendingAttachments = [];
           renderAttachmentTray();
         }
         setActiveChatId(chat.id);
+        setStreamingUI(isChatRunning(chat.id));
         renderChatList();
         renderMessages();
         updateComposerState();
@@ -3778,7 +3880,22 @@
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
 
-    if (isUser) {
+    if (msg.isCompacted) {
+      const det = document.createElement("details");
+      det.className = "msg-compacted-card";
+      const sum = document.createElement("summary");
+      sum.className = "msg-compacted-summary";
+      sum.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>` +
+        `<line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>` +
+        `<span>Сжатый контекст (${Number(msg.compactedCount || 0)} сообщ.)</span>`;
+      const body = document.createElement("div");
+      body.className = "msg-compacted-body";
+      body.innerHTML = renderMarkdown(msg.content || "", { streaming: false });
+      det.append(sum, body);
+      bubble.appendChild(det);
+    } else if (isUser) {
       bubble.textContent = msg.content || "";
       if (!msg.content) bubble.hidden = true;
     } else {
@@ -3827,7 +3944,7 @@
         actions.appendChild(copyBtn);
       }
 
-      if (isUser && !currentAbort) {
+      if (isUser && !isChatRunning(activeChatId)) {
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "msg-icon-btn";
@@ -3857,7 +3974,7 @@
         actions.appendChild(speakBtn);
       }
 
-      if (!isUser && isLast && !currentAbort) {
+      if (!isUser && isLast && !isChatRunning(activeChatId)) {
         const searchRetryBtn = document.createElement("button");
         searchRetryBtn.type = "button";
         searchRetryBtn.className = "msg-icon-btn";
@@ -3938,6 +4055,7 @@
     els.emptyState.hidden = hasMessages;
     els.messagesList.innerHTML = "";
     updateHeaderStatus();
+    renderProjectsUI();
 
     if (!hasMessages) {
       updateScrollBottomBtn();
@@ -3948,6 +4066,7 @@
     const validIndices = maxCtx ? getValidContextIndices(chat.messages) : [];
     const cutoffIdx =
       maxCtx && validIndices.length > maxCtx ? validIndices[validIndices.length - maxCtx] : -1;
+    const activeRun = runningChats.get(chat.id) || null;
 
     chat.messages.forEach((msg, idx) => {
       if (idx === cutoffIdx) {
@@ -3957,7 +4076,34 @@
         divider.innerHTML = `<span>Выше модель уже не помнит · контекст ${maxCtx} сообщ.</span>`;
         els.messagesList.appendChild(divider);
       }
-      const el = createMessageElement(msg, idx, chat.messages.length);
+      const isStreamingMsg = Boolean(activeRun && msg.id === activeRun.msgId);
+      const el = createMessageElement(msg, idx, chat.messages.length, {
+        streaming: isStreamingMsg,
+        searching: isStreamingMsg && Boolean(activeRun.searching),
+      });
+      if (isStreamingMsg) {
+        const b = el.querySelector(".msg-bubble");
+        if (b && msg.content) {
+          b.innerHTML = renderMarkdown(msg.content, {
+            streaming: true,
+            openThinkIndices: activeRun.openThinkIndices,
+          });
+        }
+        if (b) {
+          b.addEventListener(
+            "toggle",
+            () => {
+              b.querySelectorAll("details.think-block").forEach((det) => {
+                const tIdx = Number(det.dataset.thinkIdx);
+                if (!Number.isFinite(tIdx)) return;
+                if (det.open) activeRun.openThinkIndices.add(tIdx);
+                else activeRun.openThinkIndices.delete(tIdx);
+              });
+            },
+            true
+          );
+        }
+      }
       if (cutoffIdx >= 0 && idx < cutoffIdx) {
         el.classList.add("is-forgotten");
       }
@@ -3991,6 +4137,86 @@
     }, 1400);
   });
 
+  // ===== СЖАТИЕ КОНТЕКСТА (/compact) =====
+  let compactingChatId = null;
+
+  async function compactCurrentChat() {
+    const chat = getActiveChat();
+    if (!chat) return showToast("Нет активного диалога для сжатия");
+    if (isChatRunning(chat.id) || compactingChatId === chat.id) {
+      return showToast("Дождись завершения текущего ответа");
+    }
+    if (chat.messages.length < 4) {
+      return showToast("Диалог ещё короткий — сжимать пока нечего");
+    }
+    if (!isConfigured()) {
+      openSettingsModal("connection");
+      return showToast("Сначала подключи модель в настройках", "error");
+    }
+
+    const keepRecent = Math.min(4, Math.max(2, Math.floor(chat.messages.length / 3)));
+    const older = chat.messages.slice(0, chat.messages.length - keepRecent);
+    const recent = chat.messages.slice(chat.messages.length - keepRecent);
+    if (older.length < 2) {
+      return showToast("Недостаточно старых сообщений для сжатия");
+    }
+
+    compactingChatId = chat.id;
+    showToast(`Сжимаю ${older.length} сообщ.…`);
+
+    const transcript = older
+      .map((m) => {
+        const who = m.role === "user" ? "Пользователь" : "Ассистент";
+        const body = String(m.content || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+        return `${who}: ${body.slice(0, 1800)}`;
+      })
+      .join("\n\n")
+      .slice(0, 18000);
+
+    try {
+      const runtime = {
+        ...getRuntimeSettings(),
+        stream: false,
+        systemPrompt:
+          "Ты сжимаешь историю диалога для продолжения работы. Выдай короткую, плотную выжимку на русском: цель, принятые решения, важные файлы/пути/параметры, что уже сделано и что осталось. Без воды и вступлений.",
+      };
+      const res = await sendChat({
+        settings: runtime,
+        messages: [
+          {
+            role: "user",
+            content: `Сожми эту часть переписки в компактную рабочую сводку:\n\n${transcript}`,
+          },
+        ],
+        webSearch: false,
+        onDelta: () => {},
+      });
+      const summary = String(res?.text || "").trim();
+      if (!summary) throw new Error("Модель вернула пустую сводку");
+
+      const compactedMsg = {
+        id: uid(),
+        role: "assistant",
+        isCompacted: true,
+        compactedCount: older.length,
+        content: summary,
+        createdAt: Date.now(),
+      };
+      chat.messages = [compactedMsg, ...recent];
+      chat.updatedAt = Date.now();
+      saveChats();
+      scheduleCloudChatSync(chat);
+      if (activeChatId === chat.id) {
+        renderMessages();
+      }
+      showToast(`Контекст сжат: свёрнуто ${older.length} сообщ.`);
+    } catch (err) {
+      showToast(err?.message || "Не удалось сжать контекст", "error");
+    } finally {
+      compactingChatId = null;
+    }
+  }
+
   // ===== ОТПРАВКА И СТРИМИНГ =====
   async function sendMessage(rawText, forceSearch = null, overrideAttachments = null) {
     if (attachmentsBusy && overrideAttachments === null && rawText === undefined) {
@@ -3998,6 +4224,15 @@
       return;
     }
     const text = String(rawText ?? els.promptInput.value).trim();
+    if (/^\/compact\b/i.test(text) && overrideAttachments === null) {
+      if (rawText === undefined) {
+        els.promptInput.value = "";
+        saveDraft();
+        autoResizeTextarea();
+      }
+      await compactCurrentChat();
+      return;
+    }
     const attachments =
       overrideAttachments !== null
         ? [...overrideAttachments]
@@ -4030,8 +4265,8 @@
       }
     }
 
-    // Если сейчас идёт генерация — добавляем сообщение в очередь отложенных ответов
-    if (currentAbort) {
+    // Если в этом чате сейчас идёт генерация — добавляем сообщение в очередь
+    if (isChatRunning(activeChatId)) {
       messageQueue.push({
         id: uid(),
         chatId: activeChatId,
@@ -4085,18 +4320,22 @@
   }
 
   async function regenerateLastResponse(forceSearch = false) {
-    if (currentAbort) return;
+    if (isChatRunning(activeChatId)) return;
     const chat = getActiveChat();
     if (!chat || chat.messages.length === 0) return;
 
-    if (forceSearch) {
-      const hasLocalTavily = Boolean(String(settings.tavilyKey || "").trim());
-      const hasSyncedTavily = Boolean(webStatus?.tavilyConfigured && isCloudAccountLinked());
-      if (settings.providerId !== "openrouter" && !hasLocalTavily && !hasSyncedTavily) {
-        showToast("Добавь ключ Tavily в Настройки → Поиск");
-        openSettingsModal("search");
-        return;
-      }
+    const isSearchReady =
+      typeof hasConfiguredWebSearch === "function"
+        ? hasConfiguredWebSearch(getRuntimeSettings())
+        : Boolean(
+            String(settings.tavilyKey || "").trim() ||
+              (webStatus?.tavilyConfigured && isCloudAccountLinked()) ||
+              settings.providerId === "openrouter"
+          );
+    if (forceSearch && !isSearchReady) {
+      showToast("Настрой провайдер в Настройки → Поиск (например DuckDuckGo без ключа)");
+      openSettingsModal("search");
+      return;
     }
 
     if (chat.messages[chat.messages.length - 1].role === "assistant") {
@@ -4128,7 +4367,9 @@
     const lastUserForSearch = [...historyForApi].reverse().find((m) => m.role === "user");
     const willRunSearch =
       useSearch &&
-      Boolean(runtime.tavilyKey || runtime.tavilySynced || runtime.providerId === "openrouter") &&
+      (typeof hasConfiguredWebSearch === "function"
+        ? hasConfiguredWebSearch(runtime)
+        : Boolean(runtime.tavilyKey || runtime.tavilySynced || runtime.providerId === "openrouter")) &&
       shouldRunWebSearch(lastUserForSearch?.content, historyForApi);
     const streamEl = createMessageElement(assistantMsg, lastIdx, chat.messages.length, {
       streaming: true,
@@ -4140,21 +4381,33 @@
     scrollToBottom(true);
 
     const abortController = new AbortController();
-    currentAbort = abortController;
-    stoppedByUser = false;
-    setStreamingUI(true);
+    const openThinkIndices = new Set();
+    const runState = {
+      abortController,
+      stoppedByUser: false,
+      msgId: assistantMsg.id,
+      searching: willRunSearch,
+      openThinkIndices,
+    };
+    runningChats.set(chat.id, runState);
+    readyChats.delete(chat.id);
+    if (chat.id === activeChatId) {
+      setStreamingUI(true);
+    }
+    renderChatList();
 
     // Сохраняем раскрытые пользователем блоки размышлений при перерисовке стрима
-    const openThinkIndices = new Set();
-    const syncOpenThinks = () => {
-      bubbleEl.querySelectorAll("details.think-block").forEach((el) => {
+    const syncOpenThinks = (targetBubble) => {
+      if (!targetBubble) return;
+      targetBubble.querySelectorAll("details.think-block").forEach((el) => {
         const idx = Number(el.dataset.thinkIdx);
         if (!Number.isFinite(idx)) return;
         if (el.open) openThinkIndices.add(idx);
         else openThinkIndices.delete(idx);
       });
     };
-    bubbleEl.addEventListener("toggle", syncOpenThinks, true);
+    const onInitialBubbleToggle = () => syncOpenThinks(bubbleEl);
+    bubbleEl.addEventListener("toggle", onInitialBubbleToggle, true);
 
     try {
       const result = await sendChat({
@@ -4163,11 +4416,19 @@
         webSearch: useSearch,
         signal: abortController.signal,
         onDelta: (accumulated) => {
-          const searchingPill = streamEl.querySelector(".msg-searching");
-          if (searchingPill) searchingPill.remove();
-          syncOpenThinks();
+          runState.searching = false;
           assistantMsg.content = accumulated;
-          bubbleEl.innerHTML = renderMarkdown(accumulated, {
+          if (chat.id !== activeChatId) return;
+          const liveEl =
+            document.querySelector(`#messagesList .msg-assistant[data-msg-id="${assistantMsg.id}"]`) ||
+            (streamEl.isConnected ? streamEl : null);
+          if (!liveEl) return;
+          const searchingPill = liveEl.querySelector(".msg-searching");
+          if (searchingPill) searchingPill.remove();
+          const liveBubble = liveEl.querySelector(".msg-bubble");
+          if (!liveBubble) return;
+          syncOpenThinks(liveBubble);
+          liveBubble.innerHTML = renderMarkdown(accumulated, {
             streaming: true,
             openThinkIndices,
           });
@@ -4187,26 +4448,36 @@
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
       if (err?.name === "AbortError") {
         if (!assistantMsg.content) {
-          chat.messages.pop();
+          const mIdx = chat.messages.indexOf(assistantMsg);
+          if (mIdx >= 0) chat.messages.splice(mIdx, 1);
         }
         // Пользователь сам нажал «Стоп» — лишний тост не нужен
       } else {
         assistantMsg.error = err?.message || "Ошибка запроса. Проверь URL, ключ и CORS.";
-        showToast(assistantMsg.error, "error");
+        if (chat.id === activeChatId) {
+          showToast(assistantMsg.error, "error");
+        }
       }
     } finally {
-      bubbleEl.removeEventListener("toggle", syncOpenThinks, true);
-      currentAbort = null;
-      setStreamingUI(false);
-      if (chats.some((c) => c.id === chat.id)) {
+      bubbleEl.removeEventListener("toggle", onInitialBubbleToggle, true);
+      runningChats.delete(chat.id);
+      const chatExists = chats.some((c) => c.id === chat.id);
+      if (chatExists) {
         chat.updatedAt = Date.now();
         saveChats();
         scheduleCloudChatSync(chat);
+        if (chat.id !== activeChatId && !runState.stoppedByUser) {
+          readyChats.add(chat.id);
+        }
       }
-      renderMessages();
-      if (!stoppedByUser && messageQueue.length > 0) {
-        setTimeout(() => drainMessageQueue(), 0);
-      } else {
+      renderChatList();
+      if (chat.id === activeChatId) {
+        setStreamingUI(false);
+        renderMessages();
+      }
+      if (!runState.stoppedByUser && messageQueue.some((q) => (q.chatId || activeChatId) === chat.id)) {
+        setTimeout(() => drainMessageQueue(chat.id), 0);
+      } else if (chat.id === activeChatId) {
         els.promptInput.focus();
       }
     }
@@ -4462,6 +4733,62 @@
     }
   }
 
+  function renderSearchProviderForm(providerId) {
+    const list = Array.isArray(SEARCH_PROVIDERS) ? SEARCH_PROVIDERS : [];
+    const active = list.find((p) => p.id === providerId) || list[0];
+    if (!active) return;
+    draftSearchProvider = active.id;
+
+    if (els.searchProviderChips) {
+      els.searchProviderChips.innerHTML = "";
+      for (const sp of list) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `search-provider-chip${sp.id === active.id ? " is-active" : ""}`;
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", String(sp.id === active.id));
+        btn.textContent = sp.name;
+        btn.addEventListener("click", () => {
+          // Persist currently typed key into draft before switching
+          if (draftSearchProvider === "tavily") {
+            draftSearchKeys.tavily = els.tavilyKeyInput.value.trim();
+          } else if (draftSearchProvider === "brave" || draftSearchProvider === "exa" || draftSearchProvider === "serper") {
+            draftSearchKeys[draftSearchProvider] = els.tavilyKeyInput.value.trim();
+          }
+          renderSearchProviderForm(sp.id);
+        });
+        els.searchProviderChips.appendChild(btn);
+      }
+    }
+    if (els.searchProviderDesc) {
+      els.searchProviderDesc.textContent = active.hint || "";
+    }
+    if (els.searchKeyFieldGroup) {
+      els.searchKeyFieldGroup.hidden = !active.needsKey;
+    }
+    if (els.searchUrlFieldGroup) {
+      els.searchUrlFieldGroup.hidden = !active.needsUrl;
+    }
+    if (active.needsKey) {
+      if (els.searchKeyLabel) {
+        els.searchKeyLabel.textContent = `${active.name} API-ключ`;
+      }
+      if (els.searchKeyLinkBtn) {
+        els.searchKeyLinkBtn.hidden = !active.keyUrl;
+        if (active.keyUrl) els.searchKeyLinkBtn.href = active.keyUrl;
+      }
+      els.tavilyKeyInput.value = draftSearchKeys[active.id] || "";
+      if (active.id === "tavily" && webStatus?.tavilyConfigured) {
+        els.tavilyKeyInput.placeholder = `Ключ подключён (${webStatus.tavilyMasked || "tvly-..."})`;
+      } else {
+        els.tavilyKeyInput.placeholder = active.keyPlaceholder || "API-ключ";
+      }
+    }
+    if (active.needsUrl && els.searxngUrlInput) {
+      els.searxngUrlInput.placeholder = active.urlPlaceholder || "https://searx.be";
+    }
+  }
+
   function openSettingsModal(tab = "tariff") {
     populateProviderSelect();
     draftKeys = { ...settings.keysByProvider };
@@ -4485,7 +4812,17 @@
 
     els.persistKeyCheckbox.checked = Boolean(settings.persistKey);
     els.webSearchDefaultCheckbox.checked = Boolean(settings.webSearchDefault);
-    els.tavilyKeyInput.value = settings.tavilyKey || "";
+    draftSearchProvider = settings.searchProvider || "tavily";
+    draftSearchKeys = {
+      tavily: settings.tavilyKey || "",
+      brave: settings.searchApiKeys?.brave || "",
+      exa: settings.searchApiKeys?.exa || "",
+      serper: settings.searchApiKeys?.serper || "",
+    };
+    if (els.searxngUrlInput) {
+      els.searxngUrlInput.value = settings.searxngUrl || "";
+    }
+    renderSearchProviderForm(draftSearchProvider);
     els.searchMaxResultsInput.value = String(settings.searchMaxResults || 5);
     els.searchMaxResultsValue.textContent = String(settings.searchMaxResults || 5);
     updateRangeFill(els.searchMaxResultsInput);
@@ -4515,7 +4852,26 @@
         normalizeBaseUrl(DEFAULT_CFG.proxyUrl || ""),
       persistKey: els.persistKeyCheckbox.checked,
       webSearchDefault: els.webSearchDefaultCheckbox.checked,
-      tavilyKey: els.tavilyKeyInput.value.trim(),
+      searchProvider: draftSearchProvider || "tavily",
+      tavilyKey:
+        draftSearchProvider === "tavily"
+          ? els.tavilyKeyInput.value.trim()
+          : String(draftSearchKeys.tavily || "").trim(),
+      searchApiKeys: {
+        brave:
+          draftSearchProvider === "brave"
+            ? els.tavilyKeyInput.value.trim()
+            : String(draftSearchKeys.brave || "").trim(),
+        exa:
+          draftSearchProvider === "exa"
+            ? els.tavilyKeyInput.value.trim()
+            : String(draftSearchKeys.exa || "").trim(),
+        serper:
+          draftSearchProvider === "serper"
+            ? els.tavilyKeyInput.value.trim()
+            : String(draftSearchKeys.serper || "").trim(),
+      },
+      searxngUrl: normalizeBaseUrl(els.searxngUrlInput?.value || ""),
       searchMaxResults: Number(els.searchMaxResultsInput.value) || 5,
       systemPrompt: els.systemPromptInput.value.trim(),
       temperature: Number(els.temperatureInput.value),
@@ -4558,7 +4914,10 @@
       proxyUrl: form.proxyUrl,
       persistKey: form.persistKey,
       webSearchDefault: form.webSearchDefault,
+      searchProvider: form.searchProvider,
       tavilyKey: form.tavilyKey,
+      searchApiKeys: form.searchApiKeys,
+      searxngUrl: form.searxngUrl,
       searchMaxResults: form.searchMaxResults,
       systemPrompt: form.systemPrompt,
       temperature: form.temperature,
@@ -4712,7 +5071,6 @@
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
 
     const onNewChat = () => {
-      if (currentAbort) return showToast("Сначала останови генерацию");
       createNewChat({ activate: true });
     };
     els.newChatBtn.addEventListener("click", onNewChat);
@@ -4748,10 +5106,8 @@
         okLabel: "Очистить",
       });
       if (!ok) return;
-      if (currentAbort) {
-        stoppedByUser = true;
-        currentAbort.abort();
-      }
+      stopAllRuns({ byUser: true });
+      readyChats.clear();
       for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
       cloudSyncTimers.clear();
       const idsToDelete = chats.map((c) => c.id);
@@ -4769,8 +5125,21 @@
       showToast("История очищена");
     });
 
-    els.messagesScroll.addEventListener("scroll", updateScrollBottomBtn);
+    els.messagesScroll.addEventListener("scroll", updateScrollBottomBtn, { passive: true });
     els.scrollBottomBtn.addEventListener("click", () => scrollToBottom(true));
+    if (els.messagesList && typeof ResizeObserver !== "undefined") {
+      let lastMessagesListHeight = 0;
+      const listRo = new ResizeObserver(() => {
+        const nextH = els.messagesList.scrollHeight;
+        if (nextH !== lastMessagesListHeight) {
+          lastMessagesListHeight = nextH;
+          if (autoScrollPinned && !els.chatStage.classList.contains("is-empty")) {
+            scrollToBottom(false);
+          }
+        }
+      });
+      listRo.observe(els.messagesList);
+    }
     const composerWrapEl = document.querySelector(".composer-wrap");
     if (composerWrapEl && typeof ResizeObserver !== "undefined") {
       const ro = new ResizeObserver(() => {
@@ -5220,12 +5589,18 @@
       const nextState = !webSearchActive;
       closeMobileToolsDrawer();
       if (nextState) {
-        const nowLocal = Boolean(settings.tavilyKey);
-        const nowSynced = Boolean(webStatus?.tavilyConfigured && (settings.webAccessToken || isTelegramMiniApp()));
-        if (settings.providerId !== "openrouter" && !nowLocal && !nowSynced) {
+        const ready =
+          typeof hasConfiguredWebSearch === "function"
+            ? hasConfiguredWebSearch(getRuntimeSettings())
+            : Boolean(
+                settings.tavilyKey ||
+                  (webStatus?.tavilyConfigured && (settings.webAccessToken || isTelegramMiniApp())) ||
+                  settings.providerId === "openrouter"
+              );
+        if (!ready) {
           webSearchActive = false;
           syncSearchUI();
-          showToast("Добавь ключ Tavily в Настройки → Поиск");
+          showToast("Выбери поисковик в Настройки → Поиск (есть DuckDuckGo без ключа)");
           openSettingsModal("search");
           return;
         }
@@ -5234,6 +5609,12 @@
       syncSearchUI();
     };
     els.webSearchToggleBtn.addEventListener("click", toggleWebSearch);
+    if (els.compactChatBtn) {
+      els.compactChatBtn.addEventListener("click", () => {
+        closeMobileToolsDrawer();
+        compactCurrentChat();
+      });
+    }
     if (els.searchStatusChip) {
       els.searchStatusChip.addEventListener("click", toggleWebSearch);
     }
@@ -5309,10 +5690,8 @@
         okLabel: "Сбросить",
       });
       if (!ok) return;
-      if (currentAbort) {
-        stoppedByUser = true;
-        currentAbort.abort();
-      }
+      stopAllRuns({ byUser: true });
+      readyChats.clear();
       for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
       cloudSyncTimers.clear();
       Object.values(STORAGE_KEYS).forEach((k) => {
@@ -5362,12 +5741,11 @@
       renderProjectsUI();
     });
     els.activeProjectOpenBtn.addEventListener("click", () => {
-      if (settings.activeProjectId) openProjectModal(settings.activeProjectId);
+      const pid = getActiveProjectId();
+      if (pid) openProjectModal(pid);
     });
     els.activeProjectClearBtn.addEventListener("click", () => {
-      settings.activeProjectId = "";
-      saveSettingsToStorage();
-      renderProjectsUI();
+      setDialogueProjectId("");
     });
     els.closeProjectModalBtn.addEventListener("click", () => {
       viewingProjectId = null;
@@ -5384,10 +5762,9 @@
     });
     els.projectToggleActiveBtn.addEventListener("click", () => {
       if (!viewingProjectId) return;
-      settings.activeProjectId = settings.activeProjectId === viewingProjectId ? "" : viewingProjectId;
-      saveSettingsToStorage();
+      const nextId = getActiveProjectId() === viewingProjectId ? "" : viewingProjectId;
+      setDialogueProjectId(nextId);
       renderProjectModalHeader(viewingProjectId);
-      renderProjectsUI();
     });
     els.deleteProjectBtn.addEventListener("click", async () => {
       const projectId = viewingProjectId;
@@ -5658,9 +6035,8 @@
         if (els.personaModal.classList.contains("active")) return closeModal(els.personaModal);
         if (els.settingsModal.classList.contains("active")) return closeModal(els.settingsModal);
         if (els.exportModal.classList.contains("active")) return closeModal(els.exportModal);
-        if (currentAbort) {
-          stoppedByUser = true;
-          return currentAbort.abort();
+        if (isChatRunning(activeChatId)) {
+          return stopChatRun(activeChatId, { byUser: true });
         }
         closeMobileSidebar();
         return;
@@ -5704,10 +6080,7 @@
 
     els.sendBtn.addEventListener("click", () => sendMessage());
     els.stopBtn.addEventListener("click", () => {
-      if (currentAbort) {
-        stoppedByUser = true;
-        currentAbort.abort();
-      }
+      stopChatRun(activeChatId, { byUser: true });
     });
   }
 
