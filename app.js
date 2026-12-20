@@ -292,6 +292,10 @@
     modelFieldGroup: $("modelFieldGroup"),
     settingsModelsList: $("settingsModelsList"),
     advancedConnectionBox: $("advancedConnectionBox"),
+    byokPricingBox: $("byokPricingBox"),
+    byokPriceInput: $("byokPriceInput"),
+    byokPriceOutput: $("byokPriceOutput"),
+    byokPriceCache: $("byokPriceCache"),
     persistKeyRow: $("persistKeyRow"),
     baseUrlInput: $("baseUrlInput"),
     customProxyInput: $("customProxyInput"),
@@ -621,12 +625,103 @@
     return String(val);
   }
 
-  function recordUsageAfterResponse(usage, providerId = settings.providerId) {
+  const BYOK_PRICING_STORAGE_KEY = "qchat_byok_pricing_v1";
+
+  function loadByokPricingMap() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(BYOK_PRICING_STORAGE_KEY) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveByokPricingMap(map) {
+    try {
+      localStorage.setItem(BYOK_PRICING_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function getByokPrice(providerId = settings.providerId, modelId = settings.model) {
+    const pid = String(providerId || "").trim();
+    const mid = String(modelId || "").trim();
+    if (!pid || isBuiltinMode(pid) || isSyncedProviderMode(pid)) return null;
+    const map = loadByokPricingMap();
+    const exact = mid ? map[`${pid}::${mid}`] : null;
+    const fallback = map[pid] || null;
+    const rec = exact || fallback;
+    if (!rec || typeof rec !== "object") return null;
+    const input = Math.max(0, Number(rec.input) || 0);
+    const output = Math.max(0, Number(rec.output) || 0);
+    const cacheRead = Math.max(0, Number(rec.cacheRead) || 0);
+    if (input === 0 && output === 0 && cacheRead === 0) return null;
+    return { input, output, cacheRead };
+  }
+
+  function setByokPrice(providerId, modelId, { input, output, cacheRead }) {
+    const pid = String(providerId || "").trim();
+    const mid = String(modelId || "").trim();
+    if (!pid || isBuiltinMode(pid) || isSyncedProviderMode(pid)) return;
+    const map = loadByokPricingMap();
+    const clean = {
+      input: Math.max(0, Number(input) || 0),
+      output: Math.max(0, Number(output) || 0),
+      cacheRead: Math.max(0, Number(cacheRead) || 0),
+    };
+    const key = mid ? `${pid}::${mid}` : pid;
+    if (clean.input === 0 && clean.output === 0 && clean.cacheRead === 0) {
+      delete map[key];
+      if (!mid) delete map[pid];
+    } else {
+      map[key] = clean;
+      if (!map[pid]) map[pid] = clean;
+    }
+    saveByokPricingMap(map);
+  }
+
+  function syncByokPriceInputs(providerId, modelId) {
+    if (!els.byokPriceInput || !els.byokPriceOutput || !els.byokPriceCache) return;
+    const price = getByokPrice(providerId, modelId);
+    els.byokPriceInput.value = price && price.input > 0 ? String(price.input) : "";
+    els.byokPriceOutput.value = price && price.output > 0 ? String(price.output) : "";
+    els.byokPriceCache.value = price && price.cacheRead > 0 ? String(price.cacheRead) : "";
+  }
+
+  function parseDecimalPrice(raw) {
+    const cleaned = String(raw || "").trim().replace(",", ".");
+    const num = parseFloat(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }
+
+  function saveByokPriceFromInputs() {
+    if (!els.byokPriceInput || !els.byokPriceOutput || !els.byokPriceCache) return;
+    const pid = els.providerSelect?.value || settings.providerId;
+    const mid = (els.modelInput?.value || "").trim();
+    setByokPrice(pid, mid, {
+      input: parseDecimalPrice(els.byokPriceInput.value),
+      output: parseDecimalPrice(els.byokPriceOutput.value),
+      cacheRead: parseDecimalPrice(els.byokPriceCache.value),
+    });
+  }
+
+  function recordUsageAfterResponse(usage, providerId = settings.providerId, modelId = settings.model) {
     if (!usage) return;
     const pTok = Math.max(0, Math.floor(Number(usage.promptTokens) || 0));
     const cTok = Math.max(0, Math.floor(Number(usage.completionTokens) || 0));
     const kTok = Math.max(0, Math.floor(Number(usage.cacheReadTokens) || 0));
-    const costRub = Math.max(0, Number(usage.costRub) || 0);
+    let costRub = Math.max(0, Number(usage.costRub) || 0);
+    if (!isBuiltinMode(providerId) && !isSyncedProviderMode(providerId)) {
+      const customPrice = getByokPrice(providerId, modelId);
+      if (customPrice) {
+        const uncachedPrompt = Math.max(0, pTok - kTok);
+        const cacheRate = customPrice.cacheRead > 0 ? customPrice.cacheRead : customPrice.input;
+        costRub =
+          (uncachedPrompt * customPrice.input + kTok * cacheRate + cTok * customPrice.output) /
+          1_000_000;
+      }
+    }
     if (pTok === 0 && cTok === 0 && costRub === 0) return;
 
     const isPrem = isPremiumProviderMode(providerId) || (isPremiumUser() && isBuiltinMode(providerId));
@@ -3771,11 +3866,10 @@
   }
 
   function getActiveContextLimit() {
-    if (isBuiltinMode()) {
-      return webStatus?.isPro ? 40 : Number(webStatus?.tiers?.free?.maxContextMessages || 8);
-    }
-    if (isSyncedProviderMode()) {
-      return 40;
+    if (isBuiltinMode() || isPremiumProviderMode()) {
+      if (isPremiumUser()) return Number(webStatus?.tiers?.premium?.maxContextMessages || 120);
+      if (webStatus?.isPro) return Number(webStatus?.tiers?.plus?.maxContextMessages || 60);
+      return Number(webStatus?.tiers?.free?.maxContextMessages || 8);
     }
     return null;
   }
@@ -4039,7 +4133,7 @@
         applyQuotaUpdate(result.quotaUpdate);
       }
       if (result?.usage) {
-        recordUsageAfterResponse(result.usage, runtime.providerId);
+        recordUsageAfterResponse(result.usage, runtime.providerId, runtime.model);
       }
     } catch (err) {
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
@@ -4282,6 +4376,9 @@
     els.apiKeyFieldGroup.hidden = isBuiltin || isSynced;
     els.modelFieldGroup.hidden = isBuiltin;
     els.advancedConnectionBox.hidden = isBuiltin || isSynced;
+    if (els.byokPricingBox) {
+      els.byokPricingBox.hidden = isBuiltin || isSynced;
+    }
     els.persistKeyRow.hidden = isBuiltin || isSynced;
 
     if (isSynced) {
@@ -4311,6 +4408,9 @@
       updateDatalist(preset.suggestedModels);
     } else {
       updateDatalist([]);
+    }
+    if (!isBuiltin && !isSynced) {
+      syncByokPriceInputs(providerId, els.modelInput.value.trim());
     }
   }
 
@@ -5103,6 +5203,18 @@
       loadProviderIntoForm(nextId);
     });
 
+    if (els.modelInput) {
+      els.modelInput.addEventListener("change", () => {
+        const pid = els.providerSelect?.value || settings.providerId;
+        if (!isBuiltinMode(pid) && !isSyncedProviderMode(pid)) {
+          syncByokPriceInputs(pid, els.modelInput.value.trim());
+        }
+      });
+    }
+    [els.byokPriceInput, els.byokPriceOutput, els.byokPriceCache].forEach((inp) => {
+      if (inp) inp.addEventListener("input", saveByokPriceFromInputs);
+    });
+
     els.toggleKeyVisibilityBtn.addEventListener("click", () => {
       els.apiKeyInput.type = els.apiKeyInput.type === "password" ? "text" : "password";
     });
@@ -5615,23 +5727,17 @@
     const ctxUsedCount = maxCtx ? Math.min(validCount, maxCtx) : validCount;
     const ctxUsedPct = maxCtx ? Math.min(100, Math.round((ctxUsedCount / maxCtx) * 100)) : 0;
 
+    const ctxFillCls = ctxUsedPct >= 92 ? " is-full" : ctxUsedPct >= 75 ? " is-warn" : "";
     const contextHtml = maxCtx
       ? `<div class="usage-context-section">` +
         `<div class="usage-context-head">` +
         `<span class="usage-context-label">Контекст чата</span>` +
         `<span class="usage-context-count">${ctxUsedCount} / ${maxCtx} сообщ.</span>` +
         `</div>` +
-        `<div class="usage-context-bar-track" role="progressbar" aria-valuenow="${ctxUsedPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Использовано контекста">` +
-        `<div class="usage-context-bar-fill" style="width: ${ctxUsedPct}%"></div>` +
-        `</div>` +
+        `<progress class="usage-context-progress${ctxFillCls}" value="${ctxUsedPct}" max="100" aria-label="Использовано контекста: ${ctxUsedPct}%"></progress>` +
         `<div class="usage-context-sub">Использовано ${ctxUsedPct}% окна памяти</div>` +
         `</div>`
-      : `<div class="usage-context-section is-unlimited">` +
-        `<div class="usage-context-head">` +
-        `<span class="usage-context-label">Контекст чата</span>` +
-        `<span class="usage-context-count">${validCount} сообщ. · без лимита</span>` +
-        `</div>` +
-        `</div>`;
+      : "";
 
     const row = (label, sub, rightText, ratio) =>
       `<div class="usage-row">` +
@@ -5743,7 +5849,17 @@
         spendRow("Токены сегодня", tokenParts, formatTokensCompact(todayTokens)) +
         `</div>` +
         (isLocalByokMode
-          ? `<div class="usage-spend-note">Расчёт по прайсу моделей — сумма приблизительная.</div>`
+          ? (() => {
+              const cp = getByokPrice(settings.providerId, settings.model);
+              const label = cp
+                ? `Свой тариф: ${cp.input} / ${cp.output} ₽ за 1M · `
+                : "Тариф ключа не задан · ";
+              return (
+                `<div class="usage-spend-note">${escapeHtml(label)}` +
+                `<button type="button" class="usage-byok-set-price" id="usageSetByokPriceBtn">${cp ? "Изменить" : "Указать цены"}</button>` +
+                `</div>`
+              );
+            })()
           : "") +
         `<div class="usage-pop-footer${isLocalByokMode || isPremiumMode ? " has-split" : ""}">` +
         (isLocalByokMode
@@ -5758,6 +5874,17 @@
       if (resetBtn) {
         resetBtn.addEventListener("click", () => {
           resetLocalByokSpend();
+        });
+      }
+      const setByokPriceBtn = $("usageSetByokPriceBtn");
+      if (setByokPriceBtn) {
+        setByokPriceBtn.addEventListener("click", () => {
+          closeUsagePopover();
+          openSettingsModal("connection");
+          if (els.byokPricingBox) {
+            els.byokPricingBox.open = true;
+            els.byokPriceInput?.focus();
+          }
         });
       }
       const pricesBtn = $("usageOpenPricesBtn");

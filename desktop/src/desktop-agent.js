@@ -10,11 +10,66 @@
 
   const STORAGE_WORKSPACE = "qchat_desktop_workspace_v1";
   const STORAGE_TRUST = "qchat_desktop_trust_v1";
+  const STORAGE_SKILLS = "qchat_desktop_skills_v1";
+  const STORAGE_LEGACY_RECIPES = "qchat_desktop_recipes_v1";
+  const STORAGE_SKILL_PREFS = "qchat_desktop_skill_prefs_v1";
+  const STORAGE_AGENT_PREFS = "qchat_desktop_agent_prefs_v1";
   const MAX_AGENT_ROUNDS_STANDARD = 12;
   const MAX_AGENT_ROUNDS_EXTENDED = 30;
   const CMD_TIMEOUT_STANDARD = 30;
   const CMD_TIMEOUT_EXTENDED = 120;
+  const OFFICE_DOC_EXT_RE = /\.(pdf|docx|pptx|xlsx|xls|ods|xlsb)$/i;
   let lastServerExtended = false;
+
+  const BUILTIN_SKILLS = [
+    {
+      id: "builtin_notes",
+      title: "Конспект и шпаргалка",
+      tag: "Учёба",
+      prompt:
+        "Изучи материалы (PDF, DOCX, PPTX, текстовые файлы) в этой папке и сделай понятный конспект с ключевыми терминами, выводами и 5 вопросами для самопроверки. Сохрани результат в файл Конспект.md.",
+      fillOnly: false,
+    },
+    {
+      id: "builtin_docs_summary",
+      title: "Сводка по документам",
+      tag: "Работа",
+      prompt:
+        "Сделай обзор папки через inspect_folder, прочитай документы (PDF, DOCX, таблицы, презентации) и собери краткую сводку: о чём каждый файл, важные даты, суммы, дедлайны и риски.",
+      fillOnly: false,
+    },
+    {
+      id: "builtin_table",
+      title: "Собрать таблицу (CSV)",
+      tag: "Данные",
+      prompt:
+        "Извлеки структурированные данные из файлов этой папки и сохрани аккуратную таблицу Сводка.csv (UTF-8, с заголовками), готовую для открытия в Excel или Google Таблицах.",
+      fillOnly: false,
+    },
+    {
+      id: "builtin_find",
+      title: "Найти нужное в файлах",
+      tag: "Поиск",
+      prompt: "Найди во всех файлах и документах этой папки информацию про: ",
+      fillOnly: true,
+    },
+    {
+      id: "builtin_organize",
+      title: "Навести порядок в папке",
+      tag: "Файлы",
+      prompt:
+        "Посмотри содержимое папки через inspect_folder и аккуратно разложи файлы по понятным подпапкам (например: Документы, Таблицы, Презентации, Изображения, Прочее). Ничего не удаляй — только перемещение.",
+      fillOnly: false,
+    },
+    {
+      id: "builtin_proofread",
+      title: "Вычитать и улучшить текст",
+      tag: "Текст",
+      prompt:
+        "Прочитай текстовый или Word-документ в папке, найди опечатки, повторы и тяжёлые формулировки, и предложи улучшенный вариант (укажи файл, если их несколько): ",
+      fillOnly: true,
+    },
+  ];
 
   function createAbortError() {
     try {
@@ -30,17 +85,17 @@
     {
       id: "ask",
       label: "Спрашивать",
-      desc: "Чтение без спроса, правки и команды — с подтверждением. Команды выполняются с правами пользователя, стартуя из выбранной папки",
+      desc: "Чтение без спроса. Любые изменения файлов, удаление и запуск скриптов — только с твоим подтверждением.",
     },
     {
       id: "auto_edit",
-      label: "Авто-правки",
-      desc: "Чтение и правки файлов автоматически, команды — с подтверждением. Команды выполняются с правами пользователя, стартуя из выбранной папки",
+      label: "Правки сам",
+      desc: "Чтение и правка файлов автоматически. Удаление файлов и запуск скриптов/команд — с подтверждением.",
     },
     {
       id: "auto_all",
-      label: "Всё авто",
-      desc: "Все действия внутри папки — сами. Команды выполняются с правами твоей учётной записи, стартуя из выбранной папки",
+      label: "Полный авто",
+      desc: "Делает всё сам внутри папки, включая запуск скриптов и команд с правами твоей учётной записи.",
     },
   ];
 
@@ -48,8 +103,43 @@
     {
       type: "function",
       function: {
+        name: "inspect_folder",
+        description:
+          "Быстрый обзор рабочей папки за 1 шаг: дерево файлов (до глубины 2–3), счётчик по расширениям, недавно изменённые файлы и общий размер.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Подпапка (пусто — корень рабочей папки)." },
+            max_depth: { type: "number", description: "Глубина дерева (1–4, по умолчанию 2)." },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "read_document",
+        description:
+          "Прочитать офисный документ внутри рабочей папки: PDF, DOCX, PPTX, XLSX, XLS, ODS, CSV, TSV.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Относительный путь к документу." },
+            sheet: { type: "string", description: "Имя листа для таблиц XLSX/ODS (необязательно)." },
+            start_row: { type: "number", description: "Начальная строка для таблиц/CSV (1-indexed)." },
+            max_rows: { type: "number", description: "Максимум строк для таблиц/CSV (по умолчанию 80)." },
+            offset_chars: { type: "number", description: "Смещение в символах для PDF/DOCX/PPTX." },
+            max_chars: { type: "number", description: "Максимум символов (по умолчанию 10000)." },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "list_dir",
-        description: "Показать список файлов и папок внутри рабочей папки проекта.",
+        description: "Показать список файлов и папок внутри рабочей папки.",
         parameters: {
           type: "object",
           properties: {
@@ -94,7 +184,7 @@
       type: "function",
       function: {
         name: "find_files",
-        description: "Поиск файлов по имени или маске (например *.ts, *.pdf, config).",
+        description: "Поиск файлов по имени или маске (например *.pdf, *.docx, *.xlsx, config).",
         parameters: {
           type: "object",
           properties: {
@@ -160,6 +250,72 @@
     {
       type: "function",
       function: {
+        name: "run_script",
+        description:
+          "Сохранить и выполнить скрипт автоматизации (python, node или shell) внутри рабочей папки. Возвращает вывод и список созданных/изменённых файлов.",
+        parameters: {
+          type: "object",
+          properties: {
+            runtime: { type: "string", enum: ["python", "node", "shell"], description: "Среда выполнения: python, node или shell." },
+            filename: { type: "string", description: "Путь скрипта внутри папки (необязательно, по умолчанию _scripts/run_*.ext)." },
+            code: { type: "string", description: "Код скрипта (можно опустить, если запускаешь существующий filename)." },
+            args: { type: "array", items: { type: "string" }, description: "Аргументы командной строки (необязательно)." },
+            timeout_secs: { type: "number", description: "Таймаут в секундах (необязательно)." },
+          },
+          required: ["runtime"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "configure_harness",
+        description:
+          "Посмотреть или изменить безопасные настройки харнесса агента: навыки (добавить/удалить/вкл-выкл встроенный), личные правила агента, таймаут скриптов (30/60/120), автозапуск навыков и запоминание рабочей папки. Режим подтверждений (trust_mode) менять нельзя.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: ["get", "add_skill", "remove_skill", "toggle_builtin_skill", "set_rules", "set_prefs"],
+              description: "Действие над настройками харнесса.",
+            },
+            title: { type: "string", description: "Название навыка (для add_skill / remove_skill)." },
+            prompt: { type: "string", description: "Инструкция навыка (для add_skill)." },
+            tag: { type: "string", description: "Тег/категория навыка (необязательно)." },
+            fill_only: { type: "boolean", description: "Только подставлять в поле ввода (для add_skill)." },
+            skill_id: { type: "string", description: "ID встроенного или пользовательского навыка." },
+            enabled: { type: "boolean", description: "Включить или выключить встроенный навык." },
+            custom_instructions: { type: "string", description: "Личные правила агента (для set_rules)." },
+            auto_run_skills: { type: "boolean", description: "Запускать навыки сразу по клику (для set_prefs)." },
+            remember_workspace: { type: "boolean", description: "Запоминать рабочую папку при запуске (для set_prefs)." },
+            script_timeout_secs: { type: "number", description: "Таймаут скриптов: 30, 60 или 120 (для set_prefs)." },
+          },
+          required: ["action"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "run_command",
+        description: "Выполнить shell-команду внутри рабочей папки.",
+        parameters: {
+          type: "object",
+          properties: {
+            command: { type: "string", description: "Точная команда для запуска." },
+            timeout_secs: { type: "number", description: "Таймаут в секундах (необязательно)." },
+          },
+          required: ["command"],
+        },
+      },
+    },
+  ];
+
+  const TOOL_DEFS_GIT = [
+    {
+      type: "function",
+      function: {
         name: "git_status",
         description: "Показать статус git (git status --short --branch).",
         parameters: { type: "object", properties: {} },
@@ -184,21 +340,6 @@
         name: "git_log",
         description: "Показать последние 12 коммитов git.",
         parameters: { type: "object", properties: {} },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "run_command",
-        description: "Выполнить shell-команду внутри рабочей папки.",
-        parameters: {
-          type: "object",
-          properties: {
-            command: { type: "string", description: "Точная команда для запуска." },
-            timeout_secs: { type: "number", description: "Таймаут в секундах (необязательно)." },
-          },
-          required: ["command"],
-        },
       },
     },
   ];
@@ -229,13 +370,21 @@
     },
   };
 
-  function getToolDefs(isExtended) {
-    return isExtended ? [...TOOL_DEFS_BASE, TOOL_DEF_MULTI_EDIT] : TOOL_DEFS_BASE;
+  function getToolDefs(isExtended, isGitRepo = false) {
+    const out = [...TOOL_DEFS_BASE];
+    if (isGitRepo) out.push(...TOOL_DEFS_GIT);
+    if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
+    return out;
   }
 
-  let workspace = null; // { path, name }
+  let workspace = null; // { path, name, is_git_repo }
   let trustMode = localStorage.getItem(STORAGE_TRUST) || "ask";
   if (!TRUST_MODES.some((m) => m.id === trustMode)) trustMode = "ask";
+
+  function syncTrustModeToRust(mode) {
+    invoke("set_trust_mode", { mode }).catch(() => {});
+  }
+  syncTrustModeToRust(trustMode);
 
   let lastTurnSteps = [];
   let folderBtn = null;
@@ -243,6 +392,89 @@
   let folderChipName = null;
   let trustBtn = null;
   let trustPopover = null;
+  let skillsBtn = null;
+  let skillsPopover = null;
+  let settingsSkillsTabBtn = null;
+  let settingsSkillsPane = null;
+  let editingSkillId = null;
+  let showSkillEditor = false;
+
+  function loadAgentPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_AGENT_PREFS) || "{}");
+      const timeout = Number(raw?.scriptTimeoutSecs);
+      return {
+        rememberWorkspace: raw?.rememberWorkspace !== false,
+        scriptTimeoutSecs: [30, 60, 120].includes(timeout) ? timeout : 30,
+        customInstructions: typeof raw?.customInstructions === "string" ? raw.customInstructions : "",
+      };
+    } catch {
+      return { rememberWorkspace: true, scriptTimeoutSecs: 30, customInstructions: "" };
+    }
+  }
+
+  function saveAgentPrefs(next) {
+    try {
+      localStorage.setItem(
+        STORAGE_AGENT_PREFS,
+        JSON.stringify({
+          rememberWorkspace: next.rememberWorkspace !== false,
+          scriptTimeoutSecs: [30, 60, 120].includes(Number(next.scriptTimeoutSecs))
+            ? Number(next.scriptTimeoutSecs)
+            : 30,
+          customInstructions: String(next.customInstructions || "").slice(0, 1500),
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function createM3Toggle({ id, checked, onChange, ariaLabel }) {
+    const wrap = document.createElement("span");
+    wrap.className = "toggle-wrap";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.className = "toggle-input";
+    if (id) input.id = id;
+    if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
+    input.checked = Boolean(checked);
+    input.addEventListener("change", () => onChange(input.checked));
+
+    const track = document.createElement("span");
+    track.className = "toggle-track";
+    track.setAttribute("aria-hidden", "true");
+    track.innerHTML =
+      `<span class="toggle-thumb">` +
+      `<svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<polyline points="20 6 9 17 4 12"/></svg>` +
+      `</span>`;
+
+    wrap.append(input, track);
+    return wrap;
+  }
+
+  function createM3SwitchCard({ id, label, sub, checked, onChange }) {
+    const card = document.createElement("label");
+    card.className = "switch-card";
+    if (id) card.htmlFor = id;
+
+    const meta = document.createElement("span");
+    meta.className = "switch-meta";
+    const lbl = document.createElement("span");
+    lbl.className = "switch-label";
+    lbl.textContent = label;
+    meta.appendChild(lbl);
+    if (sub) {
+      const subEl = document.createElement("span");
+      subEl.className = "switch-sub";
+      subEl.textContent = sub;
+      meta.appendChild(subEl);
+    }
+
+    card.append(meta, createM3Toggle({ id, checked, onChange, ariaLabel: label }));
+    return card;
+  }
   let headerAgentBadge = null;
   let headerAgentFolder = null;
   let defaultPromptPlaceholder = "";
@@ -346,7 +578,7 @@
           : step.kind === "edit"
           ? "Изменено"
           : step.kind === "cmd"
-          ? "Команда"
+          ? "Выполнено"
           : "Ошибка";
 
       const head = document.createElement("div");
@@ -394,16 +626,80 @@
     }
 
     details.append(summary, list);
+
+    // Quick-open chips for created/updated files (visible even when steps are collapsed)
+    const openable = [];
+    const seen = new Set();
+    for (const step of steps) {
+      if (Array.isArray(step.openableFiles)) {
+        for (const p of step.openableFiles) {
+          const clean = String(p || "").trim();
+          if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            openable.push(clean);
+          }
+        }
+      }
+    }
+    if (openable.length > 0) {
+      const bar = document.createElement("div");
+      bar.className = "agent-files-bar";
+      for (const filePath of openable.slice(0, 8)) {
+        const chip = document.createElement("span");
+        chip.className = "agent-file-chip";
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "agent-file-chip-open";
+        openBtn.title = `Открыть ${filePath}`;
+        openBtn.innerHTML =
+          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>` +
+          `<span class="agent-file-chip-name">${escHtml(filePath)}</span>`;
+        openBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          invoke("open_in_os", { path: filePath, reveal: false }).catch(() => {});
+        });
+
+        const revealBtn = document.createElement("button");
+        revealBtn.type = "button";
+        revealBtn.className = "agent-file-chip-reveal";
+        revealBtn.title = "Показать в папке";
+        revealBtn.setAttribute("aria-label", `Показать ${filePath} в папке`);
+        revealBtn.innerHTML =
+          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+        revealBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          invoke("open_in_os", { path: filePath, reveal: true }).catch(() => {});
+        });
+
+        chip.append(openBtn, revealBtn);
+        bar.appendChild(chip);
+      }
+      details.appendChild(bar);
+    }
+
     return details;
   }
 
-  function showApprovalDialog({ title, subtitle, previewHtml, isDiff, signal }) {
+  function showApprovalDialog({
+    title,
+    subtitle,
+    riskLabel = "Файл",
+    riskLevel = "normal",
+    previewHtml,
+    isDiff = false,
+    expandDetails = false,
+    detailsLabel = "детали",
+    signal,
+  }) {
     return new Promise((resolve) => {
       if (activeConfirmCleanup) {
         try {
           activeConfirmCleanup(false);
         } catch {
-          // ignore superseded overlay cleanup errors
+          // ignore superseded dock cleanup errors
         }
         activeConfirmCleanup = null;
       }
@@ -412,29 +708,65 @@
         return;
       }
 
-      const overlay = document.createElement("div");
-      overlay.className = "agent-confirm-overlay";
-      overlay.setAttribute("role", "dialog");
-      overlay.setAttribute("aria-modal", "true");
+      const dock = document.createElement("div");
+      dock.className = "agent-confirm-dock";
+      dock.dataset.risk = riskLevel;
+      dock.setAttribute("role", "dialog");
+      dock.setAttribute("aria-label", title);
 
-      const card = document.createElement("div");
-      card.className = "agent-confirm-card";
+      const head = document.createElement("div");
+      head.className = "agent-confirm-head";
+
+      const risk = document.createElement("span");
+      risk.className = "agent-confirm-risk";
+      risk.textContent = riskLabel;
+
+      const meta = document.createElement("div");
+      meta.className = "agent-confirm-meta";
 
       const h = document.createElement("h3");
       h.className = "agent-confirm-title";
       h.textContent = title;
 
-      const sub = document.createElement("p");
-      sub.className = "agent-confirm-sub";
-      sub.textContent = subtitle;
+      meta.appendChild(h);
+      if (subtitle) {
+        const sub = document.createElement("p");
+        sub.className = "agent-confirm-sub";
+        sub.textContent = subtitle;
+        meta.appendChild(sub);
+      }
+      head.append(risk, meta);
+      dock.appendChild(head);
 
-      const pre = document.createElement("div");
-      pre.className = "agent-confirm-preview";
-      if (isDiff) pre.innerHTML = formatDiffHtml(previewHtml);
-      else pre.textContent = previewHtml;
+      if (previewHtml) {
+        const detailsEl = document.createElement("details");
+        detailsEl.className = "agent-confirm-details";
+        if (expandDetails) detailsEl.open = true;
+
+        const sum = document.createElement("summary");
+        sum.textContent = expandDetails ? `Скрыть ${detailsLabel}` : `Показать ${detailsLabel}`;
+        detailsEl.addEventListener("toggle", () => {
+          sum.textContent = detailsEl.open ? `Скрыть ${detailsLabel}` : `Показать ${detailsLabel}`;
+        });
+
+        const pre = document.createElement("div");
+        pre.className = "agent-confirm-preview";
+        if (isDiff) pre.innerHTML = formatDiffHtml(previewHtml);
+        else pre.textContent = previewHtml;
+
+        detailsEl.append(sum, pre);
+        dock.appendChild(detailsEl);
+      }
 
       const actions = document.createElement("div");
       actions.className = "agent-confirm-actions";
+
+      const hint = document.createElement("span");
+      hint.className = "agent-confirm-hint";
+      hint.textContent = "Esc — отклонить";
+
+      const btns = document.createElement("div");
+      btns.className = "agent-confirm-btns";
 
       const denyBtn = document.createElement("button");
       denyBtn.type = "button";
@@ -455,7 +787,7 @@
         settled = true;
         document.removeEventListener("keydown", onKey);
         if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-        overlay.remove();
+        dock.remove();
         if (activeConfirmCleanup === cancelFn) activeConfirmCleanup = null;
         resolve(ok);
       };
@@ -472,35 +804,57 @@
 
       denyBtn.addEventListener("click", () => finish(false));
       allowBtn.addEventListener("click", () => finish(true));
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) finish(false);
-      });
       document.addEventListener("keydown", onKey);
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
 
-      actions.append(denyBtn, allowBtn);
-      card.append(h, sub, pre, actions);
-      overlay.appendChild(card);
-      document.body.appendChild(overlay);
+      btns.append(denyBtn, allowBtn);
+      actions.append(hint, btns);
+      dock.appendChild(actions);
+
+      const composerBox = document.getElementById("composerBox");
+      if (composerBox && composerBox.parentElement) {
+        composerBox.parentElement.insertBefore(dock, composerBox);
+      } else {
+        document.body.appendChild(dock);
+      }
       if (signal?.aborted) finish(false);
       else allowBtn.focus();
     });
   }
 
+  async function requestActionApproval(action, needsApproval, dialogOpts) {
+    if (!needsApproval) {
+      return { approved: true, token: null };
+    }
+    const approved = await showApprovalDialog(dialogOpts);
+    if (!approved) {
+      return { approved: false, token: null };
+    }
+    const token = await invoke("grant_action_approval", { action });
+    return { approved: true, token };
+  }
+
   function buildAgentSystemPrompt(baseSystem, ws, isExtended = false) {
+    const isGit = Boolean(ws?.is_git_repo);
     const toolLines = [
-      "- list_dir({ path? }) — посмотреть файлы и папки",
+      "- inspect_folder({ path?, max_depth? }) — быстрый обзор папки за 1 шаг (дерево, типы файлов, недавно изменённые). Всегда начинай знакомство с папкой с него!",
+      "- read_document({ path, sheet?, start_row?, max_rows?, offset_chars?, max_chars? }) — прочитать PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV/TSV",
+      "- list_dir({ path? }) — список файлов в конкретной подпапке",
       "- read_file({ path, start_line?, end_line? }) — прочитать текстовый файл UTF-8",
-      "- search_text({ query, path?, max_results? }) — быстрый поиск текста по проекту",
-      "- find_files({ pattern, path?, max_results? }) — поиск файлов по имени или маске (*.pdf, *.ts)",
-      "- edit_file({ path, target?, replacement?, content?, replace_all? }) — точечно изменить или создать файл (по умолчанию заменяется одно вхождение, для всех — replace_all: true)",
+      "- search_text({ query, path?, max_results? }) — быстрый поиск текста по файлам",
+      "- find_files({ pattern, path?, max_results? }) — поиск файлов по имени или маске (*.pdf, *.docx, *.xlsx)",
+      "- edit_file({ path, target?, replacement?, content?, replace_all? }) — изменить или создать файл",
       ...(isExtended
         ? ["- multi_edit({ path, edits: [{ target, replacement }] }) — атомарно применить несколько замен в файле"]
         : []),
       "- move_file({ from, to }) — переместить или переименовать файл/папку",
       "- delete_file({ path }) — удалить файл (с возможностью отката)",
-      "- git_status() / git_diff({ full? }) / git_log() — проверка состояния git",
-      `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"}; команда выполняется с правами пользователя, не в песочнице)`,
+      ...(isGit
+        ? ["- git_status() / git_diff({ full? }) / git_log() — проверка состояния git"]
+        : []),
+      `- run_script({ runtime: "python"|"node"|"shell", filename?, code?, args?, timeout_secs? }) — сохранить и выполнить скрипт автоматизации; возвращает вывод и список созданных/изменённых файлов`,
+      `- configure_harness({ action: "get"|"add_skill"|"remove_skill"|"toggle_builtin_skill"|"set_rules"|"set_prefs", ... }) — посмотреть или обновить настройки харнесса (личные правила, свои навыки, встроенные навыки, таймаут скриптов, автозапуск навыков, запоминание папки; уровень доверия менять нельзя)`,
+      `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"})`,
     ];
     const agentBlock = [
       `## Режим автономного агента (рабочая папка: ${ws.name})`,
@@ -509,20 +863,22 @@
       "Инструменты:",
       ...toolLines,
       "Правила поведения агента:",
-      "- Сначала используй быстрые search_text / find_files / git_status вместо громоздких shell-команд.",
-      "- Действуй сам и сразу: на просьбы вроде «поищи документы», «сделай отчёт», «найди баг», «разбери проект» сразу вызывай инструменты (не задавай уточняющих вопросов, пока не посмотрел содержимое папки!).",
-      "- Не переспрашивай про формат, тему, объём или «где искать» — выбирай разумный дефолт сам (короткая структура, факты по файлам, выводы; минимальная правка + проверка).",
+      "- Чтобы понять содержимое папки, сначала вызови inspect_folder (экономит шаги и лимиты).",
+      "- Для PDF, DOCX, PPTX, XLSX/ODS и CSV используй read_document, а не read_file и не shell-команды.",
+      "- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть.",
+      "- Действуй сам и сразу: на просьбы вроде «разбери папку», «поищи документы», «сделай отчёт», «собери таблицу» сразу вызывай инструменты (не задавай лишних вопросов до изучения папки!).",
+      "- Не переспрашивай про формат, структуру или объём — выбирай разумный дефолт сам.",
       "- Уточняй максимум 1 короткий вопрос, только если без ответа реально нельзя продолжить.",
-      "- Для бинарных файлов (.docx/.pdf/.xlsx/.odt) не останавливайся на ошибке UTF-8 в read_file: попробуй run_command (pdftotext, python3, unzip -p) либо честно перечисли, какие файлы нашёл и какие не прочитались.",
-      "- Сначала читай файл перед правкой; меняй минимально через target + replacement; после правок по возможности прогоняй проверку (тесты/типы/линтер).",
-      "- Не выдумывай факты или содержимое непрочитанных файлов.",
+      "- Сначала читай файл перед правкой; не выдумывай содержимое непрочитанных файлов.",
       "- Если пользователь отклонил действие — не повторяй его слепо, предложи альтернативу.",
       "- Если нативные tool_calls недоступны, выводи ТОЛЬКО тег <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call> без лишнего текста.",
       "- Запрещено использовать DeepSeek DSML (<｜DSML｜calls>, <｜DSML｜invoke>) или <function_calls> — используй только JSON внутри <tool_call>...</tool_call>.",
       "- Предпочитай относительные пути внутри рабочей папки.",
-      "- Отвечай кратко, структурно и на языке пользователя.",
+      "- Отвечай кратко, структурно и понятным языком без лишнего жаргона.",
     ].join("\n");
-    return [agentBlock, baseSystem].filter(Boolean).join("\n\n");
+    const customInstr = loadAgentPrefs().customInstructions.trim();
+    const customBlock = customInstr ? `## Личные правила пользователя для агента\n${customInstr}` : "";
+    return [agentBlock, customBlock, baseSystem].filter(Boolean).join("\n\n");
   }
 
   function decodeXmlEntities(str) {
@@ -889,6 +1245,61 @@
     const maxTimeoutSecs = isExtended ? CMD_TIMEOUT_EXTENDED : CMD_TIMEOUT_STANDARD;
     try {
       if (signal?.aborted) throw createAbortError();
+      if (name === "inspect_folder") {
+        const rel = typeof args?.path === "string" ? args.path : "";
+        const maxDepth = parsePositiveLine(args?.max_depth);
+        setLiveStepStatus(`Изучаю папку: ${rel || workspace?.name || "."}`);
+        const res = await invoke("inspect_folder", {
+          path: rel || null,
+          maxDepth,
+        });
+        const extSummary = (res.by_extension || [])
+          .slice(0, 6)
+          .map((x) => `${x.ext}: ${x.count}`)
+          .join(", ");
+        const detail = [
+          `Файлов: ${res.total_files}, папок: ${res.total_dirs}`,
+          extSummary ? `Типы: ${extSummary}` : "",
+          (res.tree || []).slice(0, 35).join("\n"),
+        ]
+          .filter(Boolean)
+          .join("\n");
+        steps.push({
+          kind: "read",
+          desc: "Обзор папки",
+          target: rel || workspace?.name || ".",
+          detail: detail || "(пустая папка)",
+        });
+        return JSON.stringify(res);
+      }
+
+      if (name === "read_document") {
+        const filePath = String(args?.path || "").trim();
+        setLiveStepStatus(`Читаю документ: ${filePath}`);
+        const res = await invoke("read_document", {
+          path: filePath,
+          sheet: typeof args?.sheet === "string" ? args.sheet : null,
+          startRow: parsePositiveLine(args?.start_row),
+          maxRows: parsePositiveLine(args?.max_rows),
+          offsetChars: Number.isFinite(Number(args?.offset_chars)) && Number(args?.offset_chars) >= 0
+            ? Math.trunc(Number(args.offset_chars))
+            : null,
+          maxChars: parsePositiveLine(args?.max_chars),
+        });
+        const infoParts = [String(res.format || "").toUpperCase()];
+        if (res.active_sheet) infoParts.push(`лист «${res.active_sheet}»`);
+        if (res.total_rows != null) infoParts.push(`${res.total_rows} строк`);
+        else infoParts.push(`${res.total_chars} симв.`);
+        if (res.truncated) infoParts.push("обрезано");
+        steps.push({
+          kind: "read",
+          desc: "Документ",
+          target: res.path,
+          detail: infoParts.join(" · ") + (res.note ? `\n${res.note}` : ""),
+        });
+        return JSON.stringify(res);
+      }
+
       if (name === "list_dir") {
         const rel = typeof args?.path === "string" ? args.path : "";
         setLiveStepStatus(`Смотрю файлы: ${rel || workspace?.name || "."}`);
@@ -939,6 +1350,10 @@
 
       if (name === "read_file") {
         const filePath = String(args?.path || "").trim();
+        // Auto-route office documents to read_document to save rounds
+        if (OFFICE_DOC_EXT_RE.test(filePath)) {
+          return await executeTool("read_document", { path: filePath }, steps, signal, opts);
+        }
         setLiveStepStatus(`Читаю файл: ${filePath}`);
         const res = await invoke("read_file", {
           path: filePath,
@@ -961,24 +1376,31 @@
         const content = typeof args?.content === "string" ? args.content : null;
         const replaceAll = parseBoolArg(args?.replace_all);
 
+        let approvalToken = null;
         if (trustMode === "ask") {
-          setLiveStepStatus(`Жду подтверждения правки: ${filePath}`);
+          setLiveStepStatus(`Жду подтверждения: ${filePath}`);
+          const isCreateOrOverwrite = target === null;
           const previewText =
             target !== null
               ? buildEditPreviewDiff(target, replacement ?? "")
               : String(content ?? "").slice(0, 4000);
-          const approved = await showApprovalDialog({
-            title: "Разрешить изменение файла?",
-            subtitle: filePath,
+          const gate = await requestActionApproval("edit_file", true, {
+            title: isCreateOrOverwrite ? `Создать или обновить «${filePath}»?` : `Изменить файл «${filePath}»?`,
+            subtitle: `Папка: ${workspace?.name || ""}`,
+            riskLabel: isCreateOrOverwrite ? "Запись" : "Правка",
+            riskLevel: "normal",
             previewHtml: previewText,
             isDiff: target !== null,
+            expandDetails: false,
+            detailsLabel: target !== null ? "изменения" : "содержимое",
             signal,
           });
-          if (!approved) {
+          if (!gate.approved) {
             if (signal?.aborted) throw createAbortError();
             steps.push({ kind: "error", desc: "Правка отклонена", target: filePath, detail: "Отклонено пользователем" });
             return JSON.stringify({ error: "Пользователь отклонил изменение файла." });
           }
+          approvalToken = gate.token;
         }
 
         setLiveStepStatus(`Изменяю файл: ${filePath}`);
@@ -988,6 +1410,7 @@
           replacement,
           content,
           replaceAll,
+          approvalToken,
         });
         steps.push({
           kind: "edit",
@@ -996,6 +1419,7 @@
           detail: res.diff,
           isDiff: true,
           snapshotId: res.snapshot_id || null,
+          openableFiles: [res.path],
         });
         return JSON.stringify({
           ok: true,
@@ -1011,26 +1435,32 @@
         }
         const filePath = String(args?.path || "").trim();
         const edits = Array.isArray(args?.edits) ? args.edits : [];
+        let approvalToken = null;
         if (trustMode === "ask") {
           setLiveStepStatus(`Жду подтверждения правок: ${filePath}`);
           const previewText = edits
             .map((ed, i) => `#${i + 1}\n${buildEditPreviewDiff(ed?.target ?? "", ed?.replacement ?? "")}`)
             .join("\n\n");
-          const approved = await showApprovalDialog({
-            title: `Разрешить ${edits.length} правок в файле?`,
-            subtitle: filePath,
+          const gate = await requestActionApproval("multi_edit", true, {
+            title: `Внести ${edits.length} правок в «${filePath}»?`,
+            subtitle: `Папка: ${workspace?.name || ""}`,
+            riskLabel: "Правки",
+            riskLevel: "normal",
             previewHtml: previewText,
             isDiff: true,
+            expandDetails: false,
+            detailsLabel: "изменения",
             signal,
           });
-          if (!approved) {
+          if (!gate.approved) {
             if (signal?.aborted) throw createAbortError();
             steps.push({ kind: "error", desc: "Правки отклонены", target: filePath, detail: "Отклонено пользователем" });
             return JSON.stringify({ error: "Пользователь отклонил изменения." });
           }
+          approvalToken = gate.token;
         }
         setLiveStepStatus(`Пакетная правка: ${filePath}`);
-        const res = await invoke("multi_edit", { path: filePath, edits });
+        const res = await invoke("multi_edit", { path: filePath, edits, approvalToken });
         steps.push({
           kind: "edit",
           desc: `Правки (${edits.length})`,
@@ -1038,6 +1468,7 @@
           detail: res.diff,
           isDiff: true,
           snapshotId: res.snapshot_id || null,
+          openableFiles: [res.path],
         });
         return JSON.stringify({ ok: true, path: res.path, replacements: res.replacements });
       }
@@ -1045,52 +1476,63 @@
       if (name === "move_file") {
         const from = String(args?.from || "").trim();
         const to = String(args?.to || "").trim();
+        let approvalToken = null;
         if (trustMode === "ask") {
           setLiveStepStatus(`Жду подтверждения: ${from} → ${to}`);
-          const approved = await showApprovalDialog({
-            title: "Разрешить перемещение?",
-            subtitle: workspace?.name || "",
+          const gate = await requestActionApproval("move_file", true, {
+            title: `Переместить «${from}» → «${to}»?`,
+            subtitle: `Рабочая папка: ${workspace?.name || ""}`,
+            riskLabel: "Перемещение",
+            riskLevel: "normal",
             previewHtml: `${from}\n→ ${to}`,
             isDiff: false,
+            expandDetails: false,
             signal,
           });
-          if (!approved) {
+          if (!gate.approved) {
             if (signal?.aborted) throw createAbortError();
             steps.push({ kind: "error", desc: "Отклонено", target: `${from} → ${to}`, detail: "Отклонено пользователем" });
             return JSON.stringify({ error: "Пользователь отклонил перемещение." });
           }
+          approvalToken = gate.token;
         }
         setLiveStepStatus(`Перемещаю: ${from}`);
-        const res = await invoke("move_file", { from, to });
+        const res = await invoke("move_file", { from, to, approvalToken });
         steps.push({
           kind: "edit",
           desc: "Перемещён",
           target: `${res.path} → ${res.to}`,
           detail: "",
           snapshotId: res.snapshot_id || null,
+          openableFiles: res.to ? [res.to] : [],
         });
         return JSON.stringify({ ok: true, path: res.path, to: res.to });
       }
 
       if (name === "delete_file") {
         const filePath = String(args?.path || "").trim();
+        let approvalToken = null;
         if (trustMode !== "auto_all") {
           setLiveStepStatus(`Жду подтверждения удаления: ${filePath}`);
-          const approved = await showApprovalDialog({
-            title: "Разрешить удаление файла?",
-            subtitle: filePath,
-            previewHtml: `Будет удалён файл: ${filePath}\n(можно будет откатить кнопкой «Откатить»)`,
+          const gate = await requestActionApproval("delete_file", true, {
+            title: `Удалить файл «${filePath}»?`,
+            subtitle: "После удаления файл можно вернуть кнопкой «Откатить»",
+            riskLabel: "Удаление",
+            riskLevel: "high",
+            previewHtml: `Будет удалён файл: ${filePath}`,
             isDiff: false,
+            expandDetails: false,
             signal,
           });
-          if (!approved) {
+          if (!gate.approved) {
             if (signal?.aborted) throw createAbortError();
             steps.push({ kind: "error", desc: "Удаление отклонено", target: filePath, detail: "Отклонено пользователем" });
             return JSON.stringify({ error: "Пользователь отклонил удаление." });
           }
+          approvalToken = gate.token;
         }
         setLiveStepStatus(`Удаляю: ${filePath}`);
-        const res = await invoke("delete_file", { path: filePath });
+        const res = await invoke("delete_file", { path: filePath, approvalToken });
         steps.push({
           kind: "edit",
           desc: "Удалён",
@@ -1102,6 +1544,9 @@
       }
 
       if (name === "git_status" || name === "git_diff" || name === "git_log") {
+        if (!workspace?.is_git_repo) {
+          return JSON.stringify({ error: "Текущая папка не является git-репозиторием." });
+        }
         const action = name.slice(4);
         const full = name === "git_diff" && parseBoolArg(args?.full);
         setLiveStepStatus(`git ${action}`);
@@ -1116,30 +1561,288 @@
         return JSON.stringify(res);
       }
 
+      if (name === "run_script") {
+        const runtime = String(args?.runtime || "python").trim().toLowerCase();
+        const filename = typeof args?.filename === "string" && args.filename.trim() ? args.filename.trim() : null;
+        const code = typeof args?.code === "string" ? args.code : null;
+        const scriptArgs = Array.isArray(args?.args) ? args.args.map((x) => String(x)) : null;
+        const prefTimeout = Math.min(maxTimeoutSecs, loadAgentPrefs().scriptTimeoutSecs || maxTimeoutSecs);
+        const reqTimeout = Number(args?.timeout_secs);
+        const timeoutSecs = Number.isFinite(reqTimeout) && reqTimeout > 0
+          ? Math.min(maxTimeoutSecs, Math.max(5, Math.round(reqTimeout)))
+          : prefTimeout;
+        const rtLabel = runtime === "python" ? "Python" : runtime === "node" ? "Node.js" : "Shell";
+
+        let approvalToken = null;
+        if (trustMode !== "auto_all") {
+          setLiveStepStatus(`Жду подтверждения скрипта (${rtLabel})`);
+          const preview = code
+            ? `${filename ? `# ${filename}\n` : ""}${code.slice(0, 4000)}`
+            : `Запуск файла: ${filename || "(не указан)"}`;
+          const gate = await requestActionApproval("run_script", true, {
+            title: `Запустить ${rtLabel}-скрипт${filename ? ` «${filename}»` : ""}?`,
+            subtitle: `Папка: ${workspace?.name || ""} · таймаут ${timeoutSecs} сек · выполнится с правами пользователя`,
+            riskLabel: "Скрипт",
+            riskLevel: "exec",
+            previewHtml: preview,
+            isDiff: false,
+            expandDetails: true,
+            detailsLabel: "код скрипта",
+            signal,
+          });
+          if (!gate.approved) {
+            if (signal?.aborted) throw createAbortError();
+            steps.push({ kind: "error", desc: "Скрипт отклонён", target: filename || rtLabel, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил запуск скрипта." });
+          }
+          approvalToken = gate.token;
+        }
+
+        setLiveStepStatus(`Запускаю ${rtLabel}-скрипт…`);
+        const res = await invoke("run_script", {
+          runtime,
+          filename,
+          code,
+          args: scriptArgs,
+          timeoutSecs,
+          approvalToken,
+        });
+        const meta = res.timed_out
+          ? "Остановлено по таймауту"
+          : res.exit_code === 0
+          ? "Готово"
+          : `Ошибка (код ${res.exit_code ?? "?"})`;
+        const touched = [...(res.created_files || []), ...(res.modified_files || [])];
+        const filesNote = touched.length > 0 ? `\nСоздано/изменено: ${touched.join(", ")}` : "";
+        steps.push({
+          kind: res.timed_out || (res.exit_code && res.exit_code !== 0) ? "error" : "cmd",
+          desc: `Скрипт (${rtLabel})`,
+          target: res.script_path,
+          detail: `${meta}${filesNote}\n${res.output || "(без вывода)"}`,
+          snapshotId: res.snapshot_id || null,
+          openableFiles: touched,
+        });
+        return JSON.stringify(res);
+      }
+
+      if (name === "configure_harness") {
+        const action = String(args?.action || "get").trim().toLowerCase();
+        if (action === "get") {
+          const ap = loadAgentPrefs();
+          const sp = loadSkillPrefs();
+          const custom = loadCustomSkills();
+          const disabled = new Set(sp.disabledBuiltins);
+          const snapshot = {
+            trust_mode: trustMode,
+            auto_run_skills: sp.autoRun,
+            remember_workspace: ap.rememberWorkspace,
+            script_timeout_secs: ap.scriptTimeoutSecs,
+            custom_instructions: ap.customInstructions,
+            custom_skills: custom,
+            builtin_skills: BUILTIN_SKILLS.map((s) => ({
+              id: s.id,
+              title: s.title,
+              tag: s.tag,
+              enabled: !disabled.has(s.id),
+            })),
+          };
+          steps.push({
+            kind: "read",
+            desc: "Настройки агента",
+            target: "Параметры харнесса",
+            detail: `Режим: ${trustMode} · Таймаут: ${ap.scriptTimeoutSecs}с · Своих навыков: ${custom.length}`,
+          });
+          return JSON.stringify(snapshot);
+        }
+
+        const confirmChange = async (title, detailText) => {
+          if (trustMode !== "ask") return true;
+          setLiveStepStatus("Жду подтверждения настройки…");
+          const ok = await showApprovalDialog({
+            title,
+            subtitle: "Настройки агента (вкладка «Настройки → Агент»)",
+            riskLabel: "Настройка",
+            riskLevel: "normal",
+            previewHtml: detailText,
+            isDiff: false,
+            expandDetails: true,
+            detailsLabel: "подробности",
+            signal,
+          });
+          if (!ok && signal?.aborted) throw createAbortError();
+          return ok;
+        };
+
+        const refreshUiIfOpen = () => {
+          if (settingsSkillsPane && !settingsSkillsPane.hidden) renderSettingsSkillsTab();
+        };
+
+        if (action === "add_skill") {
+          const title = String(args?.title || "").trim().slice(0, 60);
+          const prompt = String(args?.prompt || "").trim();
+          const tag = typeof args?.tag === "string" ? args.tag.trim().slice(0, 24) : "";
+          const fillOnly = parseBoolArg(args?.fill_only);
+          if (!title || !prompt) {
+            return JSON.stringify({ error: "Для add_skill нужны непустые title и prompt." });
+          }
+          const ok = await confirmChange(
+            `Добавить навык «${title}»?`,
+            `${tag ? `Тег: ${tag}\n` : ""}${fillOnly ? "Режим: только подставлять в поле ввода\n" : ""}${prompt}`
+          );
+          if (!ok) {
+            steps.push({ kind: "error", desc: "Настройка отклонена", target: title, detail: "Отклонено пользователем" });
+            return JSON.stringify({ error: "Пользователь отклонил добавление навыка." });
+          }
+          const skill = { id: `u_${Date.now()}`, title, tag, prompt, fillOnly };
+          saveCustomSkills([skill, ...loadCustomSkills()]);
+          refreshUiIfOpen();
+          steps.push({ kind: "edit", desc: "Добавлен навык", target: title, detail: prompt });
+          return JSON.stringify({ ok: true, skill });
+        }
+
+        if (action === "remove_skill") {
+          const id = String(args?.skill_id || "").trim();
+          const title = String(args?.title || "").trim().toLowerCase();
+          const list = loadCustomSkills();
+          const found = list.find((s) => (id && s.id === id) || (title && s.title.toLowerCase() === title));
+          if (!found) {
+            return JSON.stringify({ error: "Навык не найден среди пользовательских навыков." });
+          }
+          const ok = await confirmChange(`Удалить навык «${found.title}»?`, found.prompt);
+          if (!ok) {
+            return JSON.stringify({ error: "Пользователь отклонил удаление навыка." });
+          }
+          saveCustomSkills(list.filter((s) => s.id !== found.id));
+          refreshUiIfOpen();
+          steps.push({ kind: "edit", desc: "Удалён навык", target: found.title, detail: "" });
+          return JSON.stringify({ ok: true, removed: found.title });
+        }
+
+        if (action === "toggle_builtin_skill") {
+          const id = String(args?.skill_id || "").trim();
+          const title = String(args?.title || "").trim().toLowerCase();
+          const targetSkill = BUILTIN_SKILLS.find(
+            (s) => (id && s.id === id) || (title && s.title.toLowerCase() === title)
+          );
+          if (!targetSkill) {
+            return JSON.stringify({
+              error: `Встроенный навык не найден. Доступны: ${BUILTIN_SKILLS.map((s) => s.id).join(", ")}`,
+            });
+          }
+          const enabled = parseBoolArg(args?.enabled);
+          const ok = await confirmChange(
+            `${enabled ? "Включить" : "Скрыть"} встроенный навык «${targetSkill.title}»?`,
+            targetSkill.prompt
+          );
+          if (!ok) {
+            return JSON.stringify({ error: "Пользователь отклонил изменение навыка." });
+          }
+          const sp = loadSkillPrefs();
+          const set = new Set(sp.disabledBuiltins);
+          if (enabled) set.delete(targetSkill.id);
+          else set.add(targetSkill.id);
+          saveSkillPrefs({ ...sp, disabledBuiltins: Array.from(set) });
+          refreshUiIfOpen();
+          steps.push({
+            kind: "edit",
+            desc: enabled ? "Включён навык" : "Скрыт навык",
+            target: targetSkill.title,
+            detail: "",
+          });
+          return JSON.stringify({ ok: true, skill_id: targetSkill.id, enabled });
+        }
+
+        if (action === "set_rules") {
+          const rulesText = String(args?.custom_instructions ?? "").trim().slice(0, 1500);
+          const ok = await confirmChange(
+            "Обновить личные правила для агента?",
+            rulesText || "(очистить правила)"
+          );
+          if (!ok) {
+            return JSON.stringify({ error: "Пользователь отклонил обновление правил." });
+          }
+          saveAgentPrefs({ ...loadAgentPrefs(), customInstructions: rulesText });
+          refreshUiIfOpen();
+          steps.push({
+            kind: "edit",
+            desc: "Личные правила",
+            target: "Обновлены",
+            detail: rulesText || "(очищено)",
+          });
+          return JSON.stringify({ ok: true, custom_instructions: rulesText });
+        }
+
+        if (action === "set_prefs") {
+          const curA = loadAgentPrefs();
+          const curS = loadSkillPrefs();
+          const changes = [];
+          const nextA = { ...curA };
+          const nextS = { ...curS };
+          if (args?.auto_run_skills !== undefined) {
+            nextS.autoRun = parseBoolArg(args.auto_run_skills);
+            changes.push(`Автозапуск навыков: ${nextS.autoRun ? "вкл" : "выкл"}`);
+          }
+          if (args?.remember_workspace !== undefined) {
+            nextA.rememberWorkspace = parseBoolArg(args.remember_workspace);
+            changes.push(`Запоминать рабочую папку: ${nextA.rememberWorkspace ? "вкл" : "выкл"}`);
+          }
+          if (args?.script_timeout_secs !== undefined) {
+            const rawT = Number(args.script_timeout_secs);
+            const snapped = rawT >= 90 ? 120 : rawT >= 45 ? 60 : 30;
+            nextA.scriptTimeoutSecs = snapped;
+            changes.push(`Таймаут скриптов: ${snapped} сек`);
+          }
+          if (changes.length === 0) {
+            return JSON.stringify({ error: "Не указано ни одного параметра для set_prefs." });
+          }
+          const ok = await confirmChange("Изменить настройки агента?", changes.join("\n"));
+          if (!ok) {
+            return JSON.stringify({ error: "Пользователь отклонил изменение настроек." });
+          }
+          saveAgentPrefs(nextA);
+          saveSkillPrefs(nextS);
+          if (!nextA.rememberWorkspace) localStorage.removeItem(STORAGE_WORKSPACE);
+          else if (workspace) localStorage.setItem(STORAGE_WORKSPACE, JSON.stringify(workspace));
+          refreshUiIfOpen();
+          steps.push({ kind: "edit", desc: "Настройки агента", target: "Обновлены", detail: changes.join(" · ") });
+          return JSON.stringify({ ok: true, applied: changes });
+        }
+
+        return JSON.stringify({
+          error: "Неизвестное действие configure_harness (доступны: get, add_skill, remove_skill, toggle_builtin_skill, set_rules, set_prefs).",
+        });
+      }
+
       if (name === "run_command") {
         const command = String(args?.command || "").trim();
         const reqTimeout = Number(args?.timeout_secs);
         const timeoutSecs = Number.isFinite(reqTimeout) && reqTimeout > 0
           ? Math.min(maxTimeoutSecs, Math.max(5, Math.round(reqTimeout)))
           : maxTimeoutSecs;
+        let approvalToken = null;
         if (trustMode !== "auto_all") {
           setLiveStepStatus(`Жду подтверждения: ${command}`);
-          const approved = await showApprovalDialog({
-            title: "Разрешить запуск команды?",
-            subtitle: `${workspace?.path || ""} · таймаут ${timeoutSecs} сек · команда выполнится с правами пользователя в этой папке`,
+          const gate = await requestActionApproval("run_command", true, {
+            title: "Выполнить команду в папке?",
+            subtitle: `${workspace?.name || ""} · таймаут ${timeoutSecs} сек · выполнится с правами пользователя`,
+            riskLabel: "Команда",
+            riskLevel: "exec",
             previewHtml: command,
             isDiff: false,
+            expandDetails: true,
+            detailsLabel: "команду",
             signal,
           });
-          if (!approved) {
+          if (!gate.approved) {
             if (signal?.aborted) throw createAbortError();
             steps.push({ kind: "error", desc: "Команда отклонена", target: command, detail: "Отклонено пользователем" });
             return JSON.stringify({ error: "Пользователь отклонил выполнение команды." });
           }
+          approvalToken = gate.token;
         }
 
         setLiveStepStatus(`Выполняю: ${command}`);
-        const res = await invoke("run_command", { command, timeoutSecs });
+        const res = await invoke("run_command", { command, timeoutSecs, approvalToken });
         const meta = res.timed_out
           ? "таймаут"
           : `код ${res.exit_code ?? "?"}`;
@@ -1458,8 +2161,11 @@
     }
 
     let isExtended = !isBuiltinProvider || isSyncedTg || lastServerExtended;
+    const userAgentRules = loadAgentPrefs().customInstructions.trim();
     let systemPrompt = isBuiltinProvider
-      ? String(settings.systemPrompt || "").trim()
+      ? [String(settings.systemPrompt || "").trim(), userAgentRules ? `## Личные правила пользователя для агента\n${userAgentRules}` : ""]
+          .filter(Boolean)
+          .join("\n\n")
       : buildAgentSystemPrompt(String(settings.systemPrompt || "").trim(), workspace, isExtended);
     try {
       const rules = await invoke("read_project_rules");
@@ -1509,6 +2215,7 @@
       if (usesWebApi) {
         body.desktopAgent = true;
         body.workspaceName = workspace?.name || "";
+        body.isGitRepo = Boolean(workspace?.is_git_repo);
         if (hasTextFiles) body.hasTextFiles = true;
       }
       if (usesWebApi && settings.activeProjectId) {
@@ -1528,7 +2235,7 @@
       if (includeTools) {
         const tools = [];
         if (searchInfo.useOpenRouterWebTool) tools.push({ type: "openrouter:web_search" });
-        if (supportsNativeTools) tools.push(...getToolDefs(isExtended));
+        if (supportsNativeTools) tools.push(...getToolDefs(isExtended, Boolean(workspace?.is_git_repo)));
         if (tools.length > 0) body.tools = tools;
       }
       return body;
@@ -2036,7 +2743,9 @@
     if (!workspace) {
       folderChip.hidden = true;
       trustBtn.hidden = true;
+      if (skillsBtn) skillsBtn.hidden = true;
       if (trustPopover) trustPopover.hidden = true;
+      if (skillsPopover) skillsPopover.hidden = true;
       if (headerAgentBadge) headerAgentBadge.hidden = true;
       if (composerBox) composerBox.classList.remove("is-agent-mode");
       if (promptInput && defaultPromptPlaceholder) {
@@ -2048,16 +2757,30 @@
     folderChipName.textContent = workspace.name;
     folderChip.title = workspace.path;
     trustBtn.hidden = false;
+    if (skillsBtn) skillsBtn.hidden = false;
     const mode = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
     trustBtn.textContent = mode.label;
     trustBtn.dataset.mode = mode.id;
     if (headerAgentBadge) {
       headerAgentBadge.hidden = false;
-      headerAgentBadge.title = `Режим агента активен · ${workspace.path} (${mode.label})`;
+      headerAgentBadge.title = `Режим агента · ${workspace.path} (${mode.label})`;
       if (headerAgentFolder) headerAgentFolder.textContent = workspace.name;
     }
     if (composerBox) composerBox.classList.add("is-agent-mode");
-    if (promptInput) promptInput.setAttribute("placeholder", "Опиши задачу для агента…");
+    if (promptInput) {
+      promptInput.setAttribute("placeholder", `Что сделать с файлами в «${workspace.name}»?`);
+    }
+  }
+
+  function setTrustModeValue(nextMode) {
+    if (!TRUST_MODES.some((m) => m.id === nextMode)) return;
+    trustMode = nextMode;
+    localStorage.setItem(STORAGE_TRUST, trustMode);
+    syncTrustModeToRust(trustMode);
+    updateDesktopUI();
+    if (settingsSkillsPane && !settingsSkillsPane.hidden) {
+      renderSettingsSkillsTab();
+    }
   }
 
   function openTrustPopover() {
@@ -2071,27 +2794,716 @@
         `<span class="desktop-trust-option-title">${escHtml(mode.label)}</span>` +
         `<span class="desktop-trust-option-desc">${escHtml(mode.desc)}</span>`;
       btn.addEventListener("click", () => {
-        trustMode = mode.id;
-        localStorage.setItem(STORAGE_TRUST, trustMode);
+        setTrustModeValue(mode.id);
         trustPopover.hidden = true;
-        updateDesktopUI();
       });
       trustPopover.appendChild(btn);
     }
     const note = document.createElement("div");
     note.className = "desktop-trust-note";
     note.textContent =
-      "Команды выполняются в системной оболочке с правами твоей учётной записи и стартуют из выбранной папки.";
+      "Скрипты и команды запускаются с правами твоей учётной записи внутри выбранной папки.";
     trustPopover.appendChild(note);
     trustPopover.hidden = false;
     const rect = trustBtn.getBoundingClientRect();
-    const popW = trustPopover.offsetWidth || 224;
-    const popH = trustPopover.offsetHeight || 160;
+    const popW = trustPopover.offsetWidth || 240;
+    const popH = trustPopover.offsetHeight || 180;
     const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
     const spaceBelow = window.innerHeight - rect.bottom - 14;
     const top = spaceBelow >= popH ? rect.bottom + 8 : Math.max(10, rect.top - popH - 8);
     trustPopover.style.left = `${Math.round(left)}px`;
     trustPopover.style.top = `${Math.round(top)}px`;
+  }
+
+  function loadSkillPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_SKILL_PREFS) || "{}");
+      return {
+        autoRun: raw?.autoRun !== false,
+        disabledBuiltins: Array.isArray(raw?.disabledBuiltins)
+          ? raw.disabledBuiltins.filter((x) => typeof x === "string")
+          : [],
+      };
+    } catch {
+      return { autoRun: true, disabledBuiltins: [] };
+    }
+  }
+
+  function saveSkillPrefs(prefs) {
+    try {
+      localStorage.setItem(
+        STORAGE_SKILL_PREFS,
+        JSON.stringify({
+          autoRun: prefs.autoRun !== false,
+          disabledBuiltins: Array.isArray(prefs.disabledBuiltins) ? prefs.disabledBuiltins : [],
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function loadCustomSkills() {
+    try {
+      let raw = localStorage.getItem(STORAGE_SKILLS);
+      if (!raw) {
+        const legacy = localStorage.getItem(STORAGE_LEGACY_RECIPES);
+        if (legacy) {
+          raw = legacy;
+          localStorage.setItem(STORAGE_SKILLS, legacy);
+        }
+      }
+      const parsed = JSON.parse(raw || "[]");
+      return Array.isArray(parsed)
+        ? parsed
+            .filter((s) => s && typeof s.title === "string" && typeof s.prompt === "string")
+            .map((s) => ({
+              id: String(s.id || `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+              title: s.title.trim(),
+              tag: typeof s.tag === "string" ? s.tag.trim() : "",
+              prompt: s.prompt.trim(),
+              fillOnly: Boolean(s.fillOnly),
+            }))
+            .filter((s) => s.title && s.prompt)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCustomSkills(list) {
+    try {
+      localStorage.setItem(STORAGE_SKILLS, JSON.stringify(list.slice(0, 40)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function runSkill(skill, forceFillOnly = false) {
+    if (skillsPopover) skillsPopover.hidden = true;
+    const input = document.getElementById("promptInput");
+    const sendBtn = document.getElementById("sendBtn");
+    if (!input) return;
+    const prefs = loadSkillPrefs();
+    const shouldFillOnly = forceFillOnly || Boolean(skill.fillOnly) || !prefs.autoRun;
+    input.value = skill.prompt;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    if (!shouldFillOnly && sendBtn && !sendBtn.disabled) {
+      sendBtn.click();
+    } else {
+      input.focus();
+      try {
+        input.setSelectionRange(input.value.length, input.value.length);
+      } catch {
+        // ignore selection range errors
+      }
+    }
+  }
+
+  function openSettingsSkillsTab() {
+    if (skillsPopover) skillsPopover.hidden = true;
+    const settingsBtn = document.getElementById("settingsBtn");
+    const modal = document.getElementById("settingsModal");
+    const isClosed =
+      modal && (modal.getAttribute("aria-hidden") === "true" || !modal.classList.contains("open"));
+    if (isClosed && settingsBtn) {
+      settingsBtn.click();
+    }
+    requestAnimationFrame(() => {
+      if (settingsSkillsTabBtn) settingsSkillsTabBtn.click();
+    });
+  }
+
+  function openSkillsPopover(showAddForm = false) {
+    if (!skillsPopover || !skillsBtn) return;
+    skillsPopover.innerHTML = "";
+    const prefs = loadSkillPrefs();
+    const disabledSet = new Set(prefs.disabledBuiltins);
+
+    const renderGroup = (heading, items, removable) => {
+      if (items.length === 0) return;
+      const sec = document.createElement("div");
+      sec.className = "desktop-skills-section";
+      sec.textContent = heading;
+      skillsPopover.appendChild(sec);
+
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "desktop-skill-row";
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "desktop-skill-item";
+        btn.innerHTML =
+          `<span class="desktop-skill-head">` +
+          `<span class="desktop-skill-title">${escHtml(item.title)}</span>` +
+          (item.tag ? `<span class="desktop-skill-tag">${escHtml(item.tag)}</span>` : "") +
+          `</span>` +
+          `<span class="desktop-skill-desc">${escHtml(item.prompt)}</span>`;
+        btn.addEventListener("click", () => runSkill(item, false));
+        row.appendChild(btn);
+
+        const fillBtn = document.createElement("button");
+        fillBtn.type = "button";
+        fillBtn.className = "desktop-skill-fill";
+        fillBtn.title = "Вставить в поле ввода (без отправки)";
+        fillBtn.setAttribute("aria-label", `Вставить навык ${item.title} в поле ввода`);
+        fillBtn.innerHTML =
+          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+          `<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+        fillBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          runSkill(item, true);
+        });
+        row.appendChild(fillBtn);
+
+        if (removable) {
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "desktop-skill-del";
+          del.title = "Удалить навык";
+          del.setAttribute("aria-label", `Удалить навык ${item.title}`);
+          del.textContent = "×";
+          del.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const next = loadCustomSkills().filter((s) => s.id !== item.id);
+            saveCustomSkills(next);
+            openSkillsPopover(false);
+          });
+          row.appendChild(del);
+        }
+        skillsPopover.appendChild(row);
+      }
+    };
+
+    const custom = loadCustomSkills();
+    const enabledBuiltins = BUILTIN_SKILLS.filter((s) => !disabledSet.has(s.id));
+    renderGroup("Мои навыки", custom, true);
+    renderGroup("Встроенные навыки", enabledBuiltins, false);
+
+    if (showAddForm) {
+      const form = document.createElement("div");
+      form.className = "desktop-skill-add-form";
+
+      const titleInput = document.createElement("input");
+      titleInput.type = "text";
+      titleInput.className = "desktop-skill-input";
+      titleInput.placeholder = "Название (например, Разбор счетов)";
+      titleInput.maxLength = 60;
+
+      const promptArea = document.createElement("textarea");
+      promptArea.className = "desktop-skill-textarea";
+      promptArea.placeholder = "Инструкция для агента…";
+      const currentDraft = String(document.getElementById("promptInput")?.value || "").trim();
+      if (currentDraft) promptArea.value = currentDraft;
+
+      const formActions = document.createElement("div");
+      formActions.className = "desktop-skill-form-actions";
+
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn-secondary";
+      cancelBtn.textContent = "Отмена";
+      cancelBtn.addEventListener("click", () => openSkillsPopover(false));
+
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "save-btn";
+      saveBtn.textContent = "Сохранить";
+      saveBtn.addEventListener("click", () => {
+        const title = titleInput.value.trim();
+        const prompt = promptArea.value.trim();
+        if (!title || !prompt) return;
+        const next = [
+          { id: `u_${Date.now()}`, title, tag: "", prompt, fillOnly: false },
+          ...loadCustomSkills(),
+        ];
+        saveCustomSkills(next);
+        openSkillsPopover(false);
+      });
+
+      formActions.append(cancelBtn, saveBtn);
+      form.append(titleInput, promptArea, formActions);
+      skillsPopover.appendChild(form);
+      setTimeout(() => titleInput.focus(), 0);
+    } else {
+      const footer = document.createElement("div");
+      footer.className = "desktop-skills-footer";
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "desktop-skills-footer-btn";
+      addBtn.textContent = "+ Создать навык";
+      addBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openSkillsPopover(true);
+      });
+
+      const manageBtn = document.createElement("button");
+      manageBtn.type = "button";
+      manageBtn.className = "desktop-skills-footer-btn";
+      manageBtn.textContent = "Настроить…";
+      manageBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openSettingsSkillsTab();
+      });
+
+      footer.append(addBtn, manageBtn);
+      skillsPopover.appendChild(footer);
+    }
+
+    skillsPopover.hidden = false;
+    const rect = skillsBtn.getBoundingClientRect();
+    const popW = skillsPopover.offsetWidth || 316;
+    const popH = skillsPopover.offsetHeight || 280;
+    const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
+    const spaceAbove = rect.top - 14;
+    const top = spaceAbove >= popH ? rect.top - popH - 8 : Math.max(10, rect.bottom + 8);
+    skillsPopover.style.left = `${Math.round(left)}px`;
+    skillsPopover.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderSettingsSkillsTab() {
+    if (!settingsSkillsPane) return;
+    settingsSkillsPane.innerHTML = "";
+    const prefs = loadSkillPrefs();
+    const agentPrefs = loadAgentPrefs();
+    const disabledSet = new Set(prefs.disabledBuiltins);
+    const custom = loadCustomSkills();
+
+    // 1. Trust mode (native M3 segmented control + concise description)
+    const secTrust = document.createElement("div");
+    secTrust.className = "desktop-settings-group";
+
+    const trustTitle = document.createElement("h4");
+    trustTitle.className = "desktop-settings-group-title";
+    trustTitle.textContent = "Подтверждение действий";
+    secTrust.appendChild(trustTitle);
+
+    const trustSeg = document.createElement("div");
+    trustSeg.className = "m3-segmented-tabs";
+    trustSeg.setAttribute("role", "radiogroup");
+    trustSeg.setAttribute("aria-label", "Режим подтверждения действий агента");
+    for (const mode of TRUST_MODES) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `m3-seg-tab${mode.id === trustMode ? " active" : ""}`;
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", String(mode.id === trustMode));
+      btn.textContent = mode.label;
+      btn.addEventListener("click", () => setTrustModeValue(mode.id));
+      trustSeg.appendChild(btn);
+    }
+    const activeTrustObj = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
+    const trustDesc = document.createElement("p");
+    trustDesc.className = "desktop-settings-trust-desc";
+    trustDesc.textContent = activeTrustObj.desc;
+    secTrust.append(trustSeg, trustDesc);
+    settingsSkillsPane.appendChild(secTrust);
+
+    // 2. Harness behavior switches (native M3 Expressive switch-cards)
+    const secBehavior = document.createElement("div");
+    secBehavior.className = "desktop-settings-group";
+    secBehavior.append(
+      createM3SwitchCard({
+        id: "desktopAutoRunSkillToggle",
+        label: "Запускать навык сразу по клику",
+        sub: "Если выключено — клик подставляет текст в поле ввода, чтобы дописать детали",
+        checked: prefs.autoRun,
+        onChange: (checked) => saveSkillPrefs({ ...loadSkillPrefs(), autoRun: checked }),
+      }),
+      createM3SwitchCard({
+        id: "desktopRememberFolderToggle",
+        label: "Запоминать рабочую папку",
+        sub: "Автоматически подключать последнюю папку при следующем запуске приложения",
+        checked: agentPrefs.rememberWorkspace,
+        onChange: (checked) => {
+          saveAgentPrefs({ ...loadAgentPrefs(), rememberWorkspace: checked });
+          if (!checked) localStorage.removeItem(STORAGE_WORKSPACE);
+          else if (workspace) localStorage.setItem(STORAGE_WORKSPACE, JSON.stringify(workspace));
+        },
+      })
+    );
+    settingsSkillsPane.appendChild(secBehavior);
+
+    // 3. Script timeout segmented control
+    const secTimeout = document.createElement("div");
+    secTimeout.className = "desktop-settings-group";
+    const timeoutTitle = document.createElement("h4");
+    timeoutTitle.className = "desktop-settings-group-title";
+    timeoutTitle.textContent = "Таймаут выполнения скриптов";
+    const timeoutSeg = document.createElement("div");
+    timeoutSeg.className = "m3-segmented-tabs";
+    for (const secs of [30, 60, 120]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `m3-seg-tab${agentPrefs.scriptTimeoutSecs === secs ? " active" : ""}`;
+      btn.textContent = `${secs} сек`;
+      btn.addEventListener("click", () => {
+        saveAgentPrefs({ ...loadAgentPrefs(), scriptTimeoutSecs: secs });
+        renderSettingsSkillsTab();
+      });
+      timeoutSeg.appendChild(btn);
+    }
+    secTimeout.append(timeoutTitle, timeoutSeg);
+    settingsSkillsPane.appendChild(secTimeout);
+
+    // 4. Global custom rules for agent
+    const secRules = document.createElement("div");
+    secRules.className = "desktop-settings-group";
+    const rulesLabel = document.createElement("label");
+    rulesLabel.className = "field-label";
+    rulesLabel.htmlFor = "desktopAgentCustomRules";
+    rulesLabel.textContent = "Личные правила для агента (необязательно)";
+    const rulesArea = document.createElement("textarea");
+    rulesArea.id = "desktopAgentCustomRules";
+    rulesArea.className = "text-input";
+    rulesArea.style.minHeight = "68px";
+    rulesArea.style.resize = "vertical";
+    rulesArea.style.paddingTop = "8px";
+    rulesArea.placeholder =
+      "Например: всегда сохраняй таблицы в CSV с разделителем «;» под Excel, конспекты пиши в Markdown на русском…";
+    rulesArea.value = agentPrefs.customInstructions;
+    rulesArea.addEventListener("input", () => {
+      saveAgentPrefs({ ...loadAgentPrefs(), customInstructions: rulesArea.value });
+    });
+    secRules.append(rulesLabel, rulesArea);
+    settingsSkillsPane.appendChild(secRules);
+
+    // 5. Custom skills (compact list + on-demand editor)
+    const secCustom = document.createElement("div");
+    secCustom.className = "desktop-settings-group";
+
+    const customHead = document.createElement("div");
+    customHead.className = "desktop-settings-head";
+    const customTitle = document.createElement("h4");
+    customTitle.className = "desktop-settings-group-title";
+    customTitle.textContent = `Мои навыки (${custom.length})`;
+
+    const headBtns = document.createElement("div");
+    headBtns.className = "desktop-settings-skill-btns";
+
+    const newBtn = document.createElement("button");
+    newBtn.type = "button";
+    newBtn.className = "desktop-settings-mini-btn primary";
+    newBtn.textContent = showSkillEditor && !editingSkillId ? "Скрыть форму" : "+ Новый навык";
+    newBtn.addEventListener("click", () => {
+      if (showSkillEditor && !editingSkillId) {
+        showSkillEditor = false;
+      } else {
+        editingSkillId = null;
+        showSkillEditor = true;
+      }
+      renderSettingsSkillsTab();
+    });
+
+    const exportBtn = document.createElement("button");
+    exportBtn.type = "button";
+    exportBtn.className = "desktop-settings-mini-btn";
+    exportBtn.textContent = "Экспорт";
+    exportBtn.title = "Скачать мои навыки в JSON";
+    exportBtn.addEventListener("click", () => {
+      const payload = JSON.stringify(loadCustomSkills(), null, 2);
+      const blob = new Blob([payload], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "aezakami-skills.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    const importBtn = document.createElement("button");
+    importBtn.type = "button";
+    importBtn.className = "desktop-settings-mini-btn";
+    importBtn.textContent = "Импорт";
+    importBtn.title = "Загрузить навыки из JSON";
+    const importInput = document.createElement("input");
+    importInput.type = "file";
+    importInput.accept = ".json,application/json";
+    importInput.hidden = true;
+    importBtn.addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", async () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!Array.isArray(parsed)) return;
+        const imported = parsed
+          .filter((s) => s && typeof s.title === "string" && typeof s.prompt === "string")
+          .map((s) => ({
+            id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: s.title.trim().slice(0, 60),
+            tag: typeof s.tag === "string" ? s.tag.trim().slice(0, 24) : "",
+            prompt: s.prompt.trim(),
+            fillOnly: Boolean(s.fillOnly),
+          }))
+          .filter((s) => s.title && s.prompt);
+        if (imported.length > 0) {
+          saveCustomSkills([...imported, ...loadCustomSkills()]);
+          renderSettingsSkillsTab();
+        }
+      } catch {
+        // ignore invalid json
+      }
+      importInput.value = "";
+    });
+
+    headBtns.append(newBtn, exportBtn, importBtn, importInput);
+    customHead.append(customTitle, headBtns);
+    secCustom.appendChild(customHead);
+
+    const editingItem = editingSkillId ? custom.find((s) => s.id === editingSkillId) || null : null;
+    if (showSkillEditor || editingItem) {
+      const editor = document.createElement("div");
+      editor.className = "desktop-settings-editor";
+
+      const titleIn = document.createElement("input");
+      titleIn.type = "text";
+      titleIn.className = "text-input";
+      titleIn.placeholder = "Название (например, Разбор чеков)";
+      titleIn.maxLength = 60;
+      titleIn.value = editingItem?.title || "";
+
+      const tagIn = document.createElement("input");
+      tagIn.type = "text";
+      tagIn.className = "text-input";
+      tagIn.placeholder = "Тег (необязательно: Учёба, Работа, Скрипт)";
+      tagIn.maxLength = 24;
+      tagIn.value = editingItem?.tag || "";
+
+      const promptIn = document.createElement("textarea");
+      promptIn.className = "text-input";
+      promptIn.placeholder = "Инструкция для агента: что прочитать, что сделать и какой файл сохранить…";
+      promptIn.value = editingItem?.prompt || "";
+
+      let fillOnlyVal = Boolean(editingItem?.fillOnly);
+      const fillSwitch = createM3SwitchCard({
+        id: "desktopSkillFillOnlyToggle",
+        label: "Только подставлять в поле ввода",
+        sub: "Полезно для шаблонов, где нужно дописать тему или имя файла",
+        checked: fillOnlyVal,
+        onChange: (v) => {
+          fillOnlyVal = v;
+        },
+      });
+
+      const formBtns = document.createElement("div");
+      formBtns.className = "desktop-skill-form-actions";
+
+      const cancelEditBtn = document.createElement("button");
+      cancelEditBtn.type = "button";
+      cancelEditBtn.className = "btn-secondary";
+      cancelEditBtn.textContent = "Отмена";
+      cancelEditBtn.addEventListener("click", () => {
+        editingSkillId = null;
+        showSkillEditor = false;
+        renderSettingsSkillsTab();
+      });
+
+      const submitSkillBtn = document.createElement("button");
+      submitSkillBtn.type = "button";
+      submitSkillBtn.className = "save-btn";
+      submitSkillBtn.textContent = editingItem ? "Сохранить" : "Добавить";
+      submitSkillBtn.addEventListener("click", () => {
+        const title = titleIn.value.trim();
+        const tag = tagIn.value.trim();
+        const prompt = promptIn.value.trim();
+        if (!title || !prompt) return;
+        const list = loadCustomSkills();
+        if (editingItem) {
+          saveCustomSkills(
+            list.map((s) =>
+              s.id === editingItem.id ? { ...s, title, tag, prompt, fillOnly: fillOnlyVal } : s
+            )
+          );
+        } else {
+          saveCustomSkills([
+            { id: `u_${Date.now()}`, title, tag, prompt, fillOnly: fillOnlyVal },
+            ...list,
+          ]);
+        }
+        editingSkillId = null;
+        showSkillEditor = false;
+        renderSettingsSkillsTab();
+      });
+
+      formBtns.append(cancelEditBtn, submitSkillBtn);
+      editor.append(titleIn, tagIn, promptIn, fillSwitch, formBtns);
+      secCustom.appendChild(editor);
+    }
+
+    if (custom.length === 0 && !showSkillEditor) {
+      const empty = document.createElement("div");
+      empty.className = "desktop-settings-empty";
+      empty.textContent =
+        "Своих навыков пока нет. Нажми «+ Новый навык», чтобы сохранить частый сценарий в 1 клик.";
+      secCustom.appendChild(empty);
+    } else if (custom.length > 0) {
+      const listEl = document.createElement("div");
+      listEl.className = "desktop-settings-skill-list";
+      for (const item of custom) {
+        const card = document.createElement("div");
+        card.className = "desktop-settings-skill-card";
+        const info = document.createElement("div");
+        info.className = "desktop-settings-skill-info";
+        info.innerHTML =
+          `<span class="desktop-skill-head">` +
+          `<span class="desktop-skill-title">${escHtml(item.title)}</span>` +
+          (item.tag ? `<span class="desktop-skill-tag">${escHtml(item.tag)}</span>` : "") +
+          (item.fillOnly ? `<span class="desktop-skill-tag">шаблон</span>` : "") +
+          `</span>` +
+          `<span class="desktop-settings-skill-prompt">${escHtml(item.prompt)}</span>`;
+
+        const btns = document.createElement("div");
+        btns.className = "desktop-settings-skill-btns";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "desktop-settings-mini-btn";
+        editBtn.textContent = "Изменить";
+        editBtn.addEventListener("click", () => {
+          editingSkillId = item.id;
+          showSkillEditor = true;
+          renderSettingsSkillsTab();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "desktop-settings-mini-btn danger";
+        delBtn.textContent = "Удалить";
+        delBtn.addEventListener("click", () => {
+          if (editingSkillId === item.id) editingSkillId = null;
+          saveCustomSkills(loadCustomSkills().filter((s) => s.id !== item.id));
+          renderSettingsSkillsTab();
+        });
+
+        btns.append(editBtn, delBtn);
+        card.append(info, btns);
+        listEl.appendChild(card);
+      }
+      secCustom.appendChild(listEl);
+    }
+    settingsSkillsPane.appendChild(secCustom);
+
+    // 6. Built-in skills with native M3 Expressive toggles
+    const secBuiltin = document.createElement("div");
+    secBuiltin.className = "desktop-settings-group";
+    const builtinTitle = document.createElement("h4");
+    builtinTitle.className = "desktop-settings-group-title";
+    builtinTitle.textContent = "Встроенные навыки";
+    secBuiltin.appendChild(builtinTitle);
+
+    const builtinList = document.createElement("div");
+    builtinList.className = "desktop-settings-skill-list";
+    for (const item of BUILTIN_SKILLS) {
+      const card = document.createElement("label");
+      card.className = "desktop-settings-skill-card";
+      card.style.cursor = "pointer";
+
+      const info = document.createElement("div");
+      info.className = "desktop-settings-skill-info";
+      info.innerHTML =
+        `<span class="desktop-skill-head">` +
+        `<span class="desktop-skill-title">${escHtml(item.title)}</span>` +
+        `<span class="desktop-skill-tag">${escHtml(item.tag)}</span>` +
+        `</span>` +
+        `<span class="desktop-settings-skill-prompt">${escHtml(item.prompt)}</span>`;
+
+      const toggle = createM3Toggle({
+        checked: !disabledSet.has(item.id),
+        ariaLabel: `Включить навык ${item.title}`,
+        onChange: (checked) => {
+          const cur = loadSkillPrefs();
+          const nextSet = new Set(cur.disabledBuiltins);
+          if (checked) nextSet.delete(item.id);
+          else nextSet.add(item.id);
+          saveSkillPrefs({ ...cur, disabledBuiltins: Array.from(nextSet) });
+        },
+      });
+
+      card.append(info, toggle);
+      builtinList.appendChild(card);
+    }
+    secBuiltin.appendChild(builtinList);
+    settingsSkillsPane.appendChild(secBuiltin);
+  }
+
+  function hideSettingsSkillsPane() {
+    if (settingsSkillsPane) settingsSkillsPane.hidden = true;
+    if (settingsSkillsTabBtn) {
+      settingsSkillsTabBtn.classList.remove("active");
+      settingsSkillsTabBtn.setAttribute("aria-selected", "false");
+    }
+  }
+
+  function injectSettingsSkillsTab() {
+    const paramsTabBtn = document.getElementById("settingsTabParams");
+    const paramsPane = document.getElementById("tabParams");
+    const settingsModal = document.getElementById("settingsModal");
+    if (!paramsTabBtn || !paramsPane || document.getElementById("settingsTabSkills")) return;
+
+    settingsSkillsTabBtn = document.createElement("button");
+    settingsSkillsTabBtn.type = "button";
+    settingsSkillsTabBtn.className = "m3-seg-tab";
+    settingsSkillsTabBtn.id = "settingsTabSkills";
+    settingsSkillsTabBtn.dataset.tab = "skills";
+    settingsSkillsTabBtn.setAttribute("role", "tab");
+    settingsSkillsTabBtn.setAttribute("aria-selected", "false");
+    settingsSkillsTabBtn.setAttribute("aria-controls", "tabSkills");
+    settingsSkillsTabBtn.textContent = "Агент";
+    paramsTabBtn.insertAdjacentElement("afterend", settingsSkillsTabBtn);
+
+    settingsSkillsPane = document.createElement("div");
+    settingsSkillsPane.className = "tab-panel";
+    settingsSkillsPane.id = "tabSkills";
+    settingsSkillsPane.setAttribute("role", "tabpanel");
+    settingsSkillsPane.setAttribute("aria-labelledby", "settingsTabSkills");
+    settingsSkillsPane.hidden = true;
+    paramsPane.insertAdjacentElement("afterend", settingsSkillsPane);
+
+    settingsSkillsTabBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((b) => {
+        if (b.closest("#tabSkills")) return;
+        const active = b === settingsSkillsTabBtn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      document.querySelectorAll("#settingsModal .tab-panel").forEach((pane) => {
+        pane.hidden = pane !== settingsSkillsPane;
+      });
+      const actions = document.getElementById("settingsModalActions");
+      if (actions) actions.hidden = true;
+      const testBtn = document.getElementById("testConnectionBtn");
+      if (testBtn) testBtn.hidden = true;
+      renderSettingsSkillsTab();
+    });
+
+    // Hide our pane whenever any built-in settings tab is clicked
+    document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
+      if (btn === settingsSkillsTabBtn) return;
+      btn.addEventListener("click", hideSettingsSkillsPane);
+    });
+
+    // Ensure our pane never leaks into Tariff when app.js opens/switches tabs programmatically
+    if (settingsModal) {
+      const obs = new MutationObserver(() => {
+        const isOpen =
+          settingsModal.classList.contains("open") &&
+          settingsModal.getAttribute("aria-hidden") !== "true";
+        if (!isOpen) {
+          hideSettingsSkillsPane();
+          showSkillEditor = false;
+          editingSkillId = null;
+          return;
+        }
+        if (settingsSkillsTabBtn && !settingsSkillsTabBtn.classList.contains("active")) {
+          hideSettingsSkillsPane();
+        }
+      });
+      obs.observe(settingsModal, { attributes: true, attributeFilter: ["class", "aria-hidden"] });
+    }
   }
 
   async function pickFolder() {
@@ -2103,7 +3515,9 @@
       const info = await invoke("pick_workspace_folder");
       if (info && info.path) {
         workspace = info;
-        localStorage.setItem(STORAGE_WORKSPACE, JSON.stringify(info));
+        if (loadAgentPrefs().rememberWorkspace) {
+          localStorage.setItem(STORAGE_WORKSPACE, JSON.stringify(info));
+        }
         updateDesktopUI();
       }
     } catch (err) {
@@ -2120,6 +3534,7 @@
 
   function injectDesktopControls() {
     ensureMessagesObserver();
+    injectSettingsSkillsTab();
 
     // 1. Add «Папка» button into the '+' composer menu
     const menu = document.getElementById("composerSecondaryTools");
@@ -2160,7 +3575,7 @@
       topBarLeft.appendChild(headerAgentBadge);
     }
 
-    // 2. Add compact folder chip + trust mode pill inside .composer-active-chips
+    // 2. Add compact folder chip + trust mode pill + skills button inside .composer-active-chips
     const chips = document.getElementById("composerActiveChips");
     if (chips && !document.getElementById("desktopFolderChip")) {
       folderChip = document.createElement("div");
@@ -2201,26 +3616,51 @@
       trustBtn.hidden = true;
       trustBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (skillsPopover) skillsPopover.hidden = true;
         if (!trustPopover) return;
         if (trustPopover.hidden) openTrustPopover();
         else trustPopover.hidden = true;
       });
 
-      chips.append(folderChip, trustBtn);
+      skillsBtn = document.createElement("button");
+      skillsBtn.type = "button";
+      skillsBtn.id = "desktopSkillsBtn";
+      skillsBtn.className = "desktop-skills-btn";
+      skillsBtn.hidden = true;
+      skillsBtn.title = "Быстрые навыки агента и свои сценарии";
+      skillsBtn.textContent = "Навыки";
+      skillsBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (trustPopover) trustPopover.hidden = true;
+        if (!skillsPopover) return;
+        if (skillsPopover.hidden) openSkillsPopover(false);
+        else skillsPopover.hidden = true;
+      });
+
+      chips.append(folderChip, trustBtn, skillsBtn);
 
       trustPopover = document.createElement("div");
       trustPopover.className = "desktop-trust-popover";
       trustPopover.hidden = true;
       document.body.appendChild(trustPopover);
 
+      skillsPopover = document.createElement("div");
+      skillsPopover.className = "desktop-skills-popover";
+      skillsPopover.hidden = true;
+      document.body.appendChild(skillsPopover);
+
       document.addEventListener("click", (e) => {
         if (trustPopover && !trustPopover.hidden && !trustPopover.contains(e.target) && e.target !== trustBtn) {
           trustPopover.hidden = true;
         }
+        if (skillsPopover && !skillsPopover.hidden && !skillsPopover.contains(e.target) && e.target !== skillsBtn) {
+          skillsPopover.hidden = true;
+        }
       });
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && trustPopover && !trustPopover.hidden) {
-          trustPopover.hidden = true;
+        if (e.key === "Escape") {
+          if (trustPopover && !trustPopover.hidden) trustPopover.hidden = true;
+          if (skillsPopover && !skillsPopover.hidden) skillsPopover.hidden = true;
         }
       });
     }
@@ -2259,21 +3699,23 @@
       if (!e.target?.closest?.("canvas")) e.preventDefault();
     });
 
-    // Restore saved workspace if still valid
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_WORKSPACE) || "null");
-      if (saved?.path) {
-        invoke("set_workspace_root", { path: saved.path })
-          .then((info) => {
-            workspace = info;
-            updateDesktopUI();
-          })
-          .catch(() => {
-            localStorage.removeItem(STORAGE_WORKSPACE);
-          });
+    // Restore saved workspace if enabled and still valid
+    if (loadAgentPrefs().rememberWorkspace) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_WORKSPACE) || "null");
+        if (saved?.path) {
+          invoke("set_workspace_root", { path: saved.path })
+            .then((info) => {
+              workspace = info;
+              updateDesktopUI();
+            })
+            .catch(() => {
+              localStorage.removeItem(STORAGE_WORKSPACE);
+            });
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
     updateDesktopUI();

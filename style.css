@@ -5207,9 +5207,26 @@ button.badge {
 .usage-context-section {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  gap: 7px;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
+}
+
+:root[data-theme="light"] .usage-context-section {
+  background: var(--md-surface-container-lowest);
+  border-color: color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .usage-context-section {
+    background: var(--md-surface-container-lowest);
+    border-color: color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+  }
 }
 
 .usage-context-head {
@@ -5221,36 +5238,128 @@ button.badge {
 
 .usage-context-label {
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 650;
   color: var(--md-on-surface);
 }
 
 .usage-context-count {
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--md-on-surface-variant);
+  color: var(--md-primary);
   white-space: nowrap;
 }
 
-.usage-context-bar-track {
+.usage-context-progress {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
   width: 100%;
-  height: 6px;
+  height: 7px;
+  border: none;
   border-radius: var(--shape-pill);
-  background: var(--md-surface-container-highest);
+  background: color-mix(in srgb, var(--md-primary) 16%, var(--md-surface-container-highest));
   overflow: hidden;
 }
 
-.usage-context-bar-fill {
-  height: 100%;
+.usage-context-progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--md-primary) 16%, var(--md-surface-container-highest));
   border-radius: var(--shape-pill);
-  background: var(--md-outline);
-  transition: width 260ms var(--ease-standard);
+}
+
+.usage-context-progress::-webkit-progress-value {
+  background: var(--md-primary);
+  border-radius: var(--shape-pill);
+  transition: width 260ms var(--ease-standard), background-color 200ms var(--ease-standard);
+}
+
+.usage-context-progress::-moz-progress-bar {
+  background: var(--md-primary);
+  border-radius: var(--shape-pill);
+}
+
+.usage-context-progress.is-warn::-webkit-progress-value {
+  background: #d97706;
+}
+
+.usage-context-progress.is-warn::-moz-progress-bar {
+  background: #d97706;
+}
+
+.usage-context-progress.is-full::-webkit-progress-value {
+  background: var(--md-error);
+}
+
+.usage-context-progress.is-full::-moz-progress-bar {
+  background: var(--md-error);
+}
+
+:root[data-theme="light"] .usage-context-progress,
+:root[data-theme="light"] .usage-context-progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--md-primary) 12%, #e6e7ec);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .usage-context-progress,
+  :root:not([data-theme="dark"]) .usage-context-progress::-webkit-progress-bar {
+    background: color-mix(in srgb, var(--md-primary) 12%, #e6e7ec);
+  }
 }
 
 .usage-context-sub {
   font-size: 11px;
   color: var(--md-on-surface-variant);
+}
+
+.byok-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+@media (max-width: 520px) {
+  .byok-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.byok-pricing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.byok-pricing-field .field-label {
+  margin: 0;
+  font-size: 11px;
+}
+
+/* Never show native browser number spinners or search cancel buttons */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button,
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.usage-byok-set-price {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--md-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .usage-pop-head {

@@ -1,4 +1,7 @@
+mod documents;
+
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -6,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_READ_BYTES: usize = 40_000;
 const MAX_READ_LINES: usize = 300;
@@ -44,11 +47,80 @@ struct UndoEntry {
     action: UndoAction,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TrustMode {
+    Ask,
+    AutoEdit,
+    AutoAll,
+}
+
+impl Default for TrustMode {
+    fn default() -> Self {
+        TrustMode::Ask
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionKind {
+    Edit,
+    ExecOrDelete,
+}
+
+struct ApprovalRecord {
+    token: String,
+    action: String,
+    expires_at: Instant,
+}
+
 #[derive(Default)]
 struct AppState {
     workspace_root: Arc<Mutex<Option<PathBuf>>>,
     undo_stack: Arc<Mutex<Vec<UndoEntry>>>,
     next_undo_id: Arc<AtomicU64>,
+    trust_mode: Arc<Mutex<TrustMode>>,
+    approvals: Arc<Mutex<Vec<ApprovalRecord>>>,
+    next_approval_id: Arc<AtomicU64>,
+}
+
+fn require_approval(
+    state: &tauri::State<'_, AppState>,
+    action: &str,
+    kind: ActionKind,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let mode = state
+        .trust_mode
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(TrustMode::Ask);
+    let auto_allowed = match (mode, kind) {
+        (TrustMode::AutoAll, _) => true,
+        (TrustMode::AutoEdit, ActionKind::Edit) => true,
+        _ => false,
+    };
+    if auto_allowed {
+        return Ok(());
+    }
+    let raw_tok = token.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        format!("Требуется подтверждение пользователя для действия «{action}» (режим доверия)")
+    })?;
+    let mut guard = state
+        .approvals
+        .lock()
+        .map_err(|_| "Не удалось проверить подтверждение действия".to_string())?;
+    let now = Instant::now();
+    guard.retain(|rec| rec.expires_at > now);
+    if let Some(pos) = guard
+        .iter()
+        .position(|rec| rec.token == raw_tok && rec.action == action)
+    {
+        guard.remove(pos);
+        Ok(())
+    } else {
+        Err(format!(
+            "Подтверждение для «{action}» отсутствует или истекло"
+        ))
+    }
 }
 
 fn push_undo(
@@ -153,6 +225,20 @@ struct RunCommandResult {
 struct WorkspaceInfo {
     path: String,
     name: String,
+    is_git_repo: bool,
+}
+
+#[derive(Serialize)]
+struct RunScriptResult {
+    runtime: String,
+    script_path: String,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    output: String,
+    truncated: bool,
+    created_files: Vec<String>,
+    modified_files: Vec<String>,
+    snapshot_id: Option<u64>,
 }
 
 fn make_workspace_info(path: &Path) -> WorkspaceInfo {
@@ -162,10 +248,57 @@ fn make_workspace_info(path: &Path) -> WorkspaceInfo {
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let is_git_repo = documents::detect_is_git_repo(path);
     WorkspaceInfo {
         path: path.to_string_lossy().into_owned(),
         name,
+        is_git_repo,
     }
+}
+
+#[tauri::command]
+fn set_trust_mode(mode: String, state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let parsed = match mode.trim() {
+        "ask" => TrustMode::Ask,
+        "auto_edit" => TrustMode::AutoEdit,
+        "auto_all" => TrustMode::AutoAll,
+        other => return Err(format!("Неизвестный режим доверия: {other}")),
+    };
+    let mut guard = state
+        .trust_mode
+        .lock()
+        .map_err(|_| "Не удалось обновить режим доверия".to_string())?;
+    *guard = parsed;
+    Ok(mode.trim().to_string())
+}
+
+#[tauri::command]
+fn grant_action_approval(action: String, state: tauri::State<'_, AppState>) -> Result<String, String> {
+    let clean_action = action.trim().to_string();
+    if clean_action.is_empty() {
+        return Err("Пустое имя действия для подтверждения".to_string());
+    }
+    let seq = state.next_approval_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let token = format!("apr_{seq}_{nanos}");
+    let mut guard = state
+        .approvals
+        .lock()
+        .map_err(|_| "Не удалось сохранить подтверждение".to_string())?;
+    let now = Instant::now();
+    guard.retain(|rec| rec.expires_at > now);
+    if guard.len() >= 32 {
+        guard.remove(0);
+    }
+    guard.push(ApprovalRecord {
+        token: token.clone(),
+        action: clean_action,
+        expires_at: now + Duration::from_secs(90),
+    });
+    Ok(token)
 }
 
 fn get_workspace_root(state: &tauri::State<'_, AppState>) -> Result<PathBuf, String> {
@@ -800,8 +933,10 @@ async fn edit_file(
     replacement: Option<String>,
     content: Option<String>,
     replace_all: Option<bool>,
+    approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EditFileResult, String> {
+    require_approval(&state, "edit_file", ActionKind::Edit, approval_token.as_deref())?;
     let root = get_workspace_root(&state)?;
     let undo_stack = state.undo_stack.clone();
     let next_undo_id = state.next_undo_id.clone();
@@ -910,8 +1045,10 @@ fn multi_edit_sync(
 async fn multi_edit(
     path: String,
     edits: Vec<TextEditOp>,
+    approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EditFileResult, String> {
+    require_approval(&state, "multi_edit", ActionKind::Edit, approval_token.as_deref())?;
     let root = get_workspace_root(&state)?;
     let undo_stack = state.undo_stack.clone();
     let next_undo_id = state.next_undo_id.clone();
@@ -1120,8 +1257,10 @@ async fn find_files(
 async fn move_file(
     from: String,
     to: String,
+    approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<FileOpResult, String> {
+    require_approval(&state, "move_file", ActionKind::Edit, approval_token.as_deref())?;
     let root = get_workspace_root(&state)?;
     let undo_stack = state.undo_stack.clone();
     let next_undo_id = state.next_undo_id.clone();
@@ -1163,7 +1302,12 @@ async fn move_file(
 }
 
 #[tauri::command]
-async fn delete_file(path: String, state: tauri::State<'_, AppState>) -> Result<FileOpResult, String> {
+async fn delete_file(
+    path: String,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<FileOpResult, String> {
+    require_approval(&state, "delete_file", ActionKind::ExecOrDelete, approval_token.as_deref())?;
     let root = get_workspace_root(&state)?;
     let undo_stack = state.undo_stack.clone();
     let next_undo_id = state.next_undo_id.clone();
@@ -1533,8 +1677,10 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
 async fn run_command(
     command: String,
     timeout_secs: Option<u64>,
+    approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunCommandResult, String> {
+    require_approval(&state, "run_command", ActionKind::ExecOrDelete, approval_token.as_deref())?;
     let cmd_str = command.trim().to_string();
     if cmd_str.is_empty() {
         return Err("Пустая команда".to_string());
@@ -1618,6 +1764,412 @@ async fn run_command(
     .map_err(|e| format!("Ошибка потока команды: {e}"))?
 }
 
+#[tauri::command]
+async fn inspect_folder(
+    path: Option<String>,
+    max_depth: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<documents::InspectFolderResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target_dir = match path.as_deref().map(str::trim) {
+            Some(p) if !p.is_empty() && p != "." => resolve_existing_in_workspace(&canonical_root, p)?,
+            _ => canonical_root.clone(),
+        };
+        documents::inspect_folder_impl(&canonical_root, &target_dir, max_depth.unwrap_or(2), SKIP_DIRS)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn read_document(
+    path: String,
+    sheet: Option<String>,
+    start_row: Option<usize>,
+    max_rows: Option<usize>,
+    offset_chars: Option<usize>,
+    max_chars: Option<usize>,
+    state: tauri::State<'_, AppState>,
+) -> Result<documents::ReadDocumentResult, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target = resolve_existing_in_workspace(&canonical_root, &path)?;
+        let rel = rel_display(&canonical_root, &target);
+        documents::read_document_impl(
+            &target,
+            &rel,
+            sheet,
+            start_row,
+            max_rows,
+            offset_chars,
+            max_chars,
+        )
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn snapshot_workspace_files(canonical_root: &Path) -> HashMap<String, (u64, u128)> {
+    let mut files = Vec::new();
+    collect_walk_files(canonical_root, canonical_root, &mut files, 2_000);
+    let mut map = HashMap::with_capacity(files.len());
+    for fp in files {
+        let rel = rel_display(canonical_root, &fp);
+        if let Ok(meta) = fs::metadata(&fp) {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            map.insert(rel, (meta.len(), mtime));
+        }
+    }
+    map
+}
+
+fn spawn_script_process(
+    root: &Path,
+    runtime: &str,
+    script_abs: &Path,
+    args: &[String],
+) -> Result<std::process::Child, String> {
+    let (program, prefix_args): (&str, Vec<&str>) = match runtime {
+        "python" => {
+            #[cfg(target_os = "windows")]
+            {
+                ("python", vec![])
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                ("python3", vec![])
+            }
+        }
+        "node" => ("node", vec![]),
+        "shell" => {
+            #[cfg(target_os = "windows")]
+            {
+                ("powershell", vec!["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                if Path::new("/bin/bash").exists() {
+                    ("/bin/bash", vec![])
+                } else {
+                    ("/bin/sh", vec![])
+                }
+            }
+        }
+        other => {
+            return Err(format!(
+                "Неподдерживаемая среда скрипта: {other} (доступны python, node, shell)"
+            ));
+        }
+    };
+
+    let mut cmd = Command::new(program);
+    for a in &prefix_args {
+        cmd.arg(a);
+    }
+    cmd.arg(script_abs);
+    for a in args {
+        cmd.arg(a);
+    }
+    cmd.current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    cmd.spawn().map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            format!("Интерпретатор «{program}» не найден в системе. Установи его или выбери другую среду.")
+        } else {
+            format!("Не удалось запустить скрипт ({program}): {e}")
+        }
+    })
+}
+
+#[tauri::command]
+async fn run_script(
+    runtime: String,
+    filename: Option<String>,
+    code: Option<String>,
+    args: Option<Vec<String>>,
+    timeout_secs: Option<u64>,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<RunScriptResult, String> {
+    require_approval(&state, "run_script", ActionKind::ExecOrDelete, approval_token.as_deref())?;
+    let rt = runtime.trim().to_lowercase();
+    let default_ext = match rt.as_str() {
+        "python" => "py",
+        "node" => "mjs",
+        "shell" => {
+            #[cfg(target_os = "windows")]
+            {
+                "ps1"
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                "sh"
+            }
+        }
+        other => {
+            return Err(format!(
+                "Неподдерживаемая среда скрипта: {other} (доступны python, node, shell)"
+            ));
+        }
+    };
+
+    let effective_timeout_secs = timeout_secs
+        .unwrap_or(DEFAULT_CMD_TIMEOUT_SECS)
+        .clamp(5, MAX_CMD_TIMEOUT_SECS);
+    let cmd_timeout = Duration::from_secs(effective_timeout_secs);
+    let root = get_workspace_root(&state)?;
+    let undo_stack = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    let script_args = args.unwrap_or_default();
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<RunScriptResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+
+        let (script_abs, script_rel, snapshot_id) = if let Some(src) = code {
+            let rel_target = filename
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| {
+                    let secs = std::time::SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    format!("_scripts/run_{secs}.{default_ext}")
+                });
+            let (_, abs_path) = resolve_writable_in_workspace(&canonical_root, &rel_target)?;
+            if let Some(parent) = abs_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Не удалось создать папку для скрипта: {e}"))?;
+            }
+            let prev_bytes = if abs_path.exists() {
+                fs::read(&abs_path).ok()
+            } else {
+                None
+            };
+            let rel = rel_display(&canonical_root, &abs_path);
+            let snap = Some(push_undo(
+                &undo_stack,
+                &next_undo_id,
+                rel.clone(),
+                UndoAction::Write {
+                    abs_path: abs_path.clone(),
+                    prev_bytes,
+                },
+            ));
+            fs::write(&abs_path, src.as_bytes())
+                .map_err(|e| format!("Не удалось сохранить скрипт: {e}"))?;
+            (abs_path, rel, snap)
+        } else {
+            let rel_target = filename
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Укажи либо code, либо filename существующего скрипта".to_string())?;
+            let abs_path = resolve_existing_in_workspace(&canonical_root, rel_target)?;
+            let rel = rel_display(&canonical_root, &abs_path);
+            (abs_path, rel, None)
+        };
+
+        let before_snap = snapshot_workspace_files(&canonical_root);
+        let mut child = spawn_script_process(&canonical_root, &rt, &script_abs, &script_args)?;
+
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
+        let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
+        match child.stdout.take() {
+            Some(pipe) => spawn_capped_reader(pipe, out_tx),
+            None => drop(out_tx),
+        }
+        match child.stderr.take() {
+            Some(pipe) => spawn_capped_reader(pipe, err_tx),
+            None => drop(err_tx),
+        }
+
+        let start = Instant::now();
+        let mut timed_out = false;
+        let exit_code = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code(),
+                Ok(None) => {
+                    if start.elapsed() >= cmd_timeout {
+                        timed_out = true;
+                        kill_process_tree(&mut child);
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                Err(e) => {
+                    kill_process_tree(&mut child);
+                    return Err(format!("Ошибка ожидания скрипта: {e}"));
+                }
+            }
+        };
+
+        let drain_timeout = Duration::from_secs(2);
+        let stdout_bytes = out_rx.recv_timeout(drain_timeout).unwrap_or_default();
+        let stderr_bytes = err_rx.recv_timeout(drain_timeout).unwrap_or_default();
+
+        let mut combined = String::new();
+        let out_str = String::from_utf8_lossy(&stdout_bytes);
+        let err_str = String::from_utf8_lossy(&stderr_bytes);
+        if !out_str.trim().is_empty() {
+            combined.push_str(out_str.trim_end());
+        }
+        if !err_str.trim().is_empty() {
+            if !combined.is_empty() {
+                combined.push_str("\n\n[stderr]\n");
+            }
+            combined.push_str(err_str.trim_end());
+        }
+        if timed_out {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.push_str(&format!(
+                "[Таймаут: скрипт остановлен через {effective_timeout_secs} сек]"
+            ));
+        }
+
+        let after_snap = snapshot_workspace_files(&canonical_root);
+        let mut created_files = Vec::new();
+        let mut modified_files = Vec::new();
+        for (rel_p, meta_after) in &after_snap {
+            if rel_p == &script_rel {
+                continue;
+            }
+            match before_snap.get(rel_p) {
+                None => created_files.push(rel_p.clone()),
+                Some(meta_before) if meta_before != meta_after => {
+                    modified_files.push(rel_p.clone());
+                }
+                _ => {}
+            }
+        }
+        created_files.sort();
+        modified_files.sort();
+        created_files.truncate(30);
+        modified_files.truncate(30);
+
+        let (output, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
+        Ok(RunScriptResult {
+            runtime: rt,
+            script_path: script_rel,
+            exit_code,
+            timed_out,
+            output,
+            truncated,
+            created_files,
+            modified_files,
+            snapshot_id,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока скрипта: {e}"))?
+}
+
+#[tauri::command]
+async fn open_in_os(
+    path: String,
+    reveal: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    let root = get_workspace_root(&state)?;
+    let reveal_flag = reveal.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let trimmed = path.trim();
+        let target = if trimmed.is_empty() || trimmed == "." {
+            canonical_root.clone()
+        } else {
+            resolve_existing_in_workspace(&canonical_root, trimmed)?
+        };
+        let open_path = strip_windows_verbatim(&target);
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            if reveal_flag && open_path.is_file() {
+                Command::new("explorer")
+                    .arg(format!("/select,{}", open_path.to_string_lossy()))
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть проводник: {e}"))?;
+            } else {
+                let to_open = if reveal_flag && open_path.is_file() {
+                    open_path.parent().unwrap_or(&open_path).to_path_buf()
+                } else {
+                    open_path
+                };
+                Command::new("cmd")
+                    .args(["/C", "start", ""])
+                    .arg(to_open)
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = Command::new("open");
+            if reveal_flag && open_path.is_file() {
+                cmd.arg("-R");
+            }
+            cmd.arg(&open_path)
+                .spawn()
+                .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let to_open = if reveal_flag && open_path.is_file() {
+                open_path.parent().unwrap_or(&open_path).to_path_buf()
+            } else {
+                open_path
+            };
+            Command::new("xdg-open")
+                .arg(&to_open)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1626,6 +2178,10 @@ pub fn run() {
             pick_workspace_folder,
             set_workspace_root,
             clear_workspace_root,
+            set_trust_mode,
+            grant_action_approval,
+            inspect_folder,
+            read_document,
             list_dir,
             read_file,
             edit_file,
@@ -1638,6 +2194,8 @@ pub fn run() {
             read_project_rules,
             git_info,
             run_command,
+            run_script,
+            open_in_os,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

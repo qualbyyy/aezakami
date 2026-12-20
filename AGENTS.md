@@ -4,7 +4,8 @@ Public web chat (`https://chat.qualby.ru/`) and Tauri v2 desktop client releases
 
 ## Repo Layout & Single Source of Truth
 - **Web Chat UI (root)**: `index.html`, `style.css`, `app.js`, `providers.js`, `markdown.js`, `config.js`, `sw.js`, `manifest.webmanifest`, `favicon.svg`, `CNAME` (`chat.qualby.ru`).
-  - Current service worker cache: **`sw.js`** (`aezakami-chat-v44+`). Always bump `?v=N` in `index.html` and `CACHE_NAME` in `sw.js` when editing UI assets.
+  - Current service worker cache: **`sw.js`** (`aezakami-chat-v51+`). Always bump `?v=N` in `index.html` and `CACHE_NAME` in `sw.js` when editing UI assets.
+  - **UI Invariant (No Native Browser Controls)**: Never render raw native browser checkboxes, `<input type="number">` spin arrows, or unstyled browser form chrome. Always use the app's Material 3 Expressive controls (`.switch-card` / `.toggle-wrap`, `.m3-segmented-tabs`, `type="text" inputmode="decimal"` with spin buttons stripped in CSS).
   - **Legacy `/home/qualbyy/Проекты/bio/chat/` is redirect-only** — never copy or edit UI files there.
 - **Desktop Client (`desktop/`)**: Tauri v2 wrapper around this web UI (`scripts/sync-ui.mjs` copies UI from `..` into `dist/`, injects `src/desktop-agent.css` and `src/desktop-agent.js`, disables SW inside Tauri).
   - Latest release tag: **`v0.1.2`** (GitHub Actions: `.github/workflows/release.yml` builds Linux `deb`/`rpm`/`AppImage` on `ubuntu-22.04` and Windows `nsis`/`msi` on `windows-latest`).

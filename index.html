@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=48">
+  <link rel="stylesheet" href="style.css?v=51">
   <style>
     .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F7F6F3;color:#18191C;font-family:"Instrument Sans","Golos Text",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
     @media(prefers-color-scheme:dark){.app-splash{background:#111214;color:#ECEEF2}}
@@ -570,6 +570,27 @@
               </div>
             </details>
 
+            <details class="m3-advanced" id="byokPricingBox">
+              <summary>Свои цены API (₽ за 1 млн токенов)</summary>
+              <div class="m3-advanced-body">
+                <p class="modal-hint" style="margin:0 0 6px">Укажи тариф для текущего ключа/модели — расходы в ₽ будут считаться автоматически.</p>
+                <div class="byok-pricing-grid">
+                  <div class="byok-pricing-field">
+                    <label class="field-label" for="byokPriceInput">Вход (₽/1M)</label>
+                    <input type="text" inputmode="decimal" id="byokPriceInput" class="text-input" placeholder="напр. 150" autocomplete="off">
+                  </div>
+                  <div class="byok-pricing-field">
+                    <label class="field-label" for="byokPriceOutput">Выход (₽/1M)</label>
+                    <input type="text" inputmode="decimal" id="byokPriceOutput" class="text-input" placeholder="напр. 600" autocomplete="off">
+                  </div>
+                  <div class="byok-pricing-field">
+                    <label class="field-label" for="byokPriceCache">Кэш (₽/1M)</label>
+                    <input type="text" inputmode="decimal" id="byokPriceCache" class="text-input" placeholder="0" autocomplete="off">
+                  </div>
+                </div>
+              </div>
+            </details>
+
             <label class="switch-card" id="persistKeyRow" for="persistKeyCheckbox">
               <span class="switch-meta">
                 <span class="switch-label">Запоминать ключ</span>
@@ -886,7 +907,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="config.js"></script>
   <script src="markdown.js"></script>
-  <script src="providers.js?v=48"></script>
-  <script src="app.js?v=48"></script>
+  <script src="providers.js?v=51"></script>
+  <script src="app.js?v=51"></script>
 </body>
 </html>
