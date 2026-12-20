@@ -164,7 +164,8 @@
     providerId: "qualby_builtin",
     baseUrl: "",
     model: String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free"),
-    proxyUrl: normalizeBaseUrl(DEFAULT_CFG.proxyUrl || ""),
+    proxyMode: "cloudflare",
+    proxyUrl: normalizeBaseUrl(DEFAULT_CFG.cloudflareProxyUrl || DEFAULT_CFG.proxyUrl || ""),
     customProxyUrl: "",
     webApiUrl: normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
     webAccessToken: "",
@@ -177,7 +178,7 @@
     stream: true,
     persistKey: true,
     webSearchDefault: false,
-    searchProvider: "tavily",
+    searchProvider: "ddg",
     tavilyKey: "",
     searchApiKeys: {},
     searxngUrl: "",
@@ -298,6 +299,11 @@
     modelFieldGroup: $("modelFieldGroup"),
     settingsModelsList: $("settingsModelsList"),
     advancedConnectionBox: $("advancedConnectionBox"),
+    advancedConnectionBody: $("advancedConnectionBody"),
+    baseUrlFieldGroup: $("baseUrlFieldGroup"),
+    proxyModeSelect: $("proxyModeSelect"),
+    proxyModeHint: $("proxyModeHint"),
+    customProxyFieldGroup: $("customProxyFieldGroup"),
     byokPricingBox: $("byokPricingBox"),
     byokPriceInput: $("byokPriceInput"),
     byokPriceOutput: $("byokPriceOutput"),
@@ -308,13 +314,12 @@
     apiKeyInput: $("apiKeyInput"),
     toggleKeyVisibilityBtn: $("toggleKeyVisibilityBtn"),
     modelInput: $("modelInput"),
-    modelsDatalist: $("modelsDatalist"),
     fetchModelsBtn: $("fetchModelsBtn"),
     persistKeyCheckbox: $("persistKeyCheckbox"),
     healthStatus: $("healthStatus"),
 
     webSearchDefaultCheckbox: $("webSearchDefaultCheckbox"),
-    searchProviderChips: $("searchProviderChips"),
+    searchProviderSelect: $("searchProviderSelect"),
     searchProviderDesc: $("searchProviderDesc"),
     searchKeyFieldGroup: $("searchKeyFieldGroup"),
     searchKeyLabel: $("searchKeyLabel"),
@@ -436,7 +441,287 @@
   let editingMsgId = null;
   let confirmResolver = null;
   let draftKeys = {};
-  let draftSearchProvider = "tavily";
+  let draftSearchProvider = "ddg";
+  let draftProxyMode = "cloudflare";
+  let providerSelectCtrl = null;
+  let proxyModeSelectCtrl = null;
+  let searchProviderSelectCtrl = null;
+  const openM3SelectClosers = new Set();
+
+  function closeAllM3Selects(exceptClose = null) {
+    for (const fn of Array.from(openM3SelectClosers)) {
+      if (fn !== exceptClose) fn();
+    }
+  }
+
+  function createM3Select(rootEl, { onChange } = {}) {
+    if (!rootEl) return null;
+    let options = [];
+    let currentValue = "";
+    let isOpen = false;
+    let focusedIndex = -1;
+    let menuEl = null;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "m3-select-trigger";
+    trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    const labelledBy = rootEl.dataset.ariaLabelledby;
+    if (labelledBy) trigger.setAttribute("aria-labelledby", labelledBy);
+
+    const triggerMain = document.createElement("span");
+    triggerMain.className = "m3-select-trigger-main";
+    const valueSpan = document.createElement("span");
+    valueSpan.className = "m3-select-value";
+    const badgeSpan = document.createElement("span");
+    badgeSpan.className = "m3-select-badge";
+    badgeSpan.hidden = true;
+    triggerMain.appendChild(valueSpan);
+    triggerMain.appendChild(badgeSpan);
+
+    const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chevron.setAttribute("class", "m3-select-chevron");
+    chevron.setAttribute("viewBox", "0 0 24 24");
+    chevron.setAttribute("fill", "none");
+    chevron.setAttribute("stroke", "currentColor");
+    chevron.setAttribute("stroke-width", "2.2");
+    chevron.setAttribute("stroke-linecap", "round");
+    chevron.setAttribute("stroke-linejoin", "round");
+    chevron.setAttribute("aria-hidden", "true");
+    const chevronPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    chevronPath.setAttribute("d", "m6 9 6 6 6-6");
+    chevron.appendChild(chevronPath);
+
+    trigger.appendChild(triggerMain);
+    trigger.appendChild(chevron);
+    rootEl.innerHTML = "";
+    rootEl.appendChild(trigger);
+
+    function syncTrigger() {
+      const active = options.find((o) => o.value === currentValue) || options[0];
+      valueSpan.textContent = active ? active.label : "";
+      if (active?.badge) {
+        badgeSpan.textContent = active.badge;
+        badgeSpan.hidden = false;
+      } else {
+        badgeSpan.textContent = "";
+        badgeSpan.hidden = true;
+      }
+    }
+
+    function positionMenu() {
+      if (!menuEl) return;
+      const rect = trigger.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(rect.width, vw - 24);
+      const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+      menuEl.style.width = `${width}px`;
+      menuEl.style.left = `${left}px`;
+
+      const menuHeight = Math.min(menuEl.scrollHeight || 220, 320, Math.floor(vh * 0.46));
+      const spaceBelow = vh - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openAbove = spaceBelow < menuHeight && spaceAbove > spaceBelow;
+      menuEl.classList.toggle("is-above", openAbove);
+      if (openAbove) {
+        menuEl.style.top = `${Math.max(12, rect.top - menuHeight - 6)}px`;
+      } else {
+        menuEl.style.top = `${Math.min(vh - menuHeight - 12, rect.bottom + 6)}px`;
+      }
+    }
+
+    function updateFocusVisual() {
+      if (!menuEl) return;
+      const btns = menuEl.querySelectorAll(".m3-select-option");
+      btns.forEach((b, idx) => {
+        b.classList.toggle("is-focused", idx === focusedIndex);
+      });
+      if (focusedIndex >= 0 && btns[focusedIndex]) {
+        btns[focusedIndex].scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function onDocPointerDown(e) {
+      if (rootEl.contains(e.target) || (menuEl && menuEl.contains(e.target))) return;
+      close();
+    }
+
+    function onDocKeyDown(e) {
+      if (!isOpen) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+        trigger.focus();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        focusedIndex = (focusedIndex + 1) % Math.max(1, options.length);
+        updateFocusVisual();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        focusedIndex = (focusedIndex - 1 + options.length) % Math.max(1, options.length);
+        updateFocusVisual();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        focusedIndex = 0;
+        updateFocusVisual();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        focusedIndex = Math.max(0, options.length - 1);
+        updateFocusVisual();
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (focusedIndex >= 0 && options[focusedIndex]) {
+          selectValue(options[focusedIndex].value, false);
+        }
+        close();
+        trigger.focus();
+      } else if (e.key === "Tab") {
+        close();
+      }
+    }
+
+    function onViewportChange(e) {
+      if (menuEl && e?.target && menuEl.contains(e.target)) return;
+      close();
+    }
+
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      rootEl.classList.remove("is-open");
+      trigger.setAttribute("aria-expanded", "false");
+      if (menuEl) {
+        menuEl.remove();
+        menuEl = null;
+      }
+      openM3SelectClosers.delete(close);
+      document.removeEventListener("pointerdown", onDocPointerDown, true);
+      document.removeEventListener("keydown", onDocKeyDown, true);
+      window.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("scroll", onViewportChange, true);
+    }
+
+    function open() {
+      if (isOpen || options.length === 0) return;
+      closeAllM3Selects(close);
+      isOpen = true;
+      rootEl.classList.add("is-open");
+      trigger.setAttribute("aria-expanded", "true");
+
+      menuEl = document.createElement("div");
+      menuEl.className = "m3-select-menu";
+      menuEl.setAttribute("role", "listbox");
+      focusedIndex = Math.max(0, options.findIndex((o) => o.value === currentValue));
+
+      options.forEach((opt, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `m3-select-option${opt.value === currentValue ? " is-selected" : ""}`;
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(opt.value === currentValue));
+
+        const main = document.createElement("span");
+        main.className = "m3-select-option-main";
+        const lbl = document.createElement("span");
+        lbl.className = "m3-select-option-label";
+        lbl.textContent = opt.label;
+        main.appendChild(lbl);
+        if (opt.badge) {
+          const b = document.createElement("span");
+          b.className = "m3-select-badge";
+          b.textContent = opt.badge;
+          main.appendChild(b);
+        }
+
+        const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        check.setAttribute("class", "m3-select-check");
+        check.setAttribute("viewBox", "0 0 24 24");
+        check.setAttribute("fill", "none");
+        check.setAttribute("stroke", "currentColor");
+        check.setAttribute("stroke-width", "2.6");
+        check.setAttribute("stroke-linecap", "round");
+        check.setAttribute("stroke-linejoin", "round");
+        check.setAttribute("aria-hidden", "true");
+        const poly = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+        poly.setAttribute("points", "20 6 9 17 4 12");
+        check.appendChild(poly);
+
+        btn.appendChild(main);
+        btn.appendChild(check);
+        btn.addEventListener("mouseenter", () => {
+          focusedIndex = idx;
+          updateFocusVisual();
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          selectValue(opt.value, false);
+          close();
+          trigger.focus();
+        });
+        menuEl.appendChild(btn);
+      });
+
+      document.body.appendChild(menuEl);
+      positionMenu();
+      updateFocusVisual();
+      openM3SelectClosers.add(close);
+      document.addEventListener("pointerdown", onDocPointerDown, true);
+      document.addEventListener("keydown", onDocKeyDown, true);
+      window.addEventListener("resize", onViewportChange);
+      window.addEventListener("scroll", onViewportChange, true);
+    }
+
+    function selectValue(nextVal, silent = true) {
+      const prev = currentValue;
+      currentValue = String(nextVal ?? "");
+      syncTrigger();
+      if (!silent && prev !== currentValue && typeof onChange === "function") {
+        onChange(currentValue, prev);
+      }
+    }
+
+    trigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (isOpen) close();
+      else open();
+    });
+
+    trigger.addEventListener("keydown", (e) => {
+      if (!isOpen && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        open();
+      }
+    });
+
+    return {
+      setOptions(list) {
+        options = Array.isArray(list) ? list : [];
+        if (options.length > 0 && !options.some((o) => o.value === currentValue)) {
+          currentValue = options[0].value;
+        }
+        syncTrigger();
+      },
+      getValue() {
+        return currentValue;
+      },
+      setValue(val, { silent = true } = {}) {
+        const v = String(val ?? "");
+        if (options.length > 0 && !options.some((o) => o.value === v)) {
+          return false;
+        }
+        selectValue(v, silent);
+        return true;
+      },
+      hasValue(val) {
+        return options.some((o) => o.value === String(val ?? ""));
+      },
+      close,
+    };
+  }
   let draftSearchKeys = {};
   let draftBaseUrls = {};
   let draftModels = {};
@@ -570,6 +855,19 @@
     return false;
   }
 
+  function resolveProxyUrlByMode(mode, customUrl) {
+    const m = String(mode || "cloudflare").trim();
+    const cf = normalizeBaseUrl(DEFAULT_CFG.cloudflareProxyUrl || DEFAULT_CFG.proxyUrl || "");
+    const yandex = normalizeBaseUrl(DEFAULT_CFG.yandexProxyUrl || "");
+    if (m === "custom") {
+      return normalizeBaseUrl(customUrl || "") || cf;
+    }
+    if (m === "yandex" && yandex) {
+      return yandex;
+    }
+    return cf;
+  }
+
   function loadSettings() {
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.settings), {});
     const merged = {
@@ -577,16 +875,12 @@
       ...saved,
       keysByProvider: { ...(saved?.keysByProvider || {}) },
     };
-    if (!merged.proxyUrl && DEFAULT_CFG.proxyUrl) {
-      merged.proxyUrl = normalizeBaseUrl(DEFAULT_CFG.proxyUrl);
-    } else if (
-      !merged.customProxyUrl &&
-      DEFAULT_CFG.proxyUrl &&
-      DEFAULT_CFG.fallbackProxyUrl &&
-      normalizeBaseUrl(merged.proxyUrl) === normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl)
-    ) {
-      merged.proxyUrl = normalizeBaseUrl(DEFAULT_CFG.proxyUrl);
+    if (!saved?.proxyMode) {
+      merged.proxyMode = normalizeBaseUrl(merged.customProxyUrl || "") ? "custom" : "cloudflare";
+    } else if (!["cloudflare", "yandex", "custom"].includes(merged.proxyMode)) {
+      merged.proxyMode = "cloudflare";
     }
+    merged.proxyUrl = resolveProxyUrlByMode(merged.proxyMode, merged.customProxyUrl);
     if (!merged.webApiUrl && DEFAULT_CFG.webApiUrl) {
       merged.webApiUrl = normalizeBaseUrl(DEFAULT_CFG.webApiUrl);
     }
@@ -757,7 +1051,7 @@
 
   function saveByokPriceFromInputs() {
     if (!els.byokPriceInput || !els.byokPriceOutput || !els.byokPriceCache) return;
-    const pid = els.providerSelect?.value || settings.providerId;
+    const pid = providerSelectCtrl?.getValue() || settings.providerId;
     const mid = (els.modelInput?.value || "").trim();
     setByokPrice(pid, mid, {
       input: parseDecimalPrice(els.byokPriceInput.value),
@@ -1847,9 +2141,8 @@
       ...settings,
       systemPrompt: combinedSystem,
       apiKey: getActiveApiKey(settings.providerId),
-      proxyUrl:
-        normalizeBaseUrl(settings.customProxyUrl || "") ||
-        normalizeBaseUrl(DEFAULT_CFG.proxyUrl || ""),
+      proxyMode: settings.proxyMode || "cloudflare",
+      proxyUrl: resolveProxyUrlByMode(settings.proxyMode, settings.customProxyUrl),
       webApiUrl: settings.webApiUrl || normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
       webAccessToken: String(settings.webAccessToken || "").trim(),
       tavilySynced: Boolean(webStatus?.tavilyConfigured),
@@ -2691,10 +2984,10 @@
         settings.model = data.model.id;
       }
       if (els.settingsModal?.classList?.contains("active")) {
-        const prevVal = els.providerSelect.value;
+        const prevVal = providerSelectCtrl?.getValue() || "";
         populateProviderSelect();
-        if (prevVal && Array.from(els.providerSelect.options).some((o) => o.value === prevVal)) {
-          els.providerSelect.value = prevVal;
+        if (prevVal && providerSelectCtrl?.hasValue(prevVal)) {
+          providerSelectCtrl.setValue(prevVal, { silent: true });
         }
       }
       renderTariffUI();
@@ -4490,6 +4783,7 @@
   }
 
   function closeModal(modalEl) {
+    closeAllM3Selects();
     modalEl.classList.remove("active");
     modalEl.setAttribute("aria-hidden", "true");
   }
@@ -4583,6 +4877,7 @@
   }
 
   function switchSettingsTab(tabName) {
+    closeAllM3Selects();
     if (tabName === "prices" && !isPremiumUser()) {
       tabName = "tariff";
     }
@@ -4606,46 +4901,47 @@
   }
 
   function populateProviderSelect() {
-    els.providerSelect.innerHTML = "";
+    const items = [];
     const builtinPreset = PRESETS.find((p) => p.type === "builtin");
     if (builtinPreset) {
-      const opt = document.createElement("option");
-      opt.value = builtinPreset.id;
-      opt.textContent = builtinPreset.label;
-      els.providerSelect.appendChild(opt);
+      items.push({ value: builtinPreset.id, label: builtinPreset.label, badge: "Без ключа" });
     }
 
     if (isPremiumUser()) {
-      const premOpt = document.createElement("option");
-      premOpt.value = "tg:premium-exclusive";
-      premOpt.textContent = "Премиум (эксклюзивный ключ)";
-      els.providerSelect.appendChild(premOpt);
+      items.push({
+        value: "tg:premium-exclusive",
+        label: "Премиум (эксклюзивный ключ)",
+        badge: "Premium",
+      });
     }
 
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
     for (const p of syncedProviders) {
-      const opt = document.createElement("option");
-      opt.value = `tg:${p.id}`;
-      opt.textContent = `${p.name} (${p.maskedKey || "ключ сохранён"})`;
-      els.providerSelect.appendChild(opt);
+      items.push({
+        value: `tg:${p.id}`,
+        label: `${p.name} (${p.maskedKey || "ключ сохранён"})`,
+        badge: "Telegram",
+      });
     }
 
     for (const preset of PRESETS) {
       if (preset.type === "builtin") continue;
-      const opt = document.createElement("option");
-      opt.value = preset.id;
-      opt.textContent = preset.label;
-      els.providerSelect.appendChild(opt);
+      items.push({ value: preset.id, label: preset.label });
     }
 
     if (
       String(settings.providerId || "").startsWith("tg:") &&
-      !Array.from(els.providerSelect.options).some((o) => o.value === settings.providerId)
+      !items.some((o) => o.value === settings.providerId)
     ) {
-      const fallbackOpt = document.createElement("option");
-      fallbackOpt.value = settings.providerId;
-      fallbackOpt.textContent = `${settings.providerId.slice(3)} (из Telegram)`;
-      els.providerSelect.appendChild(fallbackOpt);
+      items.push({
+        value: settings.providerId,
+        label: `${settings.providerId.slice(3)} (из Telegram)`,
+        badge: "Telegram",
+      });
+    }
+
+    if (providerSelectCtrl) {
+      providerSelectCtrl.setOptions(items);
     }
   }
 
@@ -4673,12 +4969,6 @@
   }
 
   function updateDatalist(models) {
-    els.modelsDatalist.innerHTML = "";
-    for (const id of models) {
-      const opt = document.createElement("option");
-      opt.value = id;
-      els.modelsDatalist.appendChild(opt);
-    }
     renderSettingsModelsList(models);
   }
 
@@ -4691,10 +4981,19 @@
     const savedKey = draftKeys[providerId] ?? settings.keysByProvider?.[providerId] ?? "";
     const isCurrent = providerId === settings.providerId;
 
+    const isCustomProvider = providerId === "custom";
     els.builtinApiNote.hidden = !isBuiltin;
     els.apiKeyFieldGroup.hidden = isBuiltin || isSynced;
     els.modelFieldGroup.hidden = isBuiltin;
     els.advancedConnectionBox.hidden = isBuiltin || isSynced;
+    if (els.baseUrlFieldGroup) {
+      els.baseUrlFieldGroup.hidden = isBuiltin || isSynced;
+      if (isCustomProvider && els.apiKeyFieldGroup?.parentNode) {
+        els.apiKeyFieldGroup.parentNode.insertBefore(els.baseUrlFieldGroup, els.apiKeyFieldGroup);
+      } else if (els.advancedConnectionBody && els.baseUrlFieldGroup.parentNode !== els.advancedConnectionBody) {
+        els.advancedConnectionBody.insertBefore(els.baseUrlFieldGroup, els.advancedConnectionBody.firstChild);
+      }
+    }
     if (els.byokPricingBox) {
       els.byokPricingBox.hidden = isBuiltin || isSynced;
     }
@@ -4733,32 +5032,47 @@
     }
   }
 
+  const PROXY_MODE_OPTIONS = [
+    { value: "cloudflare", label: "Cloudflare", badge: "Рекомендуется" },
+    { value: "yandex", label: "Yandex", badge: "Работает в РФ" },
+    { value: "custom", label: "Свой CORS-прокси" },
+  ];
+
+  const PROXY_MODE_HINTS = {
+    cloudflare: "Стабильно работает со всеми API-ключами (в РФ может требовать VPN).",
+    yandex: "Работает в РФ без VPN; при ошибке авторизации шлюза автоматически подстрахует Cloudflare.",
+    custom: "Укажи URL своего CORS-прокси (должен принимать заголовок X-Proxy-Target).",
+  };
+
+  function renderProxyModeForm(mode) {
+    const active = ["cloudflare", "yandex", "custom"].includes(mode) ? mode : "cloudflare";
+    draftProxyMode = active;
+    if (proxyModeSelectCtrl) {
+      proxyModeSelectCtrl.setValue(active, { silent: true });
+    }
+    if (els.proxyModeHint) {
+      els.proxyModeHint.textContent = PROXY_MODE_HINTS[active] || "";
+    }
+    if (els.customProxyFieldGroup) {
+      els.customProxyFieldGroup.hidden = active !== "custom";
+    }
+  }
+
   function renderSearchProviderForm(providerId) {
     const list = Array.isArray(SEARCH_PROVIDERS) ? SEARCH_PROVIDERS : [];
     const active = list.find((p) => p.id === providerId) || list[0];
     if (!active) return;
     draftSearchProvider = active.id;
 
-    if (els.searchProviderChips) {
-      els.searchProviderChips.innerHTML = "";
-      for (const sp of list) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `search-provider-chip${sp.id === active.id ? " is-active" : ""}`;
-        btn.setAttribute("role", "radio");
-        btn.setAttribute("aria-checked", String(sp.id === active.id));
-        btn.textContent = sp.name;
-        btn.addEventListener("click", () => {
-          // Persist currently typed key into draft before switching
-          if (draftSearchProvider === "tavily") {
-            draftSearchKeys.tavily = els.tavilyKeyInput.value.trim();
-          } else if (draftSearchProvider === "brave" || draftSearchProvider === "exa" || draftSearchProvider === "serper") {
-            draftSearchKeys[draftSearchProvider] = els.tavilyKeyInput.value.trim();
-          }
-          renderSearchProviderForm(sp.id);
-        });
-        els.searchProviderChips.appendChild(btn);
-      }
+    if (searchProviderSelectCtrl) {
+      searchProviderSelectCtrl.setOptions(
+        list.map((sp) => ({
+          value: sp.id,
+          label: sp.name,
+          badge: !sp.needsKey && !sp.needsUrl ? "Без ключа" : "",
+        }))
+      );
+      searchProviderSelectCtrl.setValue(active.id, { silent: true });
     }
     if (els.searchProviderDesc) {
       els.searchProviderDesc.textContent = active.hint || "";
@@ -4795,16 +5109,21 @@
     draftBaseUrls = { [settings.providerId]: settings.baseUrl };
     draftModels = { [settings.providerId]: settings.model };
 
-    els.providerSelect.value = settings.providerId;
-    if (!els.providerSelect.value) {
-      els.providerSelect.value = "qualby_builtin";
+    const activePid = providerSelectCtrl?.hasValue(settings.providerId)
+      ? settings.providerId
+      : "qualby_builtin";
+    if (providerSelectCtrl) {
+      providerSelectCtrl.setValue(activePid, { silent: true });
     }
-    els.providerSelect.dataset.prev = els.providerSelect.value;
-    loadProviderIntoForm(els.providerSelect.value);
+    els.providerSelect.dataset.prev = activePid;
+    loadProviderIntoForm(activePid);
 
     els.webTokenInput.value = settings.webAccessToken || "";
     els.webTokenInput.type = "password";
     els.customProxyInput.value = settings.customProxyUrl || "";
+    renderProxyModeForm(
+      settings.proxyMode || (settings.customProxyUrl ? "custom" : "cloudflare")
+    );
     els.tariffLinkStatus.textContent = "";
     els.tariffLinkStatus.className = "health-status";
     renderTariffUI();
@@ -4812,7 +5131,7 @@
 
     els.persistKeyCheckbox.checked = Boolean(settings.persistKey);
     els.webSearchDefaultCheckbox.checked = Boolean(settings.webSearchDefault);
-    draftSearchProvider = settings.searchProvider || "tavily";
+    draftSearchProvider = settings.searchProvider || "ddg";
     draftSearchKeys = {
       tavily: settings.tavilyKey || "",
       brave: settings.searchApiKeys?.brave || "",
@@ -4840,19 +5159,22 @@
   }
 
   function collectFormSettings() {
-    const providerId = els.providerSelect.value;
+    const providerId = providerSelectCtrl?.getValue() || settings.providerId;
+    const proxyMode = ["cloudflare", "yandex", "custom"].includes(draftProxyMode)
+      ? draftProxyMode
+      : "cloudflare";
+    const customProxyUrl = normalizeBaseUrl(els.customProxyInput.value);
     return {
       providerId,
       baseUrl: normalizeBaseUrl(els.baseUrlInput.value),
       apiKey: els.apiKeyInput.value.trim(),
       model: els.modelInput.value.trim(),
-      customProxyUrl: normalizeBaseUrl(els.customProxyInput.value),
-      proxyUrl:
-        normalizeBaseUrl(els.customProxyInput.value) ||
-        normalizeBaseUrl(DEFAULT_CFG.proxyUrl || ""),
+      proxyMode,
+      customProxyUrl,
+      proxyUrl: resolveProxyUrlByMode(proxyMode, customProxyUrl),
       persistKey: els.persistKeyCheckbox.checked,
       webSearchDefault: els.webSearchDefaultCheckbox.checked,
-      searchProvider: draftSearchProvider || "tavily",
+      searchProvider: draftSearchProvider || "ddg",
       tavilyKey:
         draftSearchProvider === "tavily"
           ? els.tavilyKeyInput.value.trim()
@@ -4886,7 +5208,17 @@
     const isSynced = String(form.providerId || "").startsWith("tg:");
     if (!isBuiltin && !isSynced && !form.baseUrl) {
       switchSettingsTab("connection");
-      els.healthStatus.textContent = "Укажи Base URL в расширенных настройках.";
+      els.healthStatus.textContent =
+        form.providerId === "custom"
+          ? "Укажи Base URL."
+          : "Укажи Base URL в расширенных настройках.";
+      els.healthStatus.className = "health-status error";
+      return;
+    }
+    if (!isBuiltin && !isSynced && form.proxyMode === "custom" && !form.customProxyUrl) {
+      switchSettingsTab("connection");
+      if (els.advancedConnectionBox) els.advancedConnectionBox.open = true;
+      els.healthStatus.textContent = "Укажи URL своего CORS-прокси или выбери Cloudflare / Yandex.";
       els.healthStatus.className = "health-status error";
       return;
     }
@@ -4910,6 +5242,7 @@
       model: isBuiltin
         ? webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free")
         : form.model,
+      proxyMode: form.proxyMode,
       customProxyUrl: form.customProxyUrl,
       proxyUrl: form.proxyUrl,
       persistKey: form.persistKey,
@@ -5192,7 +5525,9 @@
     els.useBuiltinBtn.addEventListener("click", () => {
       settings.providerId = "qualby_builtin";
       settings.model = webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
-      els.providerSelect.value = settings.providerId;
+      if (providerSelectCtrl) {
+        providerSelectCtrl.setValue(settings.providerId, { silent: true });
+      }
       els.providerSelect.dataset.prev = settings.providerId;
       loadProviderIntoForm(settings.providerId);
       saveSettingsToStorage();
@@ -5635,20 +5970,49 @@
       btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
     });
 
-    els.providerSelect.addEventListener("change", () => {
-      const prevId = els.providerSelect.dataset.prev || settings.providerId;
-      draftKeys[prevId] = els.apiKeyInput.value.trim();
-      draftBaseUrls[prevId] = els.baseUrlInput.value.trim();
-      draftModels[prevId] = els.modelInput.value.trim();
+    providerSelectCtrl = createM3Select(els.providerSelect, {
+      onChange(nextId) {
+        const prevId = els.providerSelect.dataset.prev || settings.providerId;
+        draftKeys[prevId] = els.apiKeyInput.value.trim();
+        draftBaseUrls[prevId] = els.baseUrlInput.value.trim();
+        draftModels[prevId] = els.modelInput.value.trim();
+        els.providerSelect.dataset.prev = nextId;
+        loadProviderIntoForm(nextId);
+      },
+    });
+    populateProviderSelect();
+    if (providerSelectCtrl) {
+      providerSelectCtrl.setValue(settings.providerId, { silent: true });
+    }
 
-      const nextId = els.providerSelect.value;
-      els.providerSelect.dataset.prev = nextId;
-      loadProviderIntoForm(nextId);
+    proxyModeSelectCtrl = createM3Select(els.proxyModeSelect, {
+      onChange(nextMode) {
+        renderProxyModeForm(nextMode);
+      },
+    });
+    if (proxyModeSelectCtrl) {
+      proxyModeSelectCtrl.setOptions(PROXY_MODE_OPTIONS);
+      proxyModeSelectCtrl.setValue(settings.proxyMode || "cloudflare", { silent: true });
+    }
+
+    searchProviderSelectCtrl = createM3Select(els.searchProviderSelect, {
+      onChange(nextSearchId) {
+        if (draftSearchProvider === "tavily") {
+          draftSearchKeys.tavily = els.tavilyKeyInput.value.trim();
+        } else if (
+          draftSearchProvider === "brave" ||
+          draftSearchProvider === "exa" ||
+          draftSearchProvider === "serper"
+        ) {
+          draftSearchKeys[draftSearchProvider] = els.tavilyKeyInput.value.trim();
+        }
+        renderSearchProviderForm(nextSearchId);
+      },
     });
 
     if (els.modelInput) {
       els.modelInput.addEventListener("change", () => {
-        const pid = els.providerSelect?.value || settings.providerId;
+        const pid = providerSelectCtrl?.getValue() || settings.providerId;
         if (!isBuiltinMode(pid) && !isSyncedProviderMode(pid)) {
           syncByokPriceInputs(pid, els.modelInput.value.trim());
         }

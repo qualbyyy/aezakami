@@ -8,14 +8,14 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>AezakamiAI</title>
-  <script src="theme-init.js?v=57"></script>
+  <script src="theme-init.js?v=59"></script>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="favicon.svg">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=57">
+  <link rel="stylesheet" href="style.css?v=59">
   <style>
     :root{color-scheme:light dark}
     :root[data-theme="light"]{color-scheme:light}
@@ -543,8 +543,8 @@
 
           <!-- Tab: Connection -->
           <div class="tab-panel" id="tabConnection" role="tabpanel" aria-labelledby="settingsTabConnection" hidden>
-            <label class="field-label" for="providerSelect">Провайдер</label>
-            <select id="providerSelect" class="text-input select-input"></select>
+            <label class="field-label" id="providerSelectLabel">Провайдер</label>
+            <div class="m3-select" id="providerSelect" data-aria-labelledby="providerSelectLabel"></div>
 
             <p class="modal-hint builtin-api-note" id="builtinApiNote" hidden>
               <strong>Встроенная</strong> модель работает без ключа. Выбери другого провайдера выше, чтобы подключить свой API-ключ.
@@ -568,8 +568,7 @@
             <div id="modelFieldGroup">
               <label class="field-label" for="modelInput">Модель</label>
               <div class="setup-row">
-                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" list="modelsDatalist" placeholder="Введи ID модели или выбери ниже" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                <datalist id="modelsDatalist"></datalist>
+                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" placeholder="Введи ID модели или выбери ниже" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
                 <button type="button" class="btn-secondary" id="fetchModelsBtn">Список</button>
               </div>
               <div class="settings-models-list" id="settingsModelsList" hidden></div>
@@ -577,12 +576,20 @@
 
             <details class="m3-advanced" id="advancedConnectionBox">
               <summary>Расширенные настройки</summary>
-              <div class="m3-advanced-body">
-                <label class="field-label" for="baseUrlInput">Base URL</label>
-                <input type="url" id="baseUrlInput" name="qchat-base-url" class="text-input" placeholder="https://..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+              <div class="m3-advanced-body" id="advancedConnectionBody">
+                <div id="baseUrlFieldGroup">
+                  <label class="field-label" for="baseUrlInput">Base URL</label>
+                  <input type="url" id="baseUrlInput" name="qchat-base-url" class="text-input" placeholder="https://..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                </div>
 
-                <label class="field-label" for="customProxyInput">Свой CORS-прокси (необязательно)</label>
-                <input type="url" id="customProxyInput" name="qchat-proxy-url" class="text-input" placeholder="По умолчанию используется встроенный" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                <label class="field-label" id="proxyModeLabel">CORS-прокси</label>
+                <div class="m3-select" id="proxyModeSelect" data-aria-labelledby="proxyModeLabel"></div>
+                <p class="modal-hint" id="proxyModeHint" style="margin:6px 0 8px"></p>
+
+                <div id="customProxyFieldGroup" hidden>
+                  <label class="field-label" for="customProxyInput">URL своего CORS-прокси</label>
+                  <input type="url" id="customProxyInput" name="qchat-proxy-url" class="text-input" placeholder="https://your-proxy.example.com/proxy" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                </div>
               </div>
             </details>
 
@@ -650,8 +657,8 @@
               </span>
             </label>
 
-            <label class="field-label">Провайдер поиска</label>
-            <div class="search-provider-chips" id="searchProviderChips" role="radiogroup" aria-label="Провайдер поиска"></div>
+            <label class="field-label" id="searchProviderLabel">Провайдер поиска</label>
+            <div class="m3-select" id="searchProviderSelect" data-aria-labelledby="searchProviderLabel"></div>
             <p class="modal-hint" id="searchProviderDesc"></p>
 
             <div id="searchKeyFieldGroup">
@@ -696,7 +703,7 @@
                   <button type="button" class="stepper-btn" id="tokensDecBtn" aria-label="Уменьшить">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
                   </button>
-                  <input type="number" id="maxTokensInput" class="stepper-input" min="64" max="65536" step="256" placeholder="Авто">
+                  <input type="text" inputmode="numeric" id="maxTokensInput" class="stepper-input" placeholder="Авто" autocomplete="off">
                   <button type="button" class="stepper-btn" id="tokensIncBtn" aria-label="Увеличить">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                   </button>
@@ -953,9 +960,9 @@
   </div>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="config.js"></script>
-  <script src="markdown.js?v=57"></script>
-  <script src="providers.js?v=57"></script>
-  <script src="app.js?v=57"></script>
+  <script src="config.js?v=59"></script>
+  <script src="markdown.js?v=59"></script>
+  <script src="providers.js?v=59"></script>
+  <script src="app.js?v=59"></script>
 </body>
 </html>

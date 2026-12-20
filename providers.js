@@ -466,6 +466,10 @@
     );
   }
 
+  function isProxyGatewayRejectMessage(text) {
+    return /forbidden:\s*not authorized|origin not allowed/i.test(String(text || ""));
+  }
+
   async function shouldFallbackProxyResponse(res) {
     if (!res) return false;
     if (res.status === 451 || res.status === 502 || res.status === 503 || res.status === 504) {
@@ -474,7 +478,7 @@
     if (res.status === 403) {
       try {
         const body = await res.clone().text();
-        return isGeoBlockMessage(body);
+        return isGeoBlockMessage(body) || isProxyGatewayRejectMessage(body);
       } catch {
         return false;
       }
@@ -489,7 +493,11 @@
   }
 
   async function fetchViaProxy(targetUrl, settings, init, hasBody = true) {
-    const hasCustomProxy = Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
+    const proxyMode = String(settings.proxyMode || "").trim();
+    const hasCustomProxy =
+      proxyMode === "custom"
+        ? Boolean(normalizeBaseUrl(settings.customProxyUrl || ""))
+        : !proxyMode && Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
     const desktopFetch = getDesktopDirectFetch();
     if (desktopFetch && !hasCustomProxy && !isLocalEndpoint(targetUrl)) {
       const headers = buildHeaders(settings, hasBody);
@@ -502,7 +510,14 @@
     }
 
     const req = resolveRequest(targetUrl, settings, hasBody);
-    const fallbackProxy = normalizeBaseUrl(DEFAULT_CFG.fallbackProxyUrl || "");
+    const cfProxy = normalizeBaseUrl(DEFAULT_CFG.cloudflareProxyUrl || DEFAULT_CFG.fallbackProxyUrl || "");
+    const yandexProxy = normalizeBaseUrl(DEFAULT_CFG.yandexProxyUrl || "");
+    const fallbackProxy =
+      req.url === yandexProxy
+        ? cfProxy
+        : req.url === cfProxy
+          ? yandexProxy
+          : cfProxy;
     const canFallback =
       req.usedProxy && !hasCustomProxy && fallbackProxy && fallbackProxy !== req.url;
 
@@ -608,7 +623,7 @@
     },
     {
       id: "ddg",
-      name: "DuckDuckGo (без ключа)",
+      name: "DuckDuckGo",
       needsKey: false,
       needsUrl: false,
       keyPlaceholder: "",
@@ -965,7 +980,7 @@
   }
 
   function hasConfiguredWebSearch(settings) {
-    const provider = String(settings?.searchProvider || "tavily").trim();
+    const provider = String(settings?.searchProvider || "ddg").trim();
     if (provider === "ddg") return true;
     if (provider === "searxng") return Boolean(normalizeBaseUrl(settings?.searxngUrl || ""));
     if (provider === "brave" || provider === "exa" || provider === "serper") {
@@ -980,7 +995,7 @@
   }
 
   async function runWebSearch({ settings, query, maxResults = 5, signal }) {
-    const provider = String(settings?.searchProvider || "tavily").trim();
+    const provider = String(settings?.searchProvider || "ddg").trim();
     const limit = Math.min(8, Math.max(1, Number(maxResults || settings?.searchMaxResults) || 5));
     if (provider === "ddg") {
       return searchDuckDuckGo({ query, maxResults: limit, signal });
@@ -1457,7 +1472,7 @@
     let useOpenRouterWebTool = false;
 
     if (webSearch) {
-      const searchProvider = String(settings.searchProvider || "tavily").trim();
+      const searchProvider = String(settings.searchProvider || "ddg").trim();
       const tavilyKey = String(settings.tavilyKey || "").trim();
       const lastUser = [...messages].reverse().find((m) => m.role === "user");
       const needsSearch = shouldRunWebSearch(lastUser?.content, messages);
