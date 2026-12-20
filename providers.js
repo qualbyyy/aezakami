@@ -449,12 +449,20 @@
     return `${text.slice(0, 220)} (HTTP ${res.status})`;
   }
 
+  function isYandexCloudProxyUrl(proxyUrl) {
+    return /^https:\/\/functions\.yandexcloud\.net\//i.test(String(proxyUrl || "").trim());
+  }
+
   function resolveRequest(targetUrl, settings, hasBody = true, proxyOverride = null) {
     const proxyUrl = normalizeBaseUrl(proxyOverride !== null ? proxyOverride : settings.proxyUrl);
     const headers = buildHeaders(settings, hasBody);
 
     if (proxyUrl && !isLocalEndpoint(targetUrl)) {
       headers["X-Proxy-Target"] = targetUrl;
+      if (isYandexCloudProxyUrl(proxyUrl) && headers.Authorization) {
+        headers["X-Upstream-Authorization"] = headers.Authorization;
+        delete headers.Authorization;
+      }
       return { url: proxyUrl, headers, errorTarget: proxyUrl, usedProxy: true };
     }
     return { url: targetUrl, headers, errorTarget: normalizeBaseUrl(settings.baseUrl), usedProxy: false };

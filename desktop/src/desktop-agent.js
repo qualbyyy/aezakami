@@ -2991,9 +2991,14 @@
     }
     const { proxyUrl } = getAgentProxyConfig(settings);
     if (proxyUrl && !isLocalTarget(targetUrl)) {
+      const nextHeaders = { ...headers, "X-Proxy-Target": targetUrl };
+      if (/^https:\/\/functions\.yandexcloud\.net\//i.test(proxyUrl) && nextHeaders.Authorization) {
+        nextHeaders["X-Upstream-Authorization"] = nextHeaders.Authorization;
+        delete nextHeaders.Authorization;
+      }
       return {
         url: proxyUrl,
-        headers: { ...headers, "X-Proxy-Target": targetUrl },
+        headers: nextHeaders,
         usedProxy: true,
       };
     }
