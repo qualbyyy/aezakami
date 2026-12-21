@@ -1113,9 +1113,15 @@
 
   let lastTurnSteps = [];
   let folderBtn = null;
+  let folderMenuClearBtn = null;
+  let githubMenuRow = null;
+  let githubMenuLabel = null;
+  let githubMenuClearBtn = null;
   let rootFolderBtn = null;
   let folderChip = null;
   let folderChipName = null;
+  let githubChip = null;
+  let githubChipName = null;
   let mcpChip = null;
   let trustBtn = null;
   let trustPopover = null;
@@ -1216,8 +1222,6 @@
     card.append(meta, createM3Toggle({ id, checked, onChange, ariaLabel: label }));
     return card;
   }
-  let headerAgentBadge = null;
-  let headerAgentFolder = null;
   let defaultPromptPlaceholder = "";
   let activeConfirmCleanup = null;
   let activeAgentMsgId = null;
@@ -1249,86 +1253,147 @@
       .join("\n");
   }
 
+  const GITHUB_ICON_SVG =
+    `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>`;
+
+  function getTrustIconSvg(modeId) {
+    if (modeId === "auto_all") {
+      return `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
+    }
+    if (modeId === "auto_edit") {
+      return `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+    }
+    return `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+  }
+
+  function detectStepIcon(stepOrText) {
+    const raw = typeof stepOrText === "string" ? stepOrText : `${stepOrText?.desc || ""} ${stepOrText?.target || ""}`;
+    if (/github/i.test(raw)) return GITHUB_ICON_SVG;
+    if (/команд|скрипт|git\b|shell|терминал/i.test(raw)) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
+    }
+    if (/http|url|загружаю|ссылк|сайт/i.test(raw)) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`;
+    }
+    if (/поиск|ищу/i.test(raw)) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+    }
+    if (/mcp/i.test(raw)) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v6"/><path d="M8 2v6"/><path d="M16 2v6"/><rect x="6" y="8" width="12" height="8" rx="4"/><path d="M12 16v6"/></svg>`;
+    }
+    if (/папк|список файлов|архив|изучаю/i.test(raw)) {
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+    }
+    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+  }
+
+  function formatRussianStepsCount(n) {
+    const m10 = n % 10;
+    const m100 = n % 100;
+    const w = m10 === 1 && m100 !== 11 ? "шаг" : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "шага" : "шагов";
+    return `${n} ${w}`;
+  }
+
+  function humanStepTitle(step) {
+    const desc = String(step?.desc || "").trim();
+    const target = String(step?.target || "").trim();
+    if (/^github папка$/i.test(desc)) return target === "/" || !target ? "Открыл корень GitHub" : `Открыл папку GitHub · ${target}`;
+    if (/^github файл$/i.test(desc)) return `Прочитал ${target}`;
+    if (/^github поиск$/i.test(desc)) return `Искал в коде GitHub: ${target}`;
+    if (/^github ветки$/i.test(desc)) return `Проверил ветки GitHub`;
+    if (/^список файлов$/i.test(desc)) return target === "." || !target ? "Открыл рабочую папку" : `Открыл папку ${target}`;
+    if (desc && target) return `${desc} · ${target}`;
+    return desc || target || "Выполнил действие";
+  }
+
   function summarizeSteps(steps) {
-    let files = 0;
-    let cmds = 0;
-    let errs = 0;
-    for (const s of steps) {
-      if (s.kind === "error") errs++;
-      else if (s.kind === "cmd") cmds++;
-      else files++;
-    }
-    const parts = [];
-    if (files > 0) {
-      const m10 = files % 10;
-      const m100 = files % 100;
-      const w =
-        m10 === 1 && m100 !== 11 ? "файл" : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? "файла" : "файлов";
-      parts.push(`${files} ${w}`);
-    }
-    if (cmds > 0) {
-      const m10 = cmds % 10;
-      const m100 = cmds % 100;
-      const w =
-        m10 === 1 && m100 !== 11
-          ? "команда"
-          : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)
-          ? "команды"
-          : "команд";
-      parts.push(`${cmds} ${w}`);
-    }
-    if (errs > 0) {
-      parts.push(`${errs} ош.`);
-    }
-    return parts.join(" · ") || `${steps.length} шаг.`;
+    if (!Array.isArray(steps) || steps.length === 0) return "";
+    const last = steps[steps.length - 1];
+    const errs = steps.filter((s) => s?.kind === "error").length;
+    if (steps.length === 1) return humanStepTitle(last);
+    const hasGh = steps.some((s) => /github/i.test(String(s?.desc || "")));
+    const hasEdit = steps.some((s) => s?.kind === "edit");
+    const hasCmd = steps.some((s) => s?.kind === "cmd");
+    if (errs > 0) return `${humanStepTitle(last)}`;
+    if (hasGh) return `Работа с GitHub · ${humanStepTitle(last)}`;
+    if (hasEdit) return `Обновил файлы · ${humanStepTitle(last)}`;
+    if (hasCmd) return `Выполнил команды · ${humanStepTitle(last)}`;
+    return humanStepTitle(last);
   }
 
   function buildStepsDetailsEl(steps) {
-    const details = document.createElement("details");
-    details.className = "agent-steps-wrap";
-    details.dataset.agentSteps = "1";
+    const hasErr = steps.some((s) => s?.kind === "error");
+    const primaryStep = steps[steps.length - 1] || steps[0];
+    const wrap = document.createElement("div");
+    wrap.className = `aez-activity agent-steps-wrap${hasErr ? " has-error" : ""}`;
+    wrap.dataset.agentSteps = "1";
 
-    const summary = document.createElement("summary");
-    summary.className = "agent-steps-summary";
-    summary.innerHTML =
-      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-      `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>` +
-      `<span class="agent-steps-badge">Агент</span>` +
-      `<span>${escHtml(summarizeSteps(steps))}</span>` +
-      `<span class="agent-steps-chevron" aria-hidden="true">` +
-      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>` +
-      `</span>`;
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "aez-activity-trigger";
+    trigger.setAttribute("aria-expanded", "false");
 
-    const list = document.createElement("div");
-    list.className = "agent-steps-list";
+    const ring = document.createElement("span");
+    ring.className = "aez-activity-ring";
+    ring.setAttribute("aria-hidden", "true");
+    ring.innerHTML = detectStepIcon(primaryStep);
+
+    const copy = document.createElement("span");
+    copy.className = "aez-activity-copy";
+    const titleEl = document.createElement("span");
+    titleEl.className = "aez-activity-title";
+    titleEl.textContent = summarizeSteps(steps);
+    const subEl = document.createElement("span");
+    subEl.className = "aez-activity-sub";
+    const errCount = steps.filter((s) => s?.kind === "error").length;
+    subEl.textContent = errCount > 0
+      ? `${formatRussianStepsCount(steps.length)} · ош.: ${errCount}`
+      : `${formatRussianStepsCount(steps.length)}${primaryStep?.detail ? ` · ${String(primaryStep.detail).split("\n")[0].slice(0, 40)}` : ""}`;
+    copy.append(titleEl, subEl);
+
+    const chev = document.createElement("span");
+    chev.className = "aez-activity-chev";
+    chev.setAttribute("aria-hidden", "true");
+    chev.innerHTML =
+      `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+
+    trigger.append(ring, copy, chev);
+    trigger.addEventListener("click", () => {
+      const open = wrap.classList.toggle("is-open");
+      trigger.setAttribute("aria-expanded", String(open));
+    });
+
+    const drawer = document.createElement("div");
+    drawer.className = "aez-activity-drawer";
+    const drawerInner = document.createElement("div");
+    drawerInner.className = "aez-activity-drawer-inner";
+    const timeline = document.createElement("div");
+    timeline.className = "aez-timeline";
+
+    const checkSvg =
+      `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+    const errSvg =
+      `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 
     for (const step of steps) {
-      const card = document.createElement("div");
-      card.className = "agent-step-card";
-      const statusCls =
-        step.kind === "read"
-          ? "is-read"
-          : step.kind === "edit"
-          ? "is-edit"
-          : step.kind === "cmd"
-          ? "is-cmd"
-          : "is-error";
-      const statusText =
-        step.kind === "read"
-          ? "Прочитано"
-          : step.kind === "edit"
-          ? "Изменено"
-          : step.kind === "cmd"
-          ? "Выполнено"
-          : "Ошибка";
+      const row = document.createElement("div");
+      row.className = "aez-t-step";
+
+      const dot = document.createElement("span");
+      dot.className = `aez-t-dot${step.kind === "error" ? " is-err" : ""}`;
+      dot.innerHTML = step.kind === "error" ? errSvg : checkSvg;
+
+      const body = document.createElement("div");
+      body.className = "aez-t-body";
 
       const head = document.createElement("div");
-      head.className = "agent-step-head";
-      head.innerHTML =
-        `<span class="agent-step-label">${step.desc ? `<span>${escHtml(step.desc)}:</span>` : ""}<span class="agent-step-target">${escHtml(step.target)}</span></span>` +
-        `<span class="agent-step-actions"></span>`;
-      const actionsWrap = head.querySelector(".agent-step-actions");
-      if (step.snapshotId && actionsWrap) {
+      head.className = "aez-t-head";
+      const tTitle = document.createElement("span");
+      tTitle.className = "aez-t-title";
+      tTitle.textContent = humanStepTitle(step);
+      head.appendChild(tTitle);
+
+      if (step.snapshotId) {
         const undoBtn = document.createElement("button");
         undoBtn.type = "button";
         undoBtn.className = "agent-step-undo-btn";
@@ -1348,21 +1413,32 @@
             undoBtn.title = typeof err === "string" ? err : err?.message || "Не удалось откатить";
           }
         });
-        actionsWrap.appendChild(undoBtn);
+        head.appendChild(undoBtn);
       }
-      const badge = document.createElement("span");
-      badge.className = `agent-step-status ${statusCls}`;
-      badge.textContent = statusText;
-      if (actionsWrap) actionsWrap.appendChild(badge);
-      card.appendChild(head);
 
-      if (step.detail) {
+      body.appendChild(head);
+
+      const firstLine = step.detail ? String(step.detail).split("\n")[0].trim() : "";
+      if (firstLine) {
+        const meta = document.createElement("div");
+        meta.className = "aez-t-meta";
+        meta.textContent = firstLine.slice(0, 120);
+        body.appendChild(meta);
+      }
+
+      if (step.detail && (step.isDiff || String(step.detail).includes("\n") || String(step.detail).length > 100)) {
+        const rawDet = document.createElement("details");
+        rawDet.className = "aez-t-raw";
+        const rawSum = document.createElement("summary");
+        rawSum.textContent = step.isDiff ? "Показать правки" : "Детали";
         const pre = document.createElement("pre");
         pre.className = "agent-step-pre";
         if (step.isDiff) pre.innerHTML = formatDiffHtml(step.detail);
         else pre.textContent = step.detail;
-        card.appendChild(pre);
+        rawDet.append(rawSum, pre);
+        body.appendChild(rawDet);
       }
+
       if (Array.isArray(step.images) && step.images.length > 0) {
         const imgRow = document.createElement("div");
         imgRow.className = "agent-step-images";
@@ -1376,14 +1452,17 @@
           });
           imgRow.appendChild(img);
         }
-        card.appendChild(imgRow);
+        body.appendChild(imgRow);
       }
-      list.appendChild(card);
+
+      row.append(dot, body);
+      timeline.appendChild(row);
     }
 
-    details.append(summary, list);
+    drawerInner.appendChild(timeline);
+    drawer.appendChild(drawerInner);
+    wrap.append(trigger, drawer);
 
-    // Quick-open chips for created/updated files (visible even when steps are collapsed)
     const openable = [];
     const seen = new Set();
     for (const step of steps) {
@@ -1457,10 +1536,10 @@
         chip.append(openBtn, revealBtn);
         bar.appendChild(chip);
       }
-      details.appendChild(bar);
+      wrap.appendChild(bar);
     }
 
-    return details;
+    return wrap;
   }
 
   function showApprovalDialog({
@@ -2047,13 +2126,16 @@
     ) {
       return;
     }
-    const wasOpen = Boolean(existing?.open);
+    const wasOpen = Boolean(existing?.classList.contains("is-open"));
     if (existing) existing.remove();
-    const details = buildStepsDetailsEl(steps);
-    details.__agentStepsRef = steps;
-    details.__agentStepsCount = steps.length;
-    if (wasOpen) details.open = true;
-    el.prepend(details);
+    const wrap = buildStepsDetailsEl(steps);
+    wrap.__agentStepsRef = steps;
+    wrap.__agentStepsCount = steps.length;
+    if (wasOpen) {
+      wrap.classList.add("is-open");
+      wrap.querySelector(".aez-activity-trigger")?.setAttribute("aria-expanded", "true");
+    }
+    el.prepend(wrap);
   }
 
   function attachStepsToMsgId(msgId, steps) {
@@ -2319,14 +2401,29 @@
       if (pill) pill.remove();
       return;
     }
+    // Replace noisy joking placeholder while agent executes a real step
+    last.querySelectorAll(".thinking-inline-wrap").forEach((n) => {
+      const liveLbl = n.querySelector('[data-thinking-live="1"]');
+      if (liveLbl && !n.hasAttribute("data-thinking-stalled")) {
+        liveLbl.textContent = "Анализирую результат…";
+      }
+    });
     if (!pill) {
       pill = document.createElement("div");
-      pill.className = "agent-live-pill";
-      pill.innerHTML = `<span class="agent-live-dot" aria-hidden="true"></span><span class="agent-live-text"></span>`;
+      pill.className = "aez-activity is-running agent-live-pill";
+      pill.innerHTML =
+        `<div class="aez-activity-trigger">` +
+        `<span class="aez-activity-ring" aria-hidden="true"></span>` +
+        `<span class="aez-activity-copy">` +
+        `<span class="aez-activity-title agent-live-text"></span>` +
+        `<span class="aez-activity-sub">выполняю…</span>` +
+        `</span></div>`;
       last.prepend(pill);
     }
+    const ring = pill.querySelector(".aez-activity-ring");
+    if (ring) ring.innerHTML = detectStepIcon(text);
     const span = pill.querySelector(".agent-live-text");
-    if (span) span.textContent = `Агент · ${text}`;
+    if (span) span.textContent = text;
     if (typeof window.QChatScrollToBottom === "function") {
       window.QChatScrollToBottom(false);
     }
@@ -4674,6 +4771,9 @@
 
     if (!active) {
       folderChip.hidden = true;
+      if (githubChip) githubChip.hidden = true;
+      if (folderMenuClearBtn) folderMenuClearBtn.hidden = true;
+      if (githubMenuRow) githubMenuRow.hidden = true;
       trustBtn.hidden = true;
       if (modeSegWrap) modeSegWrap.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
@@ -4684,7 +4784,6 @@
       if (menuAgentDivider) menuAgentDivider.hidden = true;
       if (trustPopover) trustPopover.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
-      if (headerAgentBadge) headerAgentBadge.hidden = true;
       if (composerBox) composerBox.classList.remove("is-agent-mode");
       document.getElementById("composerMetaRow")?.classList.remove("is-agent-mode");
       if (promptInput && defaultPromptPlaceholder) {
@@ -4697,17 +4796,39 @@
       folderChip.hidden = false;
       folderChipName.textContent = workspace.name;
       folderChip.title = workspace.path;
+      if (folderMenuClearBtn) folderMenuClearBtn.hidden = false;
       if (rulesBtn) rulesBtn.hidden = false;
       if (rulesMenuBtn) rulesMenuBtn.hidden = false;
       if (skillsBtn) skillsBtn.hidden = false;
       if (skillsMenuBtn) skillsMenuBtn.hidden = false;
     } else {
       folderChip.hidden = true;
+      if (folderMenuClearBtn) folderMenuClearBtn.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
       if (rulesMenuBtn) rulesMenuBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
       if (skillsMenuBtn) skillsMenuBtn.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
+    }
+
+    if (githubChip) {
+      if (ghActive && !workspace) {
+        const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
+        githubChip.hidden = false;
+        if (githubChipName) githubChipName.textContent = shortRepo;
+        githubChip.title = `GitHub: ${githubStatus.activeRepo}`;
+      } else {
+        githubChip.hidden = true;
+      }
+    }
+    if (githubMenuRow) {
+      if (ghActive) {
+        const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
+        githubMenuRow.hidden = false;
+        if (githubMenuLabel) githubMenuLabel.textContent = `GitHub · ${shortRepo}`;
+      } else {
+        githubMenuRow.hidden = true;
+      }
     }
 
     if (menuAgentDivider) {
@@ -4739,29 +4860,9 @@
 
     trustBtn.hidden = false;
     const mode = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
-    trustBtn.textContent = mode.label;
+    trustBtn.innerHTML = `${getTrustIconSvg(mode.id)}<span>${escHtml(mode.label)}</span>`;
     trustBtn.dataset.mode = mode.id;
 
-    if (headerAgentBadge) {
-      headerAgentBadge.hidden = false;
-      const badgeText = workspace
-        ? mcpActive
-          ? `${workspace.name} + MCP`
-          : ghActive
-          ? `${workspace.name} + GH`
-          : workspace.name
-        : ghActive
-        ? githubStatus.activeRepo
-        : connectedMcp.length === 1
-        ? `MCP · ${connectedMcp[0].name}`
-        : `MCP (${connectedMcp.length})`;
-      headerAgentBadge.title = workspace
-        ? `Режим агента · ${workspace.path} (${mode.label})`
-        : ghActive
-        ? `Режим агента · GitHub ${githubStatus.activeRepo} (${mode.label})`
-        : `Режим агента · MCP (${mode.label})`;
-      if (headerAgentFolder) headerAgentFolder.textContent = badgeText;
-    }
     if (composerBox) composerBox.classList.add("is-agent-mode");
     document.getElementById("composerMetaRow")?.classList.add("is-agent-mode");
     if (promptInput) {
@@ -6869,10 +6970,60 @@
         if (rootOpt?.path) selectWorkspacePath(rootOpt.path);
       });
 
+      const folderRow = document.createElement("div");
+      folderRow.className = "composer-menu-row";
+      folderMenuClearBtn = document.createElement("button");
+      folderMenuClearBtn.type = "button";
+      folderMenuClearBtn.className = "composer-menu-clear";
+      folderMenuClearBtn.hidden = true;
+      folderMenuClearBtn.title = "Отключить рабочую папку";
+      folderMenuClearBtn.setAttribute("aria-label", "Отключить рабочую папку");
+      folderMenuClearBtn.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">` +
+        `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+      folderMenuClearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearFolder();
+      });
+      folderRow.append(folderBtn, folderMenuClearBtn);
+
+      githubMenuRow = document.createElement("div");
+      githubMenuRow.className = "composer-menu-row";
+      githubMenuRow.hidden = true;
+      const ghOpenBtn = document.createElement("button");
+      ghOpenBtn.type = "button";
+      ghOpenBtn.className = "tool-chip composer-menu-item";
+      ghOpenBtn.setAttribute("aria-pressed", "true");
+      ghOpenBtn.innerHTML = `${GITHUB_ICON_SVG}<span class="tool-chip-label">GitHub</span>`;
+      githubMenuLabel = ghOpenBtn.querySelector(".tool-chip-label");
+      ghOpenBtn.addEventListener("click", () => {
+        menu.classList.remove("is-open");
+        const plus = document.getElementById("mobileToolsBtn");
+        if (plus) plus.setAttribute("aria-expanded", "false");
+        openSettingsSkillsTab();
+      });
+      githubMenuClearBtn = document.createElement("button");
+      githubMenuClearBtn.type = "button";
+      githubMenuClearBtn.className = "composer-menu-clear";
+      githubMenuClearBtn.title = "Отключить GitHub-репозиторий";
+      githubMenuClearBtn.setAttribute("aria-label", "Отключить GitHub-репозиторий");
+      githubMenuClearBtn.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">` +
+        `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+      githubMenuClearBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        githubStatus = await invoke("github_select_repo", { fullName: "", branch: null }).catch(() => ({ ...githubStatus, activeRepo: null, activeBranch: null }));
+        githubBranches = [];
+        updateDesktopUI();
+        if (settingsSkillsPane && !settingsSkillsPane.hidden) renderSettingsSkillsTab();
+      });
+      githubMenuRow.append(ghOpenBtn, githubMenuClearBtn);
+
       if (!androidBridge) {
         menu.prepend(rootFolderBtn);
       }
-      menu.prepend(folderBtn);
+      menu.prepend(githubMenuRow);
+      menu.prepend(folderRow);
 
       // Mobile '+' menu agent controls (Действие | План, Правила, Навыки)
       menuAgentDivider = document.createElement("div");
@@ -6955,25 +7106,7 @@
       menu.append(menuAgentDivider, modeMenuRow, rulesMenuBtn, skillsMenuBtn);
     }
 
-    // 1b. Add unmistakable «Агент» indicator chip in the top bar when a workspace folder is selected
-    const topBarLeft = document.querySelector(".top-bar-left");
-    if (topBarLeft && !document.getElementById("desktopAgentHeaderBadge")) {
-      headerAgentBadge = document.createElement("button");
-      headerAgentBadge.type = "button";
-      headerAgentBadge.id = "desktopAgentHeaderBadge";
-      headerAgentBadge.className = "desktop-agent-header-badge";
-      headerAgentBadge.hidden = true;
-      headerAgentBadge.innerHTML =
-        `<span class="desktop-agent-dot" aria-hidden="true"></span>` +
-        `<span class="desktop-agent-badge-label">Агент</span>` +
-        `<span class="desktop-agent-badge-sep" aria-hidden="true">·</span>` +
-        `<span class="desktop-agent-badge-folder"></span>`;
-      headerAgentFolder = headerAgentBadge.querySelector(".desktop-agent-badge-folder");
-      headerAgentBadge.addEventListener("click", pickFolder);
-      topBarLeft.appendChild(headerAgentBadge);
-    }
-
-    // 2. Add compact folder chip + trust mode pill + skills button inside .composer-active-chips
+    // 2. Add compact folder / GitHub chips + trust mode pill + skills button inside .composer-active-chips
     const chips = document.getElementById("composerActiveChips");
     if (chips && !document.getElementById("desktopFolderChip")) {
       folderChip = document.createElement("div");
@@ -7083,7 +7216,36 @@
         openSettingsSkillsTab();
       });
 
-      chips.append(folderChip, mcpChip, modeSegWrap, trustBtn, rulesBtn, skillsBtn);
+      githubChip = document.createElement("div");
+      githubChip.id = "desktopGithubChip";
+      githubChip.className = "desktop-folder-chip";
+      githubChip.hidden = true;
+      const ghChipOpen = document.createElement("button");
+      ghChipOpen.type = "button";
+      ghChipOpen.className = "desktop-folder-chip-btn";
+      ghChipOpen.innerHTML = GITHUB_ICON_SVG;
+      githubChipName = document.createElement("span");
+      githubChipName.className = "desktop-folder-chip-name";
+      ghChipOpen.appendChild(githubChipName);
+      ghChipOpen.addEventListener("click", () => openSettingsSkillsTab());
+      const ghChipClear = document.createElement("button");
+      ghChipClear.type = "button";
+      ghChipClear.className = "desktop-folder-chip-clear";
+      ghChipClear.setAttribute("aria-label", "Отключить GitHub");
+      ghChipClear.title = "Отключить GitHub-репозиторий";
+      ghChipClear.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">` +
+        `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+      ghChipClear.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        githubStatus = await invoke("github_select_repo", { fullName: "", branch: null }).catch(() => ({ ...githubStatus, activeRepo: null, activeBranch: null }));
+        githubBranches = [];
+        updateDesktopUI();
+        if (settingsSkillsPane && !settingsSkillsPane.hidden) renderSettingsSkillsTab();
+      });
+      githubChip.append(ghChipOpen, ghChipClear);
+
+      chips.append(folderChip, githubChip, mcpChip, modeSegWrap, trustBtn, rulesBtn, skillsBtn);
       initMentionAutocomplete();
 
       trustPopover = document.createElement("div");

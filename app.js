@@ -274,6 +274,8 @@
     reasoningPopover: $("reasoningPopover"),
     searchStatusChip: $("searchStatusChip"),
     searchStatusChipText: $("searchStatusChipText"),
+    webSearchStateBadge: $("webSearchStateBadge"),
+    personaResetBtn: $("personaResetBtn"),
     searchCountDecBtn: $("searchCountDecBtn"),
     searchCountIncBtn: $("searchCountIncBtn"),
     searchCountVal: $("searchCountVal"),
@@ -1380,6 +1382,9 @@
   function syncSearchUI() {
     const count = getSearchMaxResults();
     els.webSearchToggleBtn.setAttribute("aria-pressed", String(webSearchActive));
+    if (els.webSearchStateBadge) {
+      els.webSearchStateBadge.textContent = webSearchActive ? "Вкл" : "Выкл";
+    }
     if (els.searchStatusChip) {
       els.searchStatusChip.hidden = false;
       els.searchStatusChip.setAttribute("aria-pressed", String(webSearchActive));
@@ -1464,6 +1469,9 @@
     if (els.personaStatusChip && els.personaStatusChipText) {
       els.personaStatusChip.hidden = !isCustom;
       els.personaStatusChipText.textContent = persona.name;
+    }
+    if (els.personaResetBtn) {
+      els.personaResetBtn.hidden = !isCustom;
     }
   }
 
@@ -2712,12 +2720,21 @@
   function loadChats() {
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.chats), []);
     if (!Array.isArray(saved)) return [];
-    return saved
+    const cleaned = saved
       .filter((c) => c && typeof c === "object" && c.id)
       .map((c) => ({
         ...c,
         messages: Array.isArray(c.messages) ? c.messages : [],
-      }));
+      }))
+      .filter((c) => c.messages.length > 0);
+    if (cleaned.length !== saved.length) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(cleaned));
+      } catch {
+        // игнорируем
+      }
+    }
+    return cleaned;
   }
 
   function saveChats() {
@@ -2752,6 +2769,21 @@
     return chats.find((c) => c.id === activeChatId) || null;
   }
 
+  function openDraftChat() {
+    editingMsgId = null;
+    pendingAttachments = [];
+    renderAttachmentTray();
+    webSearchActive = Boolean(settings.webSearchDefault);
+    syncSearchUI();
+    setActiveChatId(null);
+    setStreamingUI(false);
+    renderChatList();
+    renderMessages();
+    updateComposerState();
+    closeMobileSidebar();
+    focusInputDesktopOnly(els.promptInput);
+  }
+
   function createNewChat({ activate = true } = {}) {
     const chat = {
       id: uid(),
@@ -2761,20 +2793,8 @@
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    chats.unshift(chat);
-    saveChats();
     if (activate) {
-      editingMsgId = null;
-      pendingAttachments = [];
-      renderAttachmentTray();
-      webSearchActive = Boolean(settings.webSearchDefault);
-      setActiveChatId(chat.id);
-      setStreamingUI(false);
-      renderChatList();
-      renderMessages();
-      updateComposerState();
-      closeMobileSidebar();
-      focusInputDesktopOnly(els.promptInput);
+      openDraftChat();
     }
     return chat;
   }
@@ -3171,7 +3191,7 @@
       const byId = new Map(chats.map((c) => [c.id, c]));
       const activeChatNow = getActiveChat();
       for (const rc of remoteChats) {
-        if (!rc?.id || !Array.isArray(rc.messages)) continue;
+        if (!rc?.id || !Array.isArray(rc.messages) || rc.messages.length === 0) continue;
         const local = byId.get(rc.id);
         const rUpdated = Number(rc.updatedAt) || 0;
         if (!local) {
@@ -4239,6 +4259,7 @@
     }
     renderChatList();
     renderMessages();
+    if (!activeChatId) updateComposerState();
   }
 
   function renderChatList() {
@@ -4403,82 +4424,94 @@
 
     if (valid.length === 0) return null;
 
-    const details = document.createElement("details");
-    details.className = "sources-capsule-wrap";
+    const globeSvg =
+      `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`;
+    const checkSvg =
+      `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
 
-    const summary = document.createElement("summary");
-    summary.className = "sources-capsule";
+    const wrap = document.createElement("div");
+    wrap.className = "aez-activity";
 
-    const stack = document.createElement("span");
-    stack.className = "sources-favicon-stack";
-    const uniqueHosts = [];
-    for (const item of valid) {
-      if (!uniqueHosts.includes(item.host) && uniqueHosts.length < 3) {
-        uniqueHosts.push(item.host);
-        const img = document.createElement("img");
-        img.className = "sources-favicon";
-        img.src = item.favicon;
-        img.alt = "";
-        img.loading = "lazy";
-        img.addEventListener("error", () => img.remove());
-        stack.appendChild(img);
-      }
-    }
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "aez-activity-trigger";
+    trigger.setAttribute("aria-expanded", "false");
 
-    const label = document.createElement("span");
-    label.className = "sources-capsule-label";
-    label.textContent = `Поиск в сети · ${formatSourcesCountLabel(valid.length)}`;
+    const ring = document.createElement("span");
+    ring.className = "aez-activity-ring";
+    ring.setAttribute("aria-hidden", "true");
+    ring.innerHTML = globeSvg;
 
-    const chevron = document.createElement("span");
-    chevron.className = "sources-capsule-chevron";
-    chevron.setAttribute("aria-hidden", "true");
-    chevron.innerHTML =
-      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+    const copy = document.createElement("span");
+    copy.className = "aez-activity-copy";
+    const titleEl = document.createElement("span");
+    titleEl.className = "aez-activity-title";
+    titleEl.textContent = searchQueryText
+      ? `Поиск: ${searchQueryText.length > 46 ? `${searchQueryText.slice(0, 46)}…` : searchQueryText}`
+      : "Поиск в интернете";
+    const subEl = document.createElement("span");
+    subEl.className = "aez-activity-sub";
+    subEl.textContent = `2 шага · ${formatSourcesCountLabel(valid.length)}`;
+    copy.append(titleEl, subEl);
 
-    summary.append(stack, label, chevron);
+    const chev = document.createElement("span");
+    chev.className = "aez-activity-chev";
+    chev.setAttribute("aria-hidden", "true");
+    chev.innerHTML =
+      `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
 
+    trigger.append(ring, copy, chev);
+    trigger.addEventListener("click", () => {
+      const open = wrap.classList.toggle("is-open");
+      trigger.setAttribute("aria-expanded", String(open));
+    });
+
+    const drawer = document.createElement("div");
+    drawer.className = "aez-activity-drawer";
+    const drawerInner = document.createElement("div");
+    drawerInner.className = "aez-activity-drawer-inner";
+    const timeline = document.createElement("div");
+    timeline.className = "aez-timeline";
+
+    const s1 = document.createElement("div");
+    s1.className = "aez-t-step";
+    s1.innerHTML =
+      `<span class="aez-t-dot">${checkSvg}</span>` +
+      `<div class="aez-t-body"><div class="aez-t-title">Выполнил поиск в сети</div>` +
+      (searchQueryText ? `<div class="aez-t-meta">${escapeHtml(searchQueryText)}</div>` : "") +
+      `</div>`;
+
+    const s2 = document.createElement("div");
+    s2.className = "aez-t-step";
+    const s2Dot = document.createElement("span");
+    s2Dot.className = "aez-t-dot";
+    s2Dot.innerHTML = checkSvg;
+    const s2Body = document.createElement("div");
+    s2Body.className = "aez-t-body";
+    const s2Title = document.createElement("div");
+    s2Title.className = "aez-t-title";
+    s2Title.textContent = `Изучил ${formatSourcesCountLabel(valid.length)}`;
     const list = document.createElement("div");
-    list.className = "sources-drawer";
-
-    if (searchQueryText) {
-      const qMeta = document.createElement("div");
-      qMeta.className = "sources-query-meta";
-      qMeta.textContent = `Запрос: ${searchQueryText}`;
-      list.appendChild(qMeta);
-    }
-
+    list.className = "aez-t-source-list";
     for (const item of valid) {
       const a = document.createElement("a");
-      a.className = "sources-drawer-item";
+      a.className = "aez-t-source-chip";
       a.href = item.url;
       a.target = "_blank";
       a.rel = "noopener noreferrer";
-
-      const img = document.createElement("img");
-      img.className = "sources-item-icon";
-      img.src = item.favicon;
-      img.alt = "";
-      img.loading = "lazy";
-      img.addEventListener("error", () => {
-        img.style.display = "none";
-      });
-
-      const meta = document.createElement("div");
-      meta.className = "sources-item-meta";
-      const title = document.createElement("span");
-      title.className = "sources-item-title";
-      title.textContent = item.title;
-      const domain = document.createElement("span");
-      domain.className = "sources-item-domain";
-      domain.textContent = item.host;
-      meta.append(title, domain);
-
-      a.append(img, meta);
+      a.title = item.title;
+      a.textContent = item.host;
       list.appendChild(a);
     }
+    s2Body.append(s2Title, list);
+    s2.append(s2Dot, s2Body);
 
-    details.append(summary, list);
-    return details;
+    timeline.append(s1, s2);
+    drawerInner.appendChild(timeline);
+    drawer.appendChild(drawerInner);
+    wrap.append(trigger, drawer);
+    return wrap;
   }
 
   function createMessageElement(msg, index, total, options = {}) {
@@ -4492,10 +4525,18 @@
 
     if (!isUser) {
       if (searching) {
-        const pill = document.createElement("div");
-        pill.className = "msg-searching";
-        pill.textContent = "Ищу в интернете…";
-        wrap.appendChild(pill);
+        const live = document.createElement("div");
+        live.className = "aez-activity is-running msg-searching";
+        live.innerHTML =
+          `<div class="aez-activity-trigger">` +
+          `<span class="aez-activity-ring" aria-hidden="true">` +
+          `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>` +
+          `</span>` +
+          `<span class="aez-activity-copy">` +
+          `<span class="aez-activity-title">Ищу в интернете</span>` +
+          `<span class="aez-activity-sub">подбираю источники и страницы…</span>` +
+          `</span></div>`;
+        wrap.appendChild(live);
       } else {
         const topSources = renderSourcesStrip(msg.sources, msg.searchQuery);
         if (topSources) wrap.appendChild(topSources);
@@ -5073,7 +5114,9 @@
 
     let chat = getActiveChat();
     if (!chat) {
-      chat = createNewChat({ activate: true });
+      chat = createNewChat({ activate: false });
+      chats.unshift(chat);
+      setActiveChatId(chat.id);
     }
 
     editingMsgId = null;
@@ -6078,7 +6121,7 @@
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
 
     const onNewChat = () => {
-      createNewChat({ activate: true });
+      openDraftChat();
     };
     els.newChatBtn.addEventListener("click", onNewChat);
     if (els.newChatSectionBtn) els.newChatSectionBtn.addEventListener("click", onNewChat);
@@ -6472,6 +6515,20 @@
           renderReasoningPopover();
           positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn, "end");
         }
+      });
+    }
+
+    if (els.personaResetBtn) {
+      els.personaResetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const list = getAvailablePersonas();
+        const defaultId = list.some((p) => p.id === "default") ? "default" : (list[0]?.id || "default");
+        settings.personaId = defaultId;
+        saveSettingsToStorage();
+        updatePersonaUI();
+        els.personaPopover.hidden = true;
+        els.personaBtn.setAttribute("aria-expanded", "false");
+        showToast("Персона сброшена");
       });
     }
 
