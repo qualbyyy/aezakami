@@ -1,7 +1,7 @@
 {
   "name": "αezαkαmi",
   "short_name": "αezαkαmi",
-  "description": "Бесплатный веб-чат с ИИ для своих API-ключей (BYOK) и встроенной модели",
+  "description": "Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
