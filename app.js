@@ -7447,6 +7447,43 @@
     positionPopoverToAnchor(els.usagePopover, els.quotaRingBtn, "end");
   }
 
+  function shouldLoadTelegramSdk() {
+    try {
+      const q = `${window.location.search || ""}&${window.location.hash || ""}`;
+      if (/tgWebApp(Data|Version|Platform)=/i.test(q)) return true;
+      if (window.TelegramWebviewProxy || window.external?.notify) return true;
+      if (/Telegram/i.test(navigator.userAgent || "")) return true;
+    } catch {
+      // игнорируем
+    }
+    return false;
+  }
+
+  function loadTelegramSdkIfNeeded() {
+    if (window?.Telegram?.WebApp || !shouldLoadTelegramSdk()) return;
+    if (document.getElementById("tgWebAppSdkScript")) return;
+    const script = document.createElement("script");
+    script.id = "tgWebAppSdkScript";
+    script.src = "https://telegram.org/js/telegram-web-app.js";
+    script.async = true;
+    script.onload = () => {
+      initTelegramMiniApp();
+      populateProviderSelect();
+      refreshWebStatus({ silent: true }).catch(() => null);
+    };
+    document.head.appendChild(script);
+  }
+
+  function loadGoogleFontsAsync() {
+    if (document.getElementById("qchatGoogleFonts")) return;
+    const link = document.createElement("link");
+    link.id = "qchatGoogleFonts";
+    link.rel = "stylesheet";
+    link.href =
+      "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap";
+    document.head.appendChild(link);
+  }
+
   function init() {
     const splashStart = typeof performance !== "undefined" ? performance.now() : Date.now();
     const splashSafetyTimer = setTimeout(hideSplashScreen, 2500);
@@ -7471,6 +7508,7 @@
 
     applyTheme(settings.theme);
     initTelegramMiniApp();
+    loadTelegramSdkIfNeeded();
     updatePersonaUI();
     updateReasoningUI();
     populateProviderSelect();
@@ -7503,10 +7541,20 @@
       } else {
         setTimeout(hideSplashScreen, Math.max(0, 320 - elapsed));
       }
+      setTimeout(loadGoogleFontsAsync, 0);
     });
 
     if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      const registerSw = () => {
+        setTimeout(() => {
+          navigator.serviceWorker.register("./sw.js").catch(() => {});
+        }, 1500);
+      };
+      if (document.readyState === "complete") {
+        registerSw();
+      } else {
+        window.addEventListener("load", registerSw, { once: true });
+      }
     }
   }
 

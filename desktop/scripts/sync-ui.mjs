@@ -60,10 +60,7 @@ const failures = [];
 const indexPath = path.join(distDir, "index.html");
 let html = fs.readFileSync(indexPath, "utf8");
 
-// Desktop never runs inside Telegram: strip the Mini App script.
-if (!/telegram\.org\/js\/telegram-web-app\.js/i.test(html)) {
-  warnings.push("telegram-web-app.js script tag not found in index.html");
-}
+// Desktop never runs inside Telegram: strip the Mini App script if present.
 html = html.replace(
   /\s*<script\s+src=["']https:\/\/telegram\.org\/js\/telegram-web-app\.js["']\s*><\/script>\s*/gi,
   "\n"
