@@ -1088,14 +1088,64 @@
     return webApiUrl;
   }
 
+  let preferYandexForWeb = false;
+
+  function buildYandexWebHeaders(targetUrl, baseHeaders) {
+    const headers = { ...baseHeaders, "X-Proxy-Target": targetUrl };
+    if (headers.Authorization) {
+      headers["X-Upstream-Authorization"] = headers.Authorization;
+      delete headers.Authorization;
+    }
+    return headers;
+  }
+
+  async function fetchWebRaw(webApiUrl, path, init = {}, headers = {}, { transformBodyForYandex } = {}) {
+    const targetUrl = `${webApiUrl}${path}`;
+    const yandexProxy = normalizeBaseUrl(DEFAULT_CFG.yandexProxyUrl || "");
+    const hasDesktopBridge =
+      typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function";
+    const canUseYandex = Boolean(
+      yandexProxy &&
+        !hasDesktopBridge &&
+        /^https:\/\/nethers-gemini\.qualbyy\.workers\.dev\/web\//i.test(targetUrl)
+    );
+
+    const doYandex = async () => {
+      const yInit = { ...init };
+      if (typeof transformBodyForYandex === "function" && yInit.body) {
+        yInit.body = transformBodyForYandex(yInit.body);
+      }
+      const res = await fetch(yandexProxy, {
+        ...yInit,
+        headers: buildYandexWebHeaders(targetUrl, headers),
+      });
+      return { res, viaYandex: true };
+    };
+
+    if (canUseYandex && preferYandexForWeb) {
+      return doYandex();
+    }
+
+    try {
+      const res = await fetch(targetUrl, {
+        ...init,
+        headers,
+      });
+      return { res, viaYandex: false };
+    } catch (err) {
+      if (err?.name === "AbortError" || !canUseYandex || !isNetworkLikeError(err)) {
+        throw err;
+      }
+      preferYandexForWeb = true;
+      return doYandex();
+    }
+  }
+
   async function fetchWebJson(settings, path, init = {}, hasBody = false) {
     const webApiUrl = requireWebApiUrl(settings);
     let res;
     try {
-      res = await fetch(`${webApiUrl}${path}`, {
-        ...init,
-        headers: buildWebHeaders(settings, hasBody),
-      });
+      ({ res } = await fetchWebRaw(webApiUrl, path, init, buildWebHeaders(settings, hasBody)));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1135,10 +1185,12 @@
 
     let res;
     try {
-      res = await fetch(`${webApiUrl}/status`, {
-        method: "GET",
-        headers: buildWebHeaders(settings, false),
-      });
+      ({ res } = await fetchWebRaw(
+        webApiUrl,
+        "/status",
+        { method: "GET" },
+        buildWebHeaders(settings, false)
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1156,11 +1208,12 @@
 
     let res;
     try {
-      res = await fetch(`${webApiUrl}/pro-request`, {
-        method: "POST",
-        headers: buildWebHeaders(settings, true),
-        body: "{}",
-      });
+      ({ res } = await fetchWebRaw(
+        webApiUrl,
+        "/pro-request",
+        { method: "POST", body: "{}" },
+        buildWebHeaders(settings, true)
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1187,28 +1240,32 @@
   async function saveWebChat(settings, chat) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl || !chat?.id) return null;
-    const res = await fetch(`${webApiUrl}/chats`, {
-      method: "POST",
-      headers: buildWebHeaders(settings, true),
-      body: JSON.stringify({
-        id: chat.id,
-        title: chat.title,
-        pinned: Boolean(chat.pinned),
-        messages: Array.isArray(chat.messages)
-          ? chat.messages.filter((m) => !m.error).slice(-60).map((m) => ({
-              id: m.id,
-              role: m.role,
-              content: m.content,
-              sources: m.sources,
-              searchQuery: m.searchQuery,
-              model: m.model,
-              createdAt: m.createdAt,
-            }))
-          : [],
-        updatedAt: chat.updatedAt,
-        createdAt: chat.createdAt,
-      }),
-    });
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      "/chats",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          id: chat.id,
+          title: chat.title,
+          pinned: Boolean(chat.pinned),
+          messages: Array.isArray(chat.messages)
+            ? chat.messages.filter((m) => !m.error).slice(-60).map((m) => ({
+                id: m.id,
+                role: m.role,
+                content: m.content,
+                sources: m.sources,
+                searchQuery: m.searchQuery,
+                model: m.model,
+                createdAt: m.createdAt,
+              }))
+            : [],
+          updatedAt: chat.updatedAt,
+          createdAt: chat.createdAt,
+        }),
+      },
+      buildWebHeaders(settings, true)
+    );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     return res.json();
   }
@@ -1216,10 +1273,12 @@
   async function deleteWebChat(settings, chatId) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl || !chatId) return null;
-    const res = await fetch(`${webApiUrl}/chats/${encodeURIComponent(chatId)}`, {
-      method: "DELETE",
-      headers: buildWebHeaders(settings, false),
-    });
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      `/chats/${encodeURIComponent(chatId)}`,
+      { method: "DELETE" },
+      buildWebHeaders(settings, false)
+    );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     return res.json();
   }
@@ -1229,11 +1288,15 @@
     if (!webApiUrl) throw new Error("Не задан адрес сервера");
     let res;
     try {
-      res = await fetch(`${webApiUrl}/tavily`, {
-        method: "POST",
-        headers: buildWebHeaders(settings, true),
-        body: JSON.stringify({ apiKey: String(apiKey || "").trim() }),
-      });
+      ({ res } = await fetchWebRaw(
+        webApiUrl,
+        "/tavily",
+        {
+          method: "POST",
+          body: JSON.stringify({ apiKey: String(apiKey || "").trim() }),
+        },
+        buildWebHeaders(settings, true)
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1246,12 +1309,16 @@
     if (!webApiUrl) throw new Error("Не задан адрес сервера");
     let res;
     try {
-      res = await fetch(`${webApiUrl}/search`, {
-        method: "POST",
-        headers: buildWebHeaders(settings, true),
-        body: JSON.stringify({ query: String(query || "").trim(), maxResults }),
-        signal,
-      });
+      ({ res } = await fetchWebRaw(
+        webApiUrl,
+        "/search",
+        {
+          method: "POST",
+          body: JSON.stringify({ query: String(query || "").trim(), maxResults }),
+          signal,
+        },
+        buildWebHeaders(settings, true)
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1265,12 +1332,16 @@
     if (!webApiUrl) throw new Error("Не задан адрес сервера");
     let res;
     try {
-      res = await fetch(`${webApiUrl}/transcribe`, {
-        method: "POST",
-        headers: buildWebHeaders(settings, true),
-        body: JSON.stringify({ audioBase64, mimeType: mimeType || "audio/webm" }),
-        signal,
-      });
+      ({ res } = await fetchWebRaw(
+        webApiUrl,
+        "/transcribe",
+        {
+          method: "POST",
+          body: JSON.stringify({ audioBase64, mimeType: mimeType || "audio/webm" }),
+          signal,
+        },
+        buildWebHeaders(settings, true)
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1282,10 +1353,12 @@
   async function fetchWebSyncedModels(settings, providerId) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) return [];
-    const res = await fetch(`${webApiUrl}/models?providerId=${encodeURIComponent(providerId)}`, {
-      method: "GET",
-      headers: buildWebHeaders(settings, false),
-    });
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      `/models?providerId=${encodeURIComponent(providerId)}`,
+      { method: "GET" },
+      buildWebHeaders(settings, false)
+    );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     const data = await res.json();
     return Array.isArray(data?.models) ? data.models : [];
@@ -1757,13 +1830,21 @@
     else if (effort === "low" || effort === "medium" || effort === "high") body.reasoning_effort = effort;
 
     let res;
+    let viaYandex = false;
     try {
-      res = await fetch(`${webApiUrl}/chat`, {
-        method: "POST",
-        headers: buildWebHeaders(settings, true),
-        body: JSON.stringify(body),
-        signal,
-      });
+      ({ res, viaYandex } = await fetchWebRaw(
+        webApiUrl,
+        "/chat",
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+          signal,
+        },
+        buildWebHeaders(settings, true),
+        {
+          transformBodyForYandex: () => JSON.stringify({ ...body, stream: false }),
+        }
+      ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1780,7 +1861,7 @@
     const usageModel = syncedModel || String(settings.model || "").trim();
     const inputChars = estimateMessagesInputChars(messages, systemPrompt);
 
-    if (!stream || !res.body) {
+    if (viaYandex || !stream || !res.body) {
       const data = await res.json();
       const text = data?.choices?.[0]?.message?.content || "";
       if (text) onDelta(text);
