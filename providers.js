@@ -394,7 +394,7 @@
     const msg = String(err?.message || "");
     return (
       err instanceof TypeError ||
-      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly/i.test(msg)
+      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
     );
   }
 
@@ -637,7 +637,7 @@
       needsUrl: false,
       keyPlaceholder: "",
       keyUrl: "",
-      hint: "Работает сразу без API-ключа. В десктопе даёт полноценную веб-выдачу, в браузере — справки и Wikipedia.",
+      hint: "Работает сразу без API-ключа. В приложении Agent даёт полноценную веб-выдачу, в браузере — справки и Wikipedia.",
     },
     {
       id: "tavily",
@@ -646,7 +646,7 @@
       needsUrl: false,
       keyPlaceholder: "tvly-...",
       keyUrl: "https://app.tavily.com/home",
-      hint: "AI-поиск с чистыми сниппетами. 1 000 запросов/мес бесплатно, работает и в браузере, и в десктопе.",
+      hint: "AI-поиск с чистыми сниппетами. 1 000 запросов/мес бесплатно, работает и в браузере, и в приложении Agent.",
     },
     {
       id: "brave",
@@ -655,7 +655,7 @@
       needsUrl: false,
       keyPlaceholder: "BSA...",
       keyUrl: "https://api-dashboard.search.brave.com/",
-      hint: "Независимый индекс Brave, 2 000 бесплатных запросов/мес. Лучше всего работает в десктоп-клиенте.",
+      hint: "Независимый индекс Brave, 2 000 бесплатных запросов/мес. Лучше всего работает в приложении Agent.",
     },
     {
       id: "exa",
@@ -1090,44 +1090,72 @@
 
   let preferYandexForWeb = false;
 
-  function buildYandexWebHeaders(targetUrl, baseHeaders) {
+  function buildRelayWebHeaders(proxyUrl, targetUrl, baseHeaders) {
     const headers = { ...baseHeaders, "X-Proxy-Target": targetUrl };
-    if (headers.Authorization) {
+    if (isYandexCloudProxyUrl(proxyUrl) && headers.Authorization) {
       headers["X-Upstream-Authorization"] = headers.Authorization;
       delete headers.Authorization;
     }
     return headers;
   }
 
-  async function fetchWebRaw(webApiUrl, path, init = {}, headers = {}, { transformBodyForYandex } = {}) {
+  function shouldRouteBuiltinViaCustomProxy(settings) {
+    if (!settings || settings.useCustomProxyForBuiltin !== true) return false;
+    const proxyMode = String(settings.proxyMode || "").trim();
+    const customProxyUrl = normalizeBaseUrl(settings.customProxyUrl || "");
+    if (!customProxyUrl) return false;
+    return proxyMode === "custom" || !proxyMode;
+  }
+
+  async function fetchWebRaw(webApiUrl, path, init = {}, headers = {}, { transformBodyForYandex, settings = null } = {}) {
     const targetUrl = `${webApiUrl}${path}`;
     const yandexProxy = normalizeBaseUrl(DEFAULT_CFG.yandexProxyUrl || "");
-    const hasDesktopBridge =
-      typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function";
-    const canUseYandex = Boolean(
-      yandexProxy &&
-        !hasDesktopBridge &&
-        /^https:\/\/nethers-gemini\.qualbyy\.workers\.dev\/web\//i.test(targetUrl)
-    );
+    const desktopFetch = getDesktopDirectFetch();
+    const isWorkersWeb = /^https:\/\/nethers-gemini\.qualbyy\.workers\.dev\/web\//i.test(targetUrl);
+    const customProxyUrl = shouldRouteBuiltinViaCustomProxy(settings)
+      ? normalizeBaseUrl(settings.customProxyUrl || "")
+      : "";
+    const canUseYandex = Boolean(yandexProxy && isWorkersWeb);
 
     const doYandex = async () => {
       const yInit = { ...init };
       if (typeof transformBodyForYandex === "function" && yInit.body) {
         yInit.body = transformBodyForYandex(yInit.body);
       }
-      const res = await fetch(yandexProxy, {
+      const doFetch = desktopFetch || fetch;
+      const res = await doFetch(yandexProxy, {
         ...yInit,
-        headers: buildYandexWebHeaders(targetUrl, headers),
+        headers: buildRelayWebHeaders(yandexProxy, targetUrl, headers),
       });
       return { res, viaYandex: true };
     };
+
+    // Priority 1: explicit opt-in custom proxy for built-in model (with Yandex fallback on failure)
+    if (customProxyUrl && isWorkersWeb) {
+      try {
+        const res = await fetch(customProxyUrl, {
+          ...init,
+          headers: buildRelayWebHeaders(customProxyUrl, targetUrl, headers),
+        });
+        if (canUseYandex && (await shouldFallbackProxyResponse(res))) {
+          return doYandex();
+        }
+        return { res, viaYandex: false };
+      } catch (err) {
+        if (err?.name === "AbortError" || !canUseYandex || !isNetworkLikeError(err)) {
+          throw err;
+        }
+        return doYandex();
+      }
+    }
 
     if (canUseYandex && preferYandexForWeb) {
       return doYandex();
     }
 
+    const doDirect = desktopFetch || fetch;
     try {
-      const res = await fetch(targetUrl, {
+      const res = await doDirect(targetUrl, {
         ...init,
         headers,
       });
@@ -1145,7 +1173,7 @@
     const webApiUrl = requireWebApiUrl(settings);
     let res;
     try {
-      ({ res } = await fetchWebRaw(webApiUrl, path, init, buildWebHeaders(settings, hasBody)));
+      ({ res } = await fetchWebRaw(webApiUrl, path, init, buildWebHeaders(settings, hasBody), { settings }));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
     }
@@ -1189,7 +1217,8 @@
         webApiUrl,
         "/status",
         { method: "GET" },
-        buildWebHeaders(settings, false)
+        buildWebHeaders(settings, false),
+        { settings }
       ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
@@ -1212,7 +1241,8 @@
         webApiUrl,
         "/pro-request",
         { method: "POST", body: "{}" },
-        buildWebHeaders(settings, true)
+        buildWebHeaders(settings, true),
+        { settings }
       ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
@@ -1264,7 +1294,8 @@
           createdAt: chat.createdAt,
         }),
       },
-      buildWebHeaders(settings, true)
+      buildWebHeaders(settings, true),
+      { settings }
     );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     return res.json();
@@ -1277,7 +1308,8 @@
       webApiUrl,
       `/chats/${encodeURIComponent(chatId)}`,
       { method: "DELETE" },
-      buildWebHeaders(settings, false)
+      buildWebHeaders(settings, false),
+      { settings }
     );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     return res.json();
@@ -1295,7 +1327,8 @@
           method: "POST",
           body: JSON.stringify({ apiKey: String(apiKey || "").trim() }),
         },
-        buildWebHeaders(settings, true)
+        buildWebHeaders(settings, true),
+        { settings }
       ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
@@ -1317,7 +1350,8 @@
           body: JSON.stringify({ query: String(query || "").trim(), maxResults }),
           signal,
         },
-        buildWebHeaders(settings, true)
+        buildWebHeaders(settings, true),
+        { settings }
       ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
@@ -1340,7 +1374,8 @@
           body: JSON.stringify({ audioBase64, mimeType: mimeType || "audio/webm" }),
           signal,
         },
-        buildWebHeaders(settings, true)
+        buildWebHeaders(settings, true),
+        { settings }
       ));
     } catch (err) {
       throw wrapFetchError(err, webApiUrl);
@@ -1357,7 +1392,8 @@
       webApiUrl,
       `/models?providerId=${encodeURIComponent(providerId)}`,
       { method: "GET" },
-      buildWebHeaders(settings, false)
+      buildWebHeaders(settings, false),
+      { settings }
     );
     if (!res.ok) throw new Error(await extractErrorMessage(res));
     const data = await res.json();
@@ -1842,6 +1878,7 @@
         },
         buildWebHeaders(settings, true),
         {
+          settings,
           transformBodyForYandex: () => JSON.stringify({ ...body, stream: false }),
         }
       ));

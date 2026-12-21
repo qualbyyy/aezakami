@@ -2771,6 +2771,44 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentCapabilities {
+    platform: &'static str,
+    files: bool,
+    documents: bool,
+    images: bool,
+    archives: bool,
+    fetch_url: bool,
+    terminal: bool,
+    scripts: bool,
+    git: bool,
+    mcp_stdio: bool,
+    mcp_http: bool,
+    folder_picker: bool,
+    open_in_os: bool,
+}
+
+#[tauri::command]
+fn get_agent_capabilities() -> AgentCapabilities {
+    let is_android = cfg!(target_os = "android");
+    AgentCapabilities {
+        platform: if is_android { "android" } else { "desktop" },
+        files: true,
+        documents: true,
+        images: true,
+        archives: true,
+        fetch_url: true,
+        terminal: !is_android,
+        scripts: !is_android,
+        git: !is_android,
+        mcp_stdio: !is_android,
+        mcp_http: true,
+        folder_picker: !is_android,
+        open_in_os: !is_android,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -2780,6 +2818,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             http_proxy::http_proxy_stream,
             http_proxy::http_proxy_abort,
+            get_agent_capabilities,
             get_system_theme,
             get_quick_workspaces,
             pick_workspace_folder,
@@ -2819,6 +2858,6 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
-            eprintln!("Ошибка запуска AezakamiAI: {e}");
+            eprintln!("Ошибка запуска AezakamiAI Agent: {e}");
         });
 }

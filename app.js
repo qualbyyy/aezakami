@@ -170,6 +170,7 @@
     proxyMode: "cloudflare",
     proxyUrl: normalizeBaseUrl(DEFAULT_CFG.cloudflareProxyUrl || DEFAULT_CFG.proxyUrl || ""),
     customProxyUrl: "",
+    useCustomProxyForBuiltin: false,
     webApiUrl: normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
     webAccessToken: "",
     theme: "auto",
@@ -309,6 +310,8 @@
     proxyModeSelect: $("proxyModeSelect"),
     proxyModeHint: $("proxyModeHint"),
     customProxyFieldGroup: $("customProxyFieldGroup"),
+    useCustomProxyForBuiltinRow: $("useCustomProxyForBuiltinRow"),
+    useCustomProxyForBuiltinCheckbox: $("useCustomProxyForBuiltinCheckbox"),
     byokPricingBox: $("byokPricingBox"),
     byokPriceInput: $("byokPriceInput"),
     byokPriceOutput: $("byokPriceOutput"),
@@ -5695,6 +5698,9 @@
     if (els.customProxyFieldGroup) {
       els.customProxyFieldGroup.hidden = active !== "custom";
     }
+    if (els.useCustomProxyForBuiltinRow) {
+      els.useCustomProxyForBuiltinRow.hidden = active !== "custom";
+    }
   }
 
   function renderSearchProviderForm(providerId) {
@@ -5760,6 +5766,9 @@
     els.webTokenInput.value = settings.webAccessToken || "";
     els.webTokenInput.type = "password";
     els.customProxyInput.value = settings.customProxyUrl || "";
+    if (els.useCustomProxyForBuiltinCheckbox) {
+      els.useCustomProxyForBuiltinCheckbox.checked = Boolean(settings.useCustomProxyForBuiltin);
+    }
     renderProxyModeForm(
       settings.proxyMode || (settings.customProxyUrl ? "custom" : "cloudflare")
     );
@@ -5810,6 +5819,7 @@
       model: els.modelInput.value.trim(),
       proxyMode,
       customProxyUrl,
+      useCustomProxyForBuiltin: Boolean(els.useCustomProxyForBuiltinCheckbox?.checked),
       proxyUrl: resolveProxyUrlByMode(proxyMode, customProxyUrl),
       persistKey: els.persistKeyCheckbox.checked,
       webSearchDefault: els.webSearchDefaultCheckbox.checked,
@@ -5883,6 +5893,7 @@
         : form.model,
       proxyMode: form.proxyMode,
       customProxyUrl: form.customProxyUrl,
+      useCustomProxyForBuiltin: form.useCustomProxyForBuiltin,
       proxyUrl: form.proxyUrl,
       persistKey: form.persistKey,
       webSearchDefault: form.webSearchDefault,

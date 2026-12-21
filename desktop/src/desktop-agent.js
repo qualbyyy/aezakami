@@ -1,5 +1,5 @@
 /* ============================================================
-   desktop-agent.js — AezakamiAI Desktop (Tauri v2)
+   desktop-agent.js — αezαkαmi Agent (Tauri v2)
    Подключается между providers.js и app.js без форка qualbyyy/aezakami.
    ============================================================ */
 (function () {
@@ -12,7 +12,7 @@
   let nextHttpReqSeq = 1;
   async function desktopDirectFetch(targetUrl, init = {}) {
     if (typeof listen !== "function") {
-      throw new Error("Встроенный HTTP-клиент десктопа недоступен.");
+      throw new Error("Встроенный HTTP-клиент αezαkαmi Agent недоступен.");
     }
     const signal = init.signal || null;
     if (signal?.aborted) {
@@ -747,11 +747,35 @@
     "mcp_read_resource",
   ]);
 
+  const DEFAULT_AGENT_CAPABILITIES = {
+    platform: "desktop",
+    files: true,
+    documents: true,
+    images: true,
+    archives: true,
+    fetchUrl: true,
+    terminal: true,
+    scripts: true,
+    git: true,
+    mcpStdio: true,
+    mcpHttp: true,
+    folderPicker: true,
+    openInOs: true,
+  };
+  let agentCapabilities = { ...DEFAULT_AGENT_CAPABILITIES };
+
   function getToolDefs(isExtended, isGitRepo = false) {
+    const caps = agentCapabilities;
     const out = [];
     if (workspace) {
-      out.push(...TOOL_DEFS_BASE);
-      if (isGitRepo) out.push(...TOOL_DEFS_GIT);
+      const wsTools = TOOL_DEFS_BASE.filter((t) => {
+        const n = t?.function?.name;
+        if (n === "run_command" && !caps.terminal) return false;
+        if (n === "run_script" && !caps.scripts) return false;
+        return true;
+      });
+      out.push(...wsTools);
+      if (isGitRepo && caps.git) out.push(...TOOL_DEFS_GIT);
       if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
     }
     out.push(...TOOL_DEFS_COMMON);
@@ -1278,7 +1302,8 @@
   }
 
   function buildAgentSystemPrompt(baseSystem, ws, isExtended = false) {
-    const isGit = Boolean(ws?.is_git_repo);
+    const caps = agentCapabilities;
+    const isGit = Boolean(ws?.is_git_repo) && caps.git;
     const wsToolLines = ws
       ? [
           "- inspect_folder({ path?, max_depth? }) — быстрый обзор папки за 1 шаг (дерево, типы файлов, недавно изменённые). Всегда начинай знакомство с папкой с него!",
@@ -1298,9 +1323,13 @@
           ...(isGit
             ? ["- git_status() / git_diff({ full? }) / git_log() — проверка состояния git"]
             : []),
-          `- run_script({ runtime: "python"|"node"|"shell", filename?, code?, args?, timeout_secs? }) — сохранить и выполнить скрипт автоматизации; возвращает вывод и список созданных/изменённых файлов`,
+          ...(caps.scripts
+            ? [`- run_script({ runtime: "python"|"node"|"shell", filename?, code?, args?, timeout_secs? }) — сохранить и выполнить скрипт автоматизации; возвращает вывод и список созданных/изменённых файлов`]
+            : []),
           `- configure_harness({ action: "get"|"add_skill"|"remove_skill"|"toggle_builtin_skill"|"set_rules"|"set_prefs", ... }) — посмотреть или обновить настройки харнесса`,
-          `- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"})`,
+          ...(caps.terminal
+            ? [`- run_command({ command${isExtended ? ", timeout_secs?" : ""} }) — выполнить shell-команду внутри папки (таймаут ${isExtended ? "до 120 сек" : "30 сек"})`]
+            : []),
         ]
       : [];
     const commonTools = [
@@ -1330,7 +1359,9 @@
         ? [
             "- Чтобы понять содержимое папки, сначала вызови inspect_folder (экономит шаги и лимиты).",
             "- Для PDF, DOCX, PPTX, XLSX/ODS и CSV используй read_document, для изображений — read_image, для .zip/.locus — inspect_archive.",
-            "- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть.",
+            ...(caps.scripts
+              ? ["- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть."]
+              : []),
           ]
         : []),
       "- Действуй сам и сразу: сразу вызывай нужные инструменты (не задавай лишних вопросов до изучения данных!).",
@@ -2980,12 +3011,34 @@
     return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url);
   }
 
+  let preferYandexForAgentWeb = false;
+
+  function isAgentNetworkError(err) {
+    const msg = String(err?.message || "");
+    return (
+      err instanceof TypeError ||
+      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
+    );
+  }
+
   function getAgentProxyConfig(settings) {
     const defaults = window.QCHAT_DEFAULTS || {};
     const proxyUrl = normalizeUrl(settings?.proxyUrl || defaults.proxyUrl || "");
     const fallbackProxyUrl = normalizeUrl(defaults.fallbackProxyUrl || "");
-    const hasCustomProxy = Boolean(normalizeUrl(settings?.customProxyUrl || ""));
-    return { proxyUrl, fallbackProxyUrl, hasCustomProxy };
+    const yandexProxyUrl = normalizeUrl(defaults.yandexProxyUrl || "");
+    const proxyMode = String(settings?.proxyMode || "").trim();
+    const customProxyUrl = normalizeUrl(settings?.customProxyUrl || "");
+    const hasCustomProxy =
+      proxyMode === "custom" ? Boolean(customProxyUrl) : !proxyMode && Boolean(customProxyUrl);
+    const useCustomProxyForBuiltin = hasCustomProxy && settings?.useCustomProxyForBuiltin === true;
+    return {
+      proxyUrl,
+      fallbackProxyUrl,
+      yandexProxyUrl,
+      customProxyUrl,
+      hasCustomProxy,
+      useCustomProxyForBuiltin,
+    };
   }
 
   function buildAgentRequest(targetUrl, settings, headers, useProxy) {
@@ -3016,7 +3069,7 @@
     if (res.status === 403) {
       try {
         const body = await res.clone().text();
-        return /country|region|territory|location|geo|not supported|not available|blocked|unsupported_country|access denied/i.test(
+        return /country|region|territory|location|geo|not supported|not available|blocked|unsupported_country|access denied|forbidden:\s*not authorized|origin not allowed/i.test(
           String(body || "")
         );
       } catch {
@@ -3032,14 +3085,77 @@
       body: JSON.stringify(body),
       signal,
     };
-    const { fallbackProxyUrl, hasCustomProxy } = getAgentProxyConfig(settings);
-    if (
-      useProxy &&
-      !hasCustomProxy &&
-      !isLocalTarget(targetUrl) &&
-      typeof window.QChatDesktopHttp?.fetch === "function"
-    ) {
-      return await window.QChatDesktopHttp.fetch(targetUrl, { ...init, headers });
+    const {
+      fallbackProxyUrl,
+      yandexProxyUrl,
+      customProxyUrl,
+      hasCustomProxy,
+      useCustomProxyForBuiltin,
+    } = getAgentProxyConfig(settings);
+    const desktopFetch =
+      typeof window.QChatDesktopHttp?.fetch === "function" ? window.QChatDesktopHttp.fetch : null;
+
+    // Built-in / synced web API endpoints: direct (or opt-in custom proxy) with automatic Yandex Cloud fallback
+    if (!useProxy) {
+      const isWorkersWeb = /^https:\/\/nethers-gemini\.qualbyy\.workers\.dev\/web\//i.test(targetUrl);
+      const canUseYandex = Boolean(yandexProxyUrl && isWorkersWeb);
+      const doYandexWeb = () => {
+        const yReq = buildAgentRequest(
+          targetUrl,
+          { ...settings, proxyUrl: yandexProxyUrl },
+          headers,
+          true
+        );
+        const yInit = { ...init, body: JSON.stringify({ ...body, stream: false }) };
+        return (desktopFetch || fetch)(yReq.url, { ...yInit, headers: yReq.headers });
+      };
+
+      if (useCustomProxyForBuiltin && isWorkersWeb) {
+        const customReq = buildAgentRequest(
+          targetUrl,
+          { ...settings, proxyUrl: customProxyUrl },
+          headers,
+          true
+        );
+        try {
+          const customRes = await fetch(customReq.url, { ...init, headers: customReq.headers });
+          if (canUseYandex && (await shouldFallbackAgentProxy(customRes))) {
+            return await doYandexWeb();
+          }
+          return customRes;
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+          if (canUseYandex && isAgentNetworkError(err)) {
+            return await doYandexWeb();
+          }
+          throw err;
+        }
+      }
+
+      if (canUseYandex && preferYandexForAgentWeb) {
+        return await doYandexWeb();
+      }
+
+      try {
+        return await (desktopFetch || fetch)(targetUrl, { ...init, headers });
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        if (canUseYandex && isAgentNetworkError(err)) {
+          preferYandexForAgentWeb = true;
+          try {
+            return await doYandexWeb();
+          } catch (fallbackErr) {
+            if (fallbackErr?.name === "AbortError") throw fallbackErr;
+          }
+        }
+        throw new Error(
+          "Сетевая ошибка: сервер модели недоступен, оборвалось соединение или мешает VPN/блокировщик."
+        );
+      }
+    }
+
+    if (useProxy && !hasCustomProxy && !isLocalTarget(targetUrl) && desktopFetch) {
+      return await desktopFetch(targetUrl, { ...init, headers });
     }
 
     const first = buildAgentRequest(targetUrl, settings, headers, useProxy);
@@ -3312,9 +3428,11 @@
       const body = { messages: msgs, stream: false };
       if (usesWebApi) {
         body.desktopAgent = true;
+        body.agentPlatform = agentCapabilities.platform;
+        body.capabilities = { ...agentCapabilities };
         body.hasWorkspace = Boolean(workspace);
         body.workspaceName = workspace?.name || "";
-        body.isGitRepo = Boolean(workspace?.is_git_repo);
+        body.isGitRepo = Boolean(workspace?.is_git_repo) && agentCapabilities.git;
         if (mcpSummaryText) body.mcpSummary = mcpSummaryText;
         if (hasTextFiles) body.hasTextFiles = true;
       }
@@ -5610,7 +5728,27 @@
     );
   }
 
+  function injectAgentBrandMark() {
+    const appendMark = (el) => {
+      if (!el || el.querySelector(".agent-brand-sub")) return;
+      el.classList.add("has-agent-mark");
+      const sub = document.createElement("span");
+      sub.className = "agent-brand-sub";
+      sub.title = "Бета-клиент";
+      sub.appendChild(document.createTextNode("agent"));
+      const beta = document.createElement("sup");
+      beta.className = "agent-brand-beta";
+      beta.textContent = "β";
+      beta.setAttribute("aria-label", "бета");
+      sub.appendChild(beta);
+      el.appendChild(sub);
+    };
+    appendMark(document.querySelector(".brand-wordmark"));
+    appendMark(document.querySelector(".app-splash-title"));
+  }
+
   function injectDesktopControls() {
+    injectAgentBrandMark();
     bindExternalLinks();
     ensureMessagesObserver();
     injectSettingsSkillsTab();
@@ -5883,6 +6021,15 @@
       // ignore
     }
 
+    // Load platform capabilities (desktop vs future android)
+    invoke("get_agent_capabilities")
+      .then((caps) => {
+        if (caps && typeof caps === "object" && caps.platform) {
+          agentCapabilities = { ...DEFAULT_AGENT_CAPABILITIES, ...caps };
+        }
+      })
+      .catch(() => {});
+
     // Load quick workspace options (Home / Root)
     invoke("get_quick_workspaces")
       .then((list) => {
@@ -5909,6 +6056,7 @@
   };
 
   hookSendChat();
+  if (typeof document !== "undefined") injectAgentBrandMark();
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", injectDesktopControls);
   } else {

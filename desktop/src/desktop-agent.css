@@ -1,9 +1,44 @@
-/* AezakamiAI Desktop Agent Overlay — Material Design 3 Expressive */
+/* αezαkαmi Agent Overlay — Material Design 3 Expressive */
 
 html,
 body,
 .app-shell {
   touch-action: pan-x pan-y;
+}
+
+/* Inline brand mark inside Agent app only: αezαkαmi agentᵝ */
+.brand-wordmark.has-agent-mark,
+.app-splash-title.has-agent-mark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.agent-brand-sub {
+  display: inline-block;
+  font-size: 0.72em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: var(--md-on-surface-variant, color-mix(in srgb, currentColor 62%, transparent));
+  white-space: nowrap;
+}
+
+.app-splash-title .agent-brand-sub {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.agent-brand-beta {
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 0;
+  vertical-align: super;
+  position: relative;
+  top: -0.14em;
+  margin-left: 1px;
+  color: currentColor;
+  opacity: 0.88;
 }
 
 /* Top-bar unmistakable Agent Mode badge */

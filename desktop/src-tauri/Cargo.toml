@@ -1,8 +1,8 @@
 [package]
 name = "aezakami-ai"
-version = "0.4.5"
+version = "0.5.0"
 edition = "2021"
-description = "AezakamiAI autonomous desktop client with workspace agent tools"
+description = "AezakamiAI Agent autonomous client with workspace agent tools"
 
 [lib]
 name = "aezakami_ai_lib"

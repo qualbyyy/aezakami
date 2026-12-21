@@ -8,7 +8,7 @@
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей</title>
-  <meta name="description" content="αezαkαmi — бесплатный веб-чат с ИИ для своих API-ключей (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) и встроенной модели. Поиск в интернете, блокноты и десктоп-клиент.">
+  <meta name="description" content="αezαkαmi — бесплатный веб-чат с ИИ для своих API-ключей (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) и встроенной модели. Поиск в интернете, блокноты и приложение Agent.">
   <link rel="canonical" href="https://chat.qualby.ru/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="αezαkαmi">
@@ -16,19 +16,19 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=69">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=70">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей (BYOK) и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=69">
-  <script src="theme-init.js?v=69"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=69">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=69">
-  <link rel="manifest" href="manifest.webmanifest?v=69">
-  <link rel="stylesheet" href="style.css?v=69">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=70">
+  <script src="theme-init.js?v=70"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=70">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=70">
+  <link rel="manifest" href="manifest.webmanifest?v=70">
+  <link rel="stylesheet" href="style.css?v=70">
   <style>
     :root{color-scheme:light dark}
     :root[data-theme="light"]{color-scheme:light}
@@ -166,13 +166,12 @@
 
       <a class="sidebar-download-desktop" id="downloadDesktopBtn" href="https://github.com/qualbyyy/aezakami/releases" target="_blank" rel="noopener noreferrer">
         <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="2" y="3" width="20" height="14" rx="2"/>
-          <path d="M8 21h8"/>
-          <path d="M12 17v4"/>
-          <path d="m9 10 3 3 3-3"/>
-          <path d="M12 7v6"/>
+          <path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"/>
+          <path d="M10 19v-3.96 3.15"/>
+          <path d="M7 19h5"/>
+          <rect width="6" height="10" x="16" y="12" rx="2"/>
         </svg>
-        <span>Скачать Desktop</span>
+        <span>Скачать Agent</span>
       </a>
 
       <div class="sidebar-footer">
@@ -617,6 +616,23 @@
                 <div id="customProxyFieldGroup" hidden>
                   <label class="field-label" for="customProxyInput">URL своего CORS-прокси</label>
                   <input type="url" id="customProxyInput" name="qchat-proxy-url" class="text-input" placeholder="https://your-proxy.example.com/proxy" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+
+                  <label class="switch-card" id="useCustomProxyForBuiltinRow" for="useCustomProxyForBuiltinCheckbox" style="margin-top:10px">
+                    <span class="switch-meta">
+                      <span class="switch-label">Использовать свой прокси для встроенной модели</span>
+                      <span class="switch-sub">Прокси должен пропускать сервер приложения и получит доступ к токену входа</span>
+                    </span>
+                    <span class="toggle-wrap">
+                      <input type="checkbox" id="useCustomProxyForBuiltinCheckbox" class="toggle-input">
+                      <span class="toggle-track" aria-hidden="true">
+                        <span class="toggle-thumb">
+                          <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="20 6 9 17 4 12"/>
+                          </svg>
+                        </span>
+                      </span>
+                    </span>
+                  </label>
                 </div>
               </div>
             </details>
@@ -1041,10 +1057,10 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="config.js?v=69"></script>
-  <script src="markdown.js?v=69"></script>
-  <script src="preview.js?v=69"></script>
-  <script src="providers.js?v=69"></script>
-  <script src="app.js?v=69"></script>
+  <script src="config.js?v=70"></script>
+  <script src="markdown.js?v=70"></script>
+  <script src="preview.js?v=70"></script>
+  <script src="providers.js?v=70"></script>
+  <script src="app.js?v=70"></script>
 </body>
 </html>

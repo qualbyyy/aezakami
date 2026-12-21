@@ -20,12 +20,31 @@ const ALLOWED_PATHS: &[&str] = &[
     "/search",
     "/res/v1/web/search",
 ];
+const ALLOWED_WEB_HOST: &str = "nethers-gemini.qualbyy.workers.dev";
+const ALLOWED_WEB_PREFIXES: &[&str] = &[
+    "/web/chat",
+    "/web/status",
+    "/web/chats",
+    "/web/pro-request",
+    "/web/stars-invoice",
+    "/web/revoke",
+    "/web/tavily",
+    "/web/search",
+    "/web/transcribe",
+    "/web/models",
+    "/web/personas",
+    "/web/projects",
+];
+const ALLOWED_YANDEX_HOST: &str = "functions.yandexcloud.net";
 const ALLOWED_HEADERS: &[&str] = &[
     "authorization",
     "content-type",
     "accept",
     "x-api-key",
     "x-subscription-token",
+    "x-proxy-target",
+    "x-upstream-authorization",
+    "x-telegram-init-data",
     "user-agent",
     "anthropic-version",
     "anthropic-dangerous-direct-browser-access",
@@ -99,6 +118,29 @@ fn is_metadata_or_link_local_host(host: &str) -> bool {
     false
 }
 
+fn is_allowed_web_endpoint(host: &str, path: &str) -> bool {
+    if !host.eq_ignore_ascii_case(ALLOWED_WEB_HOST) {
+        return false;
+    }
+    if path.contains("..") {
+        return false;
+    }
+    ALLOWED_WEB_PREFIXES
+        .iter()
+        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
+}
+
+fn is_allowed_yandex_relay(host: &str, path: &str) -> bool {
+    if !host.eq_ignore_ascii_case(ALLOWED_YANDEX_HOST) {
+        return false;
+    }
+    let clean = path.trim_matches('/');
+    !clean.is_empty()
+        && !clean.contains('/')
+        && !clean.contains("..")
+        && clean.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn validate_target_url(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -126,9 +168,15 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
     let path = parsed.path();
     let is_ddg_html =
         host.eq_ignore_ascii_case("html.duckduckgo.com") && (path == "/html/" || path == "/html");
-    if !is_ddg_html && !ALLOWED_PATHS.iter().any(|suffix| path.ends_with(suffix)) {
+    let is_web_api = parsed.scheme() == "https" && is_allowed_web_endpoint(host, path);
+    let is_yandex_relay = parsed.scheme() == "https" && is_allowed_yandex_relay(host, path);
+    if !is_ddg_html
+        && !is_web_api
+        && !is_yandex_relay
+        && !ALLOWED_PATHS.iter().any(|suffix| path.ends_with(suffix))
+    {
         return Err(
-            "Недопустимый путь API. Разрешены только конечные точки ИИ-провайдеров и поиска."
+            "Недопустимый путь API. Разрешены только конечные точки ИИ-провайдеров, встроенной модели и поиска."
                 .to_string(),
         );
     }
@@ -184,15 +232,24 @@ pub async fn http_proxy_stream(
     let method = match req.method.trim().to_ascii_uppercase().as_str() {
         "GET" => Method::GET,
         "POST" => Method::POST,
-        _ => return Err("Разрешены только методы GET и POST.".to_string()),
+        "PATCH" => Method::PATCH,
+        "DELETE" => Method::DELETE,
+        _ => return Err("Разрешены только методы GET, POST, PATCH и DELETE.".to_string()),
     };
 
     let mut headers = HeaderMap::new();
+    let is_yandex_host = url
+        .host_str()
+        .map(|h| h.eq_ignore_ascii_case(ALLOWED_YANDEX_HOST))
+        .unwrap_or(false);
     if let Some(map) = req.headers {
         for (k, v) in map {
             let key_lc = k.trim().to_ascii_lowercase();
             if !ALLOWED_HEADERS.contains(&key_lc.as_str()) {
                 continue;
+            }
+            if key_lc == "x-proxy-target" {
+                validate_target_url(&v)?;
             }
             if let (Ok(name), Ok(val)) = (
                 HeaderName::from_bytes(key_lc.as_bytes()),
@@ -201,6 +258,15 @@ pub async fn http_proxy_stream(
                 headers.insert(name, val);
             }
         }
+    }
+    if is_yandex_host {
+        if !headers.contains_key("x-proxy-target") {
+            return Err("Для релея Yandex Cloud требуется заголовок X-Proxy-Target.".to_string());
+        }
+        headers.insert(
+            HeaderName::from_static("origin"),
+            HeaderValue::from_static("https://tauri.localhost"),
+        );
     }
 
     let body_bytes = if let Some(b) = req.body {
@@ -351,4 +417,27 @@ pub async fn http_proxy_stream(
         status_text,
         headers: resp_headers,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_target_url;
+
+    #[test]
+    fn allows_builtin_web_endpoints_and_yandex_relay() {
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/chat").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/status").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/chats/abc-123").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/projects").is_ok());
+        assert!(validate_target_url("https://functions.yandexcloud.net/d4ejhdgq420dskr1gqff").is_ok());
+    }
+
+    #[test]
+    fn rejects_ssrf_and_unexpected_paths() {
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/admin").is_err());
+        assert!(validate_target_url("https://evil.example.com/web/chat").is_err());
+        assert!(validate_target_url("https://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_target_url("http://functions.yandexcloud.net/d4ejhdgq420dskr1gqff").is_err());
+        assert!(validate_target_url("https://functions.yandexcloud.net/a/b").is_err());
+    }
 }
