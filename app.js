@@ -2788,7 +2788,7 @@
     const chat = {
       id: uid(),
       title: "Новый чат",
-      projectId: "",
+      projectId: String(settings.activeProjectId || "").trim(),
       messages: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -6247,11 +6247,12 @@
           const platform = String(
             navigator.userAgentData?.platform || navigator.platform || ""
           ).toLowerCase();
-          const targetBtn = /android/.test(ua)
+          const isAndroid = /android/.test(ua) || /android/.test(platform);
+          const targetBtn = isAndroid
             ? els.agentDlAndroid
             : /win/.test(platform) || /windows/.test(ua)
               ? els.agentDlWindows
-              : (/linux|x11|cros/.test(platform) || /linux|x11|cros/.test(ua)) && !/android/.test(ua)
+              : (/linux|x11|cros/.test(platform) || /linux|x11|cros/.test(ua))
                 ? els.agentDlLinux
                 : null;
           [els.agentDlLinux, els.agentDlWindows, els.agentDlAndroid].forEach((btn) => {
