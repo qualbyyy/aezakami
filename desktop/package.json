@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "tauri": "npx --yes @tauri-apps/cli@2",
     "sync:ui": "node scripts/sync-ui.mjs",
     "dev": "node scripts/sync-ui.mjs && CARGO_BUILD_JOBS=1 cargo run --manifest-path src-tauri/Cargo.toml",
     "build": "node scripts/sync-ui.mjs && CARGO_BUILD_JOBS=1 cargo build --release --manifest-path src-tauri/Cargo.toml",
