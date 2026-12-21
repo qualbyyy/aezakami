@@ -7555,7 +7555,16 @@ button.sidebar-download-desktop {
 }
 
 .agent-dl-card {
-  max-width: 560px;
+  width: min(540px, 100%);
+  max-width: 540px;
+}
+
+.agent-dl-card .modal-inner {
+  padding: 18px 20px;
+}
+
+.agent-dl-card .modal-header {
+  margin-bottom: 10px;
 }
 
 .agent-dl-title {
@@ -7583,27 +7592,27 @@ button.sidebar-download-desktop {
 .agent-dl-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .agent-dl-lead {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--md-on-surface-variant);
 }
 
 .agent-dl-features {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .agent-dl-feat {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 11px 12px;
+  padding: 9px 11px;
   border-radius: 14px;
   background: var(--md-surface-container-low);
   border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
@@ -7642,7 +7651,7 @@ button.sidebar-download-desktop {
 .agent-dl-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .agent-dl-btn {
@@ -7650,8 +7659,8 @@ button.sidebar-download-desktop {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 14px 10px;
+  gap: 4px;
+  padding: 11px 10px;
   border-radius: 16px;
   text-decoration: none;
   color: var(--md-on-surface);
@@ -7729,8 +7738,8 @@ button.sidebar-download-desktop {
   .agent-dl-btn {
     flex-direction: row;
     justify-content: flex-start;
-    gap: 12px;
-    padding: 12px 14px;
+    gap: 10px;
+    padding: 10px 12px;
   }
   .agent-dl-os-meta {
     margin-left: auto;

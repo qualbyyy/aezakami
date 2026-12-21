@@ -7,6 +7,20 @@
 (function () {
   "use strict";
 
+  function isTouchDevice() {
+    return (
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(pointer: coarse)").matches ||
+        window.matchMedia?.("(hover: none)").matches ||
+        (navigator.maxTouchPoints > 0 && window.innerWidth <= 900))
+    );
+  }
+
+  function focusInputDesktopOnly(el) {
+    if (!el || typeof el.focus !== "function" || isTouchDevice()) return;
+    el.focus();
+  }
+
   const {
     PRESETS,
     getPreset,
@@ -1462,7 +1476,7 @@
     els.personaPopover.hidden = true;
     els.personaBtn.setAttribute("aria-expanded", "false");
     openModal(els.personaModal);
-    setTimeout(() => els.personaNameInput.focus(), 0);
+    setTimeout(() => focusInputDesktopOnly(els.personaNameInput), 0);
   }
 
   function renderPersonaPopover() {
@@ -2145,7 +2159,7 @@
           els.promptInput.value = baseText + text;
           autoResizeTextarea();
           saveDraft();
-          els.promptInput.focus();
+          focusInputDesktopOnly(els.promptInput);
         } else {
           showToast("Речь не распознана", "error");
         }
@@ -2512,7 +2526,7 @@
             renderProjectsUI();
           }
         });
-        setTimeout(() => inp.focus(), 10);
+        setTimeout(() => focusInputDesktopOnly(inp), 10);
       }
     }
 
@@ -2544,7 +2558,7 @@
         const nextId = currentId === proj.id ? "" : proj.id;
         setDialogueProjectId(nextId);
         if (window.innerWidth <= 900) closeMobileSidebar();
-        els.promptInput.focus();
+        focusInputDesktopOnly(els.promptInput);
       });
 
       const openBtn = document.createElement("button");
@@ -2760,7 +2774,7 @@
       renderMessages();
       updateComposerState();
       closeMobileSidebar();
-      els.promptInput.focus();
+      focusInputDesktopOnly(els.promptInput);
     }
     return chat;
   }
@@ -3928,7 +3942,7 @@
         })
         .catch(() => {});
     }
-    setTimeout(() => els.modelPopoverSearch.focus(), 0);
+    setTimeout(() => focusInputDesktopOnly(els.modelPopoverSearch), 0);
   }
 
   function closeModelPopover() {
@@ -4078,8 +4092,10 @@
     input.addEventListener("click", (e) => e.stopPropagation());
 
     titleEl.replaceWith(input);
-    input.focus();
-    input.select();
+    if (!isTouchDevice()) {
+      input.focus();
+      input.select();
+    }
   }
 
   function getDateGroupLabel(chat) {
@@ -4541,8 +4557,10 @@
       box.append(ta, bar);
       wrap.appendChild(box);
       setTimeout(() => {
-        ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
+        if (!isTouchDevice()) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
       }, 0);
       return wrap;
     }
@@ -5419,7 +5437,7 @@
       if (!runState.stoppedByUser && messageQueue.some((q) => (q.chatId || activeChatId) === chat.id)) {
         setTimeout(() => drainMessageQueue(chat.id), 0);
       } else if (chat.id === activeChatId) {
-        els.promptInput.focus();
+        focusInputDesktopOnly(els.promptInput);
       }
     }
   }
@@ -6073,7 +6091,7 @@
         els.sidebarSearchToggleBtn.setAttribute("aria-expanded", String(willOpen));
         els.sidebarSearchToggleBtn.classList.toggle("is-active", willOpen);
         if (willOpen) {
-          els.chatSearchInput.focus();
+          focusInputDesktopOnly(els.chatSearchInput);
         } else {
           els.chatSearchInput.value = "";
           searchQuery = "";
@@ -7178,7 +7196,7 @@
             els.sidebarSearchToggleBtn.classList.add("is-active");
           }
         }
-        els.chatSearchInput.focus();
+        focusInputDesktopOnly(els.chatSearchInput);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
         onNewChat();
@@ -7435,7 +7453,7 @@
           openSettingsModal("connection");
           if (els.byokPricingBox) {
             els.byokPricingBox.open = true;
-            els.byokPriceInput?.focus();
+            focusInputDesktopOnly(els.byokPriceInput);
           }
         });
       }

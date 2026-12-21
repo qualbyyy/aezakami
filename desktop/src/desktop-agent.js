@@ -5,6 +5,20 @@
 (function () {
   "use strict";
 
+  function isTouchDevice() {
+    return (
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(pointer: coarse)").matches ||
+        window.matchMedia?.("(hover: none)").matches ||
+        (navigator.maxTouchPoints > 0 && window.innerWidth <= 900))
+    );
+  }
+
+  function focusInputDesktopOnly(el) {
+    if (!el || typeof el.focus !== "function" || isTouchDevice()) return;
+    el.focus();
+  }
+
   const invoke = window.__TAURI__?.core?.invoke;
   const androidBridge =
     typeof window !== "undefined" && window.AndroidAgentBridge?.isAvailable?.()
@@ -2134,7 +2148,7 @@
     refineBtn.textContent = "Уточнить";
     refineBtn.addEventListener("click", () => {
       const inp = document.getElementById("promptInput");
-      if (inp) inp.focus();
+      focusInputDesktopOnly(inp);
     });
 
     const execBtn = document.createElement("button");
@@ -4704,11 +4718,13 @@
     if (!shouldFillOnly && sendBtn && !sendBtn.disabled) {
       sendBtn.click();
     } else {
-      input.focus();
-      try {
-        input.setSelectionRange(input.value.length, input.value.length);
-      } catch {
-        // ignore selection range errors
+      if (!isTouchDevice()) {
+        input.focus();
+        try {
+          input.setSelectionRange(input.value.length, input.value.length);
+        } catch {
+          // ignore selection range errors
+        }
       }
     }
   }
@@ -4838,7 +4854,7 @@
       formActions.append(cancelBtn, saveBtn);
       form.append(titleInput, promptArea, formActions);
       skillsPopover.appendChild(form);
-      setTimeout(() => titleInput.focus(), 0);
+      setTimeout(() => focusInputDesktopOnly(titleInput), 0);
     } else {
       const footer = document.createElement("div");
       footer.className = "desktop-skills-footer";
@@ -6406,7 +6422,7 @@
     card.append(head, ta, status, actions);
     overlay.appendChild(card);
     document.body.appendChild(overlay);
-    ta.focus();
+    focusInputDesktopOnly(ta);
   }
 
   let mentionPopover = null;
@@ -6434,7 +6450,7 @@
     promptInput.setSelectionRange(nextPos, nextPos);
     promptInput.dispatchEvent(new Event("input", { bubbles: true }));
     closeMentionPopover();
-    promptInput.focus();
+    focusInputDesktopOnly(promptInput);
   }
 
   function renderMentionPopover(promptInput) {
