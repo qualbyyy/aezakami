@@ -2192,9 +2192,64 @@ body.is-android-app .desktop-agent-header-badge {
   }
 }
 
+/* Secondary agent controls shown inside '+' menu on mobile */
+.desktop-menu-only-mobile {
+  display: none !important;
+}
+
+.desktop-menu-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.desktop-menu-mode-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+}
+
+.desktop-menu-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--shape-pill);
+  background: var(--md-surface-container);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.desktop-menu-mode-seg .desktop-mode-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.desktop-menu-divider {
+  height: 1px;
+  margin: 4px 8px;
+  background: color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+}
+
 @media (max-width: 640px) {
+  .desktop-menu-only-mobile:not([hidden]) {
+    display: flex !important;
+  }
+
   .desktop-folder-chip,
-  .desktop-mcp-chip,
+  .desktop-mcp-chip {
+    flex: 0 1 auto !important;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
   .desktop-mode-seg,
   .desktop-trust-btn,
   .desktop-skills-btn {
@@ -2245,7 +2300,7 @@ body.is-android-app .desktop-agent-header-badge {
   .desktop-skills-btn,
   .desktop-mcp-chip {
     height: 30px;
-    padding: 0 11px;
+    padding: 0 10px;
     font-size: 12px;
   }
 

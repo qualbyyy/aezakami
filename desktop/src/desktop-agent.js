@@ -1122,8 +1122,14 @@
   let modeSegWrap = null;
   let modeActBtn = null;
   let modePlanBtn = null;
+  let modeMenuRow = null;
+  let modeMenuActBtn = null;
+  let modeMenuPlanBtn = null;
+  let menuAgentDivider = null;
   let rulesBtn = null;
+  let rulesMenuBtn = null;
   let skillsBtn = null;
+  let skillsMenuBtn = null;
   let skillsPopover = null;
   let settingsSkillsTabBtn = null;
   let settingsSkillsPane = null;
@@ -4671,7 +4677,11 @@
       trustBtn.hidden = true;
       if (modeSegWrap) modeSegWrap.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
+      if (rulesMenuBtn) rulesMenuBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
+      if (skillsMenuBtn) skillsMenuBtn.hidden = true;
+      if (modeMenuRow) modeMenuRow.hidden = true;
+      if (menuAgentDivider) menuAgentDivider.hidden = true;
       if (trustPopover) trustPopover.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
       if (headerAgentBadge) headerAgentBadge.hidden = true;
@@ -4688,12 +4698,31 @@
       folderChipName.textContent = workspace.name;
       folderChip.title = workspace.path;
       if (rulesBtn) rulesBtn.hidden = false;
+      if (rulesMenuBtn) rulesMenuBtn.hidden = false;
       if (skillsBtn) skillsBtn.hidden = false;
+      if (skillsMenuBtn) skillsMenuBtn.hidden = false;
     } else {
       folderChip.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
+      if (rulesMenuBtn) rulesMenuBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
+      if (skillsMenuBtn) skillsMenuBtn.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
+    }
+
+    if (menuAgentDivider) {
+      menuAgentDivider.hidden = false;
+    }
+    if (modeMenuRow) {
+      modeMenuRow.hidden = false;
+      if (modeMenuActBtn) {
+        modeMenuActBtn.classList.toggle("is-active", agentMode === "act");
+        modeMenuActBtn.setAttribute("aria-pressed", String(agentMode === "act"));
+      }
+      if (modeMenuPlanBtn) {
+        modeMenuPlanBtn.classList.toggle("is-active", agentMode === "plan");
+        modeMenuPlanBtn.setAttribute("aria-pressed", String(agentMode === "plan"));
+      }
     }
 
     if (modeSegWrap) {
@@ -5041,7 +5070,9 @@
     }
 
     skillsPopover.hidden = false;
-    const rect = skillsBtn.getBoundingClientRect();
+    const rawRect = skillsBtn.getBoundingClientRect();
+    const fallbackAnchor = document.getElementById("mobileToolsBtn");
+    const rect = rawRect.width > 0 ? rawRect : fallbackAnchor ? fallbackAnchor.getBoundingClientRect() : rawRect;
     const popW = skillsPopover.offsetWidth || 316;
     const popH = skillsPopover.offsetHeight || 280;
     const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
@@ -6842,6 +6873,86 @@
         menu.prepend(rootFolderBtn);
       }
       menu.prepend(folderBtn);
+
+      // Mobile '+' menu agent controls (Действие | План, Правила, Навыки)
+      menuAgentDivider = document.createElement("div");
+      menuAgentDivider.id = "desktopMenuAgentDivider";
+      menuAgentDivider.className = "desktop-menu-divider desktop-menu-only-mobile";
+      menuAgentDivider.hidden = true;
+
+      modeMenuRow = document.createElement("div");
+      modeMenuRow.id = "desktopModeMenuRow";
+      modeMenuRow.className = "desktop-menu-mode-row desktop-menu-only-mobile";
+      modeMenuRow.hidden = true;
+      modeMenuRow.setAttribute("role", "group");
+      modeMenuRow.setAttribute("aria-label", "Режим агента");
+
+      const modeMenuLabel = document.createElement("span");
+      modeMenuLabel.className = "desktop-menu-mode-label";
+      modeMenuLabel.textContent = "Режим";
+
+      const modeMenuSeg = document.createElement("div");
+      modeMenuSeg.className = "desktop-menu-mode-seg";
+
+      modeMenuActBtn = document.createElement("button");
+      modeMenuActBtn.type = "button";
+      modeMenuActBtn.className = "desktop-mode-btn is-active";
+      modeMenuActBtn.textContent = "Действие";
+      modeMenuActBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setAgentMode("act");
+      });
+
+      modeMenuPlanBtn = document.createElement("button");
+      modeMenuPlanBtn.type = "button";
+      modeMenuPlanBtn.className = "desktop-mode-btn";
+      modeMenuPlanBtn.textContent = "План";
+      modeMenuPlanBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setAgentMode("plan");
+      });
+
+      modeMenuSeg.append(modeMenuActBtn, modeMenuPlanBtn);
+      modeMenuRow.append(modeMenuLabel, modeMenuSeg);
+
+      rulesMenuBtn = document.createElement("button");
+      rulesMenuBtn.type = "button";
+      rulesMenuBtn.id = "desktopRulesMenuBtn";
+      rulesMenuBtn.className = "tool-chip composer-menu-item desktop-menu-only-mobile";
+      rulesMenuBtn.hidden = true;
+      rulesMenuBtn.title = "Правила и память проекта (AGENTS.md)";
+      rulesMenuBtn.innerHTML =
+        `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>` +
+        `<span class="tool-chip-label">Правила проекта</span>`;
+      rulesMenuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        menu.classList.remove("is-open");
+        const plus = document.getElementById("mobileToolsBtn");
+        if (plus) plus.setAttribute("aria-expanded", "false");
+        openProjectRulesModal();
+      });
+
+      skillsMenuBtn = document.createElement("button");
+      skillsMenuBtn.type = "button";
+      skillsMenuBtn.id = "desktopSkillsMenuBtn";
+      skillsMenuBtn.className = "tool-chip composer-menu-item desktop-menu-only-mobile";
+      skillsMenuBtn.hidden = true;
+      skillsMenuBtn.title = "Быстрые навыки агента и свои сценарии";
+      skillsMenuBtn.innerHTML =
+        `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>` +
+        `<span class="tool-chip-label">Навыки</span>`;
+      skillsMenuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        menu.classList.remove("is-open");
+        const plus = document.getElementById("mobileToolsBtn");
+        if (plus) plus.setAttribute("aria-expanded", "false");
+        if (trustPopover) trustPopover.hidden = true;
+        if (skillsPopover) openSkillsPopover(false);
+      });
+
+      menu.append(menuAgentDivider, modeMenuRow, rulesMenuBtn, skillsMenuBtn);
     }
 
     // 1b. Add unmistakable «Агент» indicator chip in the top bar when a workspace folder is selected

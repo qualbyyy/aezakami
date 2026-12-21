@@ -239,6 +239,21 @@ body {
   transform: scale(0.92);
 }
 
+.sidebar-brand-toggle-btn {
+  color: var(--md-primary);
+}
+
+.sidebar-brand-toggle-btn:hover {
+  color: var(--md-primary);
+}
+
+.sidebar-brand-toggle-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex-shrink: 0;
+}
+
 /* ---------- Full-Screen App Shell (Claude / Gemini) ---------- */
 
 .app-shell {
@@ -7345,97 +7360,131 @@ input[type="number"] {
     justify-content: flex-start;
   }
 
+  .composer-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .active-project-bar {
+    order: 0;
+  }
+
+  .queue-tray {
+    order: 1;
+  }
+
+  .agent-confirm-dock {
+    order: 2;
+  }
+
   .composer-meta-row {
+    display: contents;
+  }
+
+  .composer-card {
+    order: 4;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .composer-meta-right {
+    order: 3;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto 6px;
     padding: 0 4px;
-    margin-top: 7px;
     gap: 6px;
     min-height: 28px;
+    justify-content: flex-start;
+    box-sizing: border-box;
+    flex-shrink: 0;
   }
 
   .composer-active-chips {
-    gap: 5px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    order: 5;
+    width: 100%;
+    max-width: 760px;
+    margin: 7px auto 0;
+    padding: 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    flex-wrap: nowrap;
+    overflow: visible;
+    box-sizing: border-box;
   }
 
-  .composer-active-chips::-webkit-scrollbar {
-    display: none;
+  .composer-active-chips > #desktopFolderChip {
+    order: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 44%;
+  }
+
+  .composer-active-chips > #searchStatusChip {
+    order: 2;
+    flex: 0 0 auto;
+  }
+
+  .composer-active-chips > #desktopTrustBtn {
+    order: 3;
+    flex: 0 0 auto;
+  }
+
+  .composer-active-chips > #desktopMcpChip {
+    order: 4;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .composer-active-chips > #personaStatusChip {
+    order: 5;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 34%;
+  }
+
+  .composer-active-chips > #desktopModeSeg,
+  .composer-active-chips > #desktopRulesBtn,
+  .composer-active-chips > #desktopSkillsBtn {
+    display: none !important;
   }
 
   .composer-meta-chip {
-    height: 28px;
+    height: 30px;
     padding: 0 10px;
     gap: 5px;
-    font-size: 11.5px;
+    font-size: 12px;
     max-width: 160px;
     flex: 0 0 auto;
   }
 
-  .composer-meta-right {
-    gap: 4px;
-    flex-shrink: 0;
-  }
-
-  .quota-ring-btn {
-    width: 28px;
-    height: 28px;
-  }
-
   .composer-meta-model {
+    order: 1;
     height: 28px;
-    padding: 0 9px;
-    max-width: 152px;
+    padding: 0 10px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: calc(100% - 104px);
     font-size: 12px;
   }
 
   .composer-meta-mode {
+    order: 2;
     height: 28px;
-    padding: 0 8px;
+    padding: 0 9px;
     font-size: 12px;
+    margin-left: auto;
     flex-shrink: 0;
   }
 
-  .composer-meta-row.is-agent-mode,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding: 0 2px;
-  }
-
-  .composer-meta-row.is-agent-mode .composer-active-chips,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-active-chips {
-    width: 100%;
-    flex: 0 0 auto;
-    padding: 1px 2px 2px;
-    gap: 6px;
-  }
-
-  .composer-meta-row.is-agent-mode .composer-active-chips > *,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-active-chips > * {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-
-  .composer-meta-row.is-agent-mode .composer-meta-right,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-right {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-start;
-    padding: 0 2px;
-    gap: 6px;
-  }
-
-  .composer-meta-row.is-agent-mode .composer-meta-model,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-model {
-    max-width: calc(100% - 104px);
-  }
-
-  .composer-meta-row.is-agent-mode .composer-meta-mode,
-  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-mode {
-    margin-left: auto;
+  .quota-ring-btn {
+    order: 3;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
   }
 }
 
