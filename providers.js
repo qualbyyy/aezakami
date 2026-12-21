@@ -1850,7 +1850,7 @@
     }
   }
 
-  const STREAM_IDLE_TIMEOUT_MS = 50_000;
+  const STREAM_IDLE_TIMEOUT_MS = 35_000;
 
   async function readChunkWithTimeout(reader, timeoutMs = STREAM_IDLE_TIMEOUT_MS, signal = null) {
     if (signal?.aborted) {
@@ -1900,6 +1900,7 @@
     let reasoningOpen = false;
     let hasVisibleContent = false;
     let finishReason = "";
+    let lastContentAt = Date.now();
 
     const handleEvent = (_, dataStr) => {
       if (dataStr === "[DONE]") return;
@@ -1931,6 +1932,7 @@
       // Поддержка reasoning_content (DeepSeek R1 / OpenRouter)
       const reasoning = delta.reasoning_content || delta.reasoning;
       if (reasoning) {
+        lastContentAt = Date.now();
         if (!reasoningOpen) {
           fullText += "<think>";
           reasoningOpen = true;
@@ -1940,6 +1942,7 @@
       }
 
       if (delta.content) {
+        lastContentAt = Date.now();
         if (reasoningOpen) {
           fullText += "</think>\n\n";
           reasoningOpen = false;
@@ -1952,7 +1955,13 @@
 
     try {
       while (true) {
-        const { value, done } = await readChunkWithTimeout(reader, STREAM_IDLE_TIMEOUT_MS, signal);
+        const remainingMs = STREAM_IDLE_TIMEOUT_MS - (Date.now() - lastContentAt);
+        if (remainingMs <= 0) {
+          const timeoutErr = new Error("Поток ответа завис (таймаут ожидания данных). Попробуй повторить запрос.");
+          timeoutErr.isStreamTimeout = true;
+          throw timeoutErr;
+        }
+        const { value, done } = await readChunkWithTimeout(reader, remainingMs, signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);
@@ -2167,6 +2176,7 @@
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let fullText = "";
+    let lastContentAt = Date.now();
     const anthropicUsage = { promptTokens: 0, completionTokens: 0, cacheReadTokens: 0, seen: false };
 
     const handleEvent = (eventName, dataStr) => {
@@ -2203,16 +2213,24 @@
       if (eventName !== "content_block_delta") return;
       const delta = json?.delta;
       if (delta?.type === "text_delta") {
+        lastContentAt = Date.now();
         fullText += delta.text || "";
         onDelta(fullText);
       } else if (delta?.type === "thinking_delta" && typeof onReasoning === "function") {
+        lastContentAt = Date.now();
         onReasoning(delta.thinking || "");
       }
     };
 
     try {
       while (true) {
-        const { value, done } = await readChunkWithTimeout(reader, STREAM_IDLE_TIMEOUT_MS, signal);
+        const remainingMs = STREAM_IDLE_TIMEOUT_MS - (Date.now() - lastContentAt);
+        if (remainingMs <= 0) {
+          const timeoutErr = new Error("Поток ответа завис (таймаут ожидания данных). Попробуй повторить запрос.");
+          timeoutErr.isStreamTimeout = true;
+          throw timeoutErr;
+        }
+        const { value, done } = await readChunkWithTimeout(reader, remainingMs, signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);

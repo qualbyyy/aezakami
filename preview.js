@@ -357,23 +357,664 @@
   function parseMarkdownSlides(raw) {
     const clean = String(raw || "").replace(/\r\n/g, "\n").trim();
     if (!clean) return [];
-    const chunks = clean.split(/\n\s*---+\s*\n/).map((s) => s.trim()).filter(Boolean);
+    // Убираем возможный YAML frontmatter (например marp: true)
+    const withoutFrontmatter = clean.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+    const chunks = withoutFrontmatter
+      .split(/\n\s*---+\s*\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     return chunks.map((chunk, idx) => {
       const lines = chunk.split("\n").map((l) => l.trim()).filter(Boolean);
       let title = `Слайд ${idx + 1}`;
       let rest = lines;
       if (lines[0] && /^#{1,3}\s+/.test(lines[0])) {
-        title = lines[0].replace(/^#{1,3}\s+/, "").trim();
+        title = lines[0].replace(/^#{1,3}\s+/, "").replace(/\*\*(.+?)\*\*/g, "$1").trim();
         rest = lines.slice(1);
       } else if (lines[0]) {
-        title = lines[0].replace(/^[-*+]\s+/, "").trim();
+        title = lines[0].replace(/^[-*+]\s+/, "").replace(/\*\*(.+?)\*\*/g, "$1").trim();
         rest = lines.slice(1);
       }
       return {
         index: idx + 1,
         title,
-        body: rest.map((l) => l.replace(/^[-*+]\s+/, "")),
+        body: rest
+          .map((l) => l.replace(/^#{1,4}\s+/, "").replace(/^[-*+]\s+/, "").trim())
+          .filter(Boolean),
       };
+    });
+  }
+
+  /* ---------- Чистый ZIP-райтер (STORE + CRC32) для экспорта .pptx / .docx ---------- */
+  const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32Bytes(u8) {
+    let c = 0xffffffff;
+    for (let i = 0; i < u8.length; i++) {
+      c = CRC32_TABLE[(c ^ u8[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function buildZipBytes(entries) {
+    const enc = new TextEncoder();
+    const now = new Date();
+    const dosTime =
+      ((now.getHours() & 0x1f) << 11) |
+      ((now.getMinutes() & 0x3f) << 5) |
+      ((now.getSeconds() >> 1) & 0x1f);
+    const dosDate =
+      (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+      (((now.getMonth() + 1) & 0x0f) << 5) |
+      (now.getDate() & 0x1f);
+
+    const prepared = entries.map((e) => {
+      const nameBytes = enc.encode(e.name);
+      const dataBytes = e.data instanceof Uint8Array ? e.data : enc.encode(String(e.data || ""));
+      return {
+        nameBytes,
+        dataBytes,
+        crc: crc32Bytes(dataBytes),
+        offset: 0,
+      };
+    });
+
+    let localTotal = 0;
+    let cdTotal = 0;
+    for (const p of prepared) {
+      p.offset = localTotal;
+      localTotal += 30 + p.nameBytes.length + p.dataBytes.length;
+      cdTotal += 46 + p.nameBytes.length;
+    }
+
+    const out = new Uint8Array(localTotal + cdTotal + 22);
+    const dv = new DataView(out.buffer);
+    let pos = 0;
+
+    for (const p of prepared) {
+      dv.setUint32(pos, 0x04034b50, true);
+      dv.setUint16(pos + 4, 20, true);
+      dv.setUint16(pos + 6, 0x0800, true); // UTF-8
+      dv.setUint16(pos + 8, 0, true); // STORE
+      dv.setUint16(pos + 10, dosTime, true);
+      dv.setUint16(pos + 12, dosDate, true);
+      dv.setUint32(pos + 14, p.crc, true);
+      dv.setUint32(pos + 18, p.dataBytes.length, true);
+      dv.setUint32(pos + 22, p.dataBytes.length, true);
+      dv.setUint16(pos + 26, p.nameBytes.length, true);
+      dv.setUint16(pos + 28, 0, true);
+      out.set(p.nameBytes, pos + 30);
+      out.set(p.dataBytes, pos + 30 + p.nameBytes.length);
+      pos += 30 + p.nameBytes.length + p.dataBytes.length;
+    }
+
+    const cdOffset = pos;
+    for (const p of prepared) {
+      dv.setUint32(pos, 0x02014b50, true);
+      dv.setUint16(pos + 4, 20, true);
+      dv.setUint16(pos + 6, 20, true);
+      dv.setUint16(pos + 8, 0x0800, true);
+      dv.setUint16(pos + 10, 0, true);
+      dv.setUint16(pos + 12, dosTime, true);
+      dv.setUint16(pos + 14, dosDate, true);
+      dv.setUint32(pos + 16, p.crc, true);
+      dv.setUint32(pos + 20, p.dataBytes.length, true);
+      dv.setUint32(pos + 24, p.dataBytes.length, true);
+      dv.setUint16(pos + 28, p.nameBytes.length, true);
+      dv.setUint16(pos + 30, 0, true);
+      dv.setUint16(pos + 32, 0, true);
+      dv.setUint16(pos + 34, 0, true);
+      dv.setUint16(pos + 36, 0, true);
+      dv.setUint32(pos + 38, 0, true);
+      dv.setUint32(pos + 42, p.offset, true);
+      out.set(p.nameBytes, pos + 46);
+      pos += 46 + p.nameBytes.length;
+    }
+
+    dv.setUint32(pos, 0x06054b50, true);
+    dv.setUint16(pos + 4, 0, true);
+    dv.setUint16(pos + 6, 0, true);
+    dv.setUint16(pos + 8, prepared.length, true);
+    dv.setUint16(pos + 10, prepared.length, true);
+    dv.setUint32(pos + 12, cdTotal, true);
+    dv.setUint32(pos + 16, cdOffset, true);
+    dv.setUint16(pos + 20, 0, true);
+
+    return out;
+  }
+
+  function escapeXml(str) {
+    return String(str == null ? "" : str)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function parseInlineRuns(text) {
+    const src = String(text || "");
+    const runs = [];
+    const re = /(\*\*([^*]+)\*\*|__([^_]+)__|\*([^*]+)\*|`([^`]+)`)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      if (m.index > last) {
+        runs.push({ text: src.slice(last, m.index), bold: false, italic: false, code: false });
+      }
+      if (m[2] !== undefined || m[3] !== undefined) {
+        runs.push({ text: m[2] ?? m[3], bold: true, italic: false, code: false });
+      } else if (m[4] !== undefined) {
+        runs.push({ text: m[4], bold: false, italic: true, code: false });
+      } else if (m[5] !== undefined) {
+        runs.push({ text: m[5], bold: false, italic: false, code: true });
+      }
+      last = re.lastIndex;
+    }
+    if (last < src.length) {
+      runs.push({ text: src.slice(last), bold: false, italic: false, code: false });
+    }
+    return runs.length ? runs : [{ text: "", bold: false, italic: false, code: false }];
+  }
+
+  /* ---------- Генератор настоящих .pptx (OOXML 16:9) ---------- */
+  function buildPptxRunsXml(text, fontSizeHundredths, colorHex, forceBold = false) {
+    return parseInlineRuns(text)
+      .map((r) => {
+        const bAttr = forceBold || r.bold ? ' b="1"' : "";
+        const iAttr = r.italic ? ' i="1"' : "";
+        const font = r.code ? "Consolas" : "Calibri";
+        return (
+          `<a:r>` +
+          `<a:rPr lang="ru-RU" sz="${fontSizeHundredths}"${bAttr}${iAttr} dirty="0">` +
+          `<a:solidFill><a:srgbClr val="${colorHex}"/></a:solidFill>` +
+          `<a:latin typeface="${font}"/><a:ea typeface="${font}"/><a:cs typeface="${font}"/>` +
+          `</a:rPr>` +
+          `<a:t>${escapeXml(r.text)}</a:t>` +
+          `</a:r>`
+        );
+      })
+      .join("");
+  }
+
+  function buildPptxSlideXml(slide, slideIdx, totalSlides) {
+    const isTitleSlide = slideIdx === 0;
+    const titleText = String(slide?.title || `Слайд ${slideIdx + 1}`).trim();
+    const bodyLines = Array.isArray(slide?.body) ? slide.body.filter((l) => String(l || "").trim()) : [];
+
+    if (isTitleSlide) {
+      const subParas = bodyLines
+        .slice(0, 6)
+        .map(
+          (line) =>
+            `<a:p><a:pPr algn="l"><a:spcAft><a:spcPts val="800"/></a:spcAft></a:pPr>` +
+            buildPptxRunsXml(line, 2000, "49454F", false) +
+            `</a:p>`
+        )
+        .join("");
+
+      return (
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+        `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+        `<p:cSld>` +
+        `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="FAF9F6"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` +
+        `<p:spTree>` +
+        `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+        `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+        // Верхняя акцентная полоса
+        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="AccentBar"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="180000"/></a:xfrm>` +
+        `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="3D5AFE"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>` +
+        // Заголовок
+        `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="822960" y="1650000"/><a:ext cx="10546080" cy="1800000"/></a:xfrm>` +
+        `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+        `<p:txBody><a:bodyPr wrap="square" anchor="b"/><a:lstStyle/>` +
+        `<a:p><a:pPr algn="l"/>${buildPptxRunsXml(titleText, 4000, "1C1B1F", true)}</a:p>` +
+        `</p:txBody></p:sp>` +
+        // Подзаголовок / тезисы
+        (subParas
+          ? `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Subtitle"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+            `<p:spPr><a:xfrm><a:off x="822960" y="3650000"/><a:ext cx="10546080" cy="2300000"/></a:xfrm>` +
+            `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+            `<p:txBody><a:bodyPr wrap="square" anchor="t"/><a:lstStyle/>${subParas}</p:txBody></p:sp>`
+          : "") +
+        // Номер слайда
+        `<p:sp><p:nvSpPr><p:cNvPr id="5" name="SlideNumber"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+        `<p:spPr><a:xfrm><a:off x="10200000" y="6350000"/><a:ext cx="1400000" cy="320000"/></a:xfrm>` +
+        `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+        `<p:txBody><a:bodyPr wrap="none" anchor="ctr"/><a:lstStyle/>` +
+        `<a:p><a:pPr algn="r"/>${buildPptxRunsXml(`1 / ${totalSlides}`, 1100, "79747E", false)}</a:p>` +
+        `</p:txBody></p:sp>` +
+        `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`
+      );
+    }
+
+    const bodyFontSz = bodyLines.length > 7 ? 1500 : bodyLines.length > 5 ? 1650 : 1850;
+    const bodyParas = bodyLines.length
+      ? bodyLines
+          .map(
+            (line) =>
+              `<a:p>` +
+              `<a:pPr marL="285750" indent="-228600"><a:lnSpc><a:spcPct val="130000"/></a:lnSpc><a:spcAft><a:spcPts val="900"/></a:spcAft>` +
+              `<a:buClr><a:srgbClr val="3D5AFE"/></a:buClr><a:buChar char="•"/>` +
+              `</a:pPr>` +
+              buildPptxRunsXml(line, bodyFontSz, "2B2930", false) +
+              `</a:p>`
+          )
+          .join("")
+      : `<a:p><a:endParaRPr lang="ru-RU"/></a:p>`;
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+      `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+      `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+      `<p:cSld>` +
+      `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="FAF9F6"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` +
+      `<p:spTree>` +
+      `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+      // Заголовок слайда
+      `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="731520" y="457200"/><a:ext cx="10728960" cy="914400"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="square" anchor="ctr"/><a:lstStyle/>` +
+      `<a:p><a:pPr algn="l"/>${buildPptxRunsXml(titleText, 2800, "1C1B1F", true)}</a:p>` +
+      `</p:txBody></p:sp>` +
+      // Акцентный разделитель
+      `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Divider"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="731520" y="1430000"/><a:ext cx="1800000" cy="45000"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="3D5AFE"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>` +
+      // Тело слайда
+      `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Content"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="731520" y="1700000"/><a:ext cx="10728960" cy="4450000"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="square" anchor="t"/><a:lstStyle/>${bodyParas}</p:txBody></p:sp>` +
+      // Номер слайда
+      `<p:sp><p:nvSpPr><p:cNvPr id="5" name="SlideNumber"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+      `<p:spPr><a:xfrm><a:off x="10200000" y="6350000"/><a:ext cx="1400000" cy="320000"/></a:xfrm>` +
+      `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>` +
+      `<p:txBody><a:bodyPr wrap="none" anchor="ctr"/><a:lstStyle/>` +
+      `<a:p><a:pPr algn="r"/>${buildPptxRunsXml(`${slideIdx + 1} / ${totalSlides}`, 1100, "79747E", false)}</a:p>` +
+      `</p:txBody></p:sp>` +
+      `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`
+    );
+  }
+
+  function buildPptxBlob(rawOrSlides, deckTitle = "Презентация") {
+    const slides = Array.isArray(rawOrSlides) ? rawOrSlides : parseMarkdownSlides(rawOrSlides);
+    const list = slides.length ? slides : [{ title: deckTitle || "Презентация", body: [] }];
+
+    const slideOverrides = list
+      .map(
+        (_, i) =>
+          `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`
+      )
+      .join("");
+
+    const contentTypes =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` +
+      `<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` +
+      `<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` +
+      `<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` +
+      slideOverrides +
+      `</Types>`;
+
+    const rootRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>` +
+      `</Relationships>`;
+
+    const sldIdList = list
+      .map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 2}"/>`)
+      .join("");
+
+    const presentationXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+      `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+      `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" saveSubsetFonts="1">` +
+      `<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` +
+      `<p:sldIdLst>${sldIdList}</p:sldIdLst>` +
+      `<p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>` +
+      `<p:notesSz cx="6858000" cy="9144000"/>` +
+      `</p:presentation>`;
+
+    const presRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>` +
+      list
+        .map(
+          (_, i) =>
+            `<Relationship Id="rId${i + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${i + 1}.xml"/>`
+        )
+        .join("") +
+      `</Relationships>`;
+
+    const slideMasterXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+      `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+      `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+      `<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>` +
+      `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+      `</p:spTree></p:cSld>` +
+      `<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+      `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>` +
+      `</p:sldMaster>`;
+
+    const slideMasterRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` +
+      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>` +
+      `</Relationships>`;
+
+    const slideLayoutXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+      `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+      `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank" preserve="1">` +
+      `<p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+      `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+
+    const slideLayoutRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>` +
+      `</Relationships>`;
+
+    const themeXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Aezakami">` +
+      `<a:themeElements>` +
+      `<a:clrScheme name="Aezakami">` +
+      `<a:dk1><a:srgbClr val="1C1B1F"/></a:dk1><a:lt1><a:srgbClr val="FAF9F6"/></a:lt1>` +
+      `<a:dk2><a:srgbClr val="49454F"/></a:dk2><a:lt2><a:srgbClr val="F3F1EC"/></a:lt2>` +
+      `<a:accent1><a:srgbClr val="3D5AFE"/></a:accent1><a:accent2><a:srgbClr val="5C6BC0"/></a:accent2>` +
+      `<a:accent3><a:srgbClr val="26A69A"/></a:accent3><a:accent4><a:srgbClr val="FF7043"/></a:accent4>` +
+      `<a:accent5><a:srgbClr val="AB47BC"/></a:accent5><a:accent6><a:srgbClr val="78909C"/></a:accent6>` +
+      `<a:hlink><a:srgbClr val="3D5AFE"/></a:hlink><a:folHlink><a:srgbClr val="5E35B1"/></a:folHlink>` +
+      `</a:clrScheme>` +
+      `<a:fontScheme name="Aezakami">` +
+      `<a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>` +
+      `<a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>` +
+      `</a:fontScheme>` +
+      `<a:fmtScheme name="Aezakami">` +
+      `<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>` +
+      `<a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>` +
+      `<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>` +
+      `<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>` +
+      `</a:fmtScheme></a:themeElements></a:theme>`;
+
+    const slideRelXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` +
+      `</Relationships>`;
+
+    const entries = [
+      { name: "[Content_Types].xml", data: contentTypes },
+      { name: "_rels/.rels", data: rootRels },
+      { name: "ppt/presentation.xml", data: presentationXml },
+      { name: "ppt/_rels/presentation.xml.rels", data: presRels },
+      { name: "ppt/slideMasters/slideMaster1.xml", data: slideMasterXml },
+      { name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: slideMasterRels },
+      { name: "ppt/slideLayouts/slideLayout1.xml", data: slideLayoutXml },
+      { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: slideLayoutRels },
+      { name: "ppt/theme/theme1.xml", data: themeXml },
+    ];
+
+    list.forEach((slide, i) => {
+      entries.push({
+        name: `ppt/slides/slide${i + 1}.xml`,
+        data: buildPptxSlideXml(slide, i, list.length),
+      });
+      entries.push({
+        name: `ppt/slides/_rels/slide${i + 1}.xml.rels`,
+        data: slideRelXml,
+      });
+    });
+
+    const zipBytes = buildZipBytes(entries);
+    return new Blob([zipBytes], {
+      type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    });
+  }
+
+  /* ---------- Генератор настоящих .docx (OOXML) ---------- */
+  function buildDocxRunsXml(text, extraOpts = {}) {
+    return parseInlineRuns(text)
+      .map((r) => {
+        const props = [];
+        if (extraOpts.bold || r.bold) props.push("<w:b/>");
+        if (extraOpts.italic || r.italic) props.push("<w:i/>");
+        if (r.code) {
+          props.push('<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>');
+        }
+        if (extraOpts.color) {
+          props.push(`<w:color w:val="${extraOpts.color}"/>`);
+        }
+        const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
+        return `<w:r>${rPr}<w:t xml:space="preserve">${escapeXml(r.text)}</w:t></w:r>`;
+      })
+      .join("");
+  }
+
+  function buildDocxTableXml(headers, rows) {
+    const allRows = [headers, ...rows];
+    const colCount = Math.max(1, ...allRows.map((r) => r.length));
+    const cellW = Math.floor(9000 / colCount);
+    const tblXmlRows = allRows
+      .map((row, rIdx) => {
+        const isHead = rIdx === 0;
+        const cells = [];
+        for (let c = 0; c < colCount; c++) {
+          const val = String(row[c] || "").trim();
+          const shd = isHead ? '<w:shd w:val="clear" w:color="auto" w:fill="F2EFEA"/>' : "";
+          cells.push(
+            `<w:tc><w:tcPr><w:tcW w:w="${cellW}" w:type="dxa"/>${shd}` +
+              `<w:tcMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:left w:w="130" w:type="dxa"/><w:right w:w="130" w:type="dxa"/></w:tcMar>` +
+              `</w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>${buildDocxRunsXml(val, { bold: isHead })}</w:p></w:tc>`
+          );
+        }
+        return `<w:tr>${cells.join("")}</w:tr>`;
+      })
+      .join("");
+
+    return (
+      `<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/>` +
+      `<w:tblBorders>` +
+      `<w:top w:val="single" w:sz="4" w:space="0" w:color="D6D3CE"/>` +
+      `<w:left w:val="single" w:sz="4" w:space="0" w:color="D6D3CE"/>` +
+      `<w:bottom w:val="single" w:sz="4" w:space="0" w:color="D6D3CE"/>` +
+      `<w:right w:val="single" w:sz="4" w:space="0" w:color="D6D3CE"/>` +
+      `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E4E1DC"/>` +
+      `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E4E1DC"/>` +
+      `</w:tblBorders></w:tblPr>${tblXmlRows}</w:tbl>` +
+      `<w:p><w:pPr><w:spacing w:before="0" w:after="120"/></w:pPr></w:p>`
+    );
+  }
+
+  function buildDocxBlob(markdownText, docTitle = "Документ") {
+    const lines = String(markdownText || "").replace(/\r\n/g, "\n").split("\n");
+    const bodyParts = [];
+    let i = 0;
+
+    const splitMdRow = (line) =>
+      line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((c) => c.trim());
+    const isMdTableSep = (line) => {
+      const cells = splitMdRow(line);
+      return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+      if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim())) {
+        bodyParts.push(
+          `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="D6D3CE"/></w:pBdr><w:spacing w:before="120" w:after="160"/></w:pPr></w:p>`
+        );
+        i += 1;
+        continue;
+      }
+      const hm = line.match(/^(#{1,4})\s+(.+)$/);
+      if (hm) {
+        const lvl = Math.min(3, hm[1].length);
+        bodyParts.push(
+          `<w:p><w:pPr><w:pStyle w:val="Heading${lvl}"/></w:pPr>${buildDocxRunsXml(hm[2].trim())}</w:p>`
+        );
+        i += 1;
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && lines[i + 1].includes("|") && isMdTableSep(lines[i + 1])) {
+        const headers = splitMdRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+          rows.push(splitMdRow(lines[i]));
+          i += 1;
+        }
+        bodyParts.push(buildDocxTableXml(headers, rows));
+        continue;
+      }
+      if (/^>\s?/.test(line)) {
+        const qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^>\s?/, "").trim());
+          i += 1;
+        }
+        bodyParts.push(
+          `<w:p><w:pPr><w:ind w:left="420"/><w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="3D5AFE"/></w:pBdr><w:spacing w:before="80" w:after="120"/></w:pPr>` +
+            buildDocxRunsXml(qLines.join(" "), { italic: true, color: "49454F" }) +
+            `</w:p>`
+        );
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const text = line.replace(/^\s*[-*+]\s+/, "").trim();
+        bodyParts.push(
+          `<w:p><w:pPr><w:ind w:left="420" w:hanging="220"/><w:spacing w:before="40" w:after="60"/></w:pPr>` +
+            `<w:r><w:t xml:space="preserve">• </w:t></w:r>${buildDocxRunsXml(text)}</w:p>`
+        );
+        i += 1;
+        continue;
+      }
+      const olMatch = line.match(/^\s*(\d+\.)\s+(.+)$/);
+      if (olMatch) {
+        bodyParts.push(
+          `<w:p><w:pPr><w:ind w:left="420" w:hanging="260"/><w:spacing w:before="40" w:after="60"/></w:pPr>` +
+            `<w:r><w:t xml:space="preserve">${escapeXml(olMatch[1])} </w:t></w:r>${buildDocxRunsXml(olMatch[2].trim())}</w:p>`
+        );
+        i += 1;
+        continue;
+      }
+      const paraLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^(#{1,4})\s+/.test(lines[i]) &&
+        !/^>\s?/.test(lines[i]) &&
+        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i]) &&
+        !/^(\*{3,}|-{3,}|_{3,})\s*$/.test(lines[i].trim())
+      ) {
+        paraLines.push(lines[i].trim());
+        i += 1;
+      }
+      bodyParts.push(
+        `<w:p><w:pPr><w:spacing w:before="0" w:after="140" w:line="276" w:lineRule="auto"/></w:pPr>${buildDocxRunsXml(paraLines.join(" "))}</w:p>`
+      );
+    }
+
+    if (!bodyParts.length) {
+      bodyParts.push(`<w:p><w:r><w:t>${escapeXml(docTitle || "Документ")}</w:t></w:r></w:p>`);
+    }
+
+    const contentTypes =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+      `<Default Extension="xml" ContentType="application/xml"/>` +
+      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+      `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
+      `</Types>`;
+
+    const rootRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+      `</Relationships>`;
+
+    const docRels =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+      `</Relationships>`;
+
+    const stylesXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+      `<w:docDefaults><w:rPrDefault><w:rPr>` +
+      `<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>` +
+      `<w:sz w:val="22"/><w:szCs w:val="22"/><w:color w:val="1C1B1F"/>` +
+      `</w:rPr></w:rPrDefault></w:docDefaults>` +
+      `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>` +
+      `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>` +
+      `<w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/><w:color w:val="1C1B1F"/></w:rPr></w:style>` +
+      `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/>` +
+      `<w:pPr><w:spacing w:before="200" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="2B2930"/></w:rPr></w:style>` +
+      `<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/>` +
+      `<w:pPr><w:spacing w:before="160" w:after="80"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="3D5AFE"/></w:rPr></w:style>` +
+      `</w:styles>`;
+
+    const documentXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+      `<w:body>${bodyParts.join("")}` +
+      `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1417"/></w:sectPr>` +
+      `</w:body></w:document>`;
+
+    const zipBytes = buildZipBytes([
+      { name: "[Content_Types].xml", data: contentTypes },
+      { name: "_rels/.rels", data: rootRels },
+      { name: "word/_rels/document.xml.rels", data: docRels },
+      { name: "word/styles.xml", data: stylesXml },
+      { name: "word/document.xml", data: documentXml },
+    ]);
+
+    return new Blob([zipBytes], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     });
   }
 
@@ -686,6 +1327,8 @@
     parseCsvText,
     parseMarkdownSlides,
     parseUploadedFileForPreview,
+    buildPptxBlob,
+    buildDocxBlob,
     renderTableView,
     renderSlidesView,
     renderDocumentView,

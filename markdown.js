@@ -122,11 +122,14 @@
     json: "json",
     py: "py",
     python: "py",
-    md: "md",
-    markdown: "md",
-    slides: "md",
-    marp: "md",
-    deck: "md",
+    md: "docx",
+    markdown: "docx",
+    doc: "docx",
+    docx: "docx",
+    slides: "pptx",
+    marp: "pptx",
+    deck: "pptx",
+    pptx: "pptx",
     csv: "csv",
     tsv: "tsv",
     xml: "xml",
@@ -181,7 +184,7 @@
         title = m[1].replace(/\s+/g, " ").trim();
       }
     }
-    if (!title && (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck")) {
+    if (!title && (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx" || lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx")) {
       const hm = String(code || "").match(/^#\s+([^\n]{1,80})/m);
       if (hm && hm[1]) {
         title = hm[1].replace(/[*_`#]+/g, "").trim();
@@ -191,8 +194,8 @@
       if (lowerLang === "html" || lowerLang === "htm") title = "Веб-страница";
       else if (lowerLang === "svg") title = "SVG-графика";
       else if (lowerLang === "csv" || lowerLang === "tsv") title = "Таблица";
-      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck") title = "Презентация";
-      else if (lowerLang === "md" || lowerLang === "markdown") title = "Документ";
+      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx") title = "Презентация";
+      else if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx") title = "Документ";
       else title = cleanLang;
     }
     const filename = explicitFile || slugifyFilename(title, ext);
@@ -209,11 +212,11 @@
     if (lowerLang === "csv" || lowerLang === "tsv") {
       return { kind: "table", label: lowerLang.toUpperCase(), creating: "Собираю таблицу…", icon: SVG_TABLE_ARTIFACT };
     }
-    if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck") {
-      return { kind: "slides", label: "Слайды", creating: "Собираю презентацию…", icon: SVG_SLIDES_ARTIFACT };
+    if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx") {
+      return { kind: "slides", label: "PPTX", creating: "Собираю презентацию…", icon: SVG_SLIDES_ARTIFACT };
     }
-    if (lowerLang === "md" || lowerLang === "markdown") {
-      return { kind: "document", label: "Markdown", creating: "Пишу документ…", icon: SVG_DOC_ARTIFACT };
+    if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx") {
+      return { kind: "document", label: "DOCX", creating: "Пишу документ…", icon: SVG_DOC_ARTIFACT };
     }
     return null;
   }
@@ -234,9 +237,18 @@
       const isGenerating = Boolean(ctx && ctx.streaming && !ctx.closed);
       const isCodeOpen = Boolean(ctx && ctx.openCodeIndices && ctx.openCodeIndices.has(idx));
       // Во время генерации не выводим счётчик строк — показываем его уже после завершения
-      const statusText = isGenerating
-        ? artifactInfo.creating
-        : `${artifactInfo.label} · ${lines} стр. · ${sizeLabel}`;
+      let readyMeta = `${artifactInfo.label} · ${lines} стр. · ${sizeLabel}`;
+      if (!isGenerating && artifactInfo.kind === "slides") {
+        const slideCount = Math.max(
+          1,
+          String(code || "")
+            .replace(/^---\n[\s\S]*?\n---\n+/, "")
+            .split(/\n\s*---+\s*\n/)
+            .filter((s) => s.trim()).length
+        );
+        readyMeta = `PPTX · ${slideCount} сл.`;
+      }
+      const statusText = isGenerating ? artifactInfo.creating : readyMeta;
       const badgeHtml = isGenerating
         ? `<span class="artifact-icon-badge is-loading" aria-hidden="true"><span class="artifact-spinner"></span></span>`
         : `<span class="artifact-icon-badge" aria-hidden="true">${artifactInfo.icon}</span>`;
@@ -488,7 +500,7 @@
 
   const THINKING_PHRASES = [
     "Размышляю…",
-    "Жертвую ферзём…",
+    "Жертвую ладьёй…",
     "Прикидываю…",
     "Собираю мысли…",
     "Взвешиваю варианты…",
@@ -544,6 +556,7 @@
       thinkingPhraseIdx = (thinkingPhraseIdx + 1 + Math.floor(Math.random() * 3)) % THINKING_PHRASES.length;
       const next = getCurrentThinkingPhrase();
       nodes.forEach((el) => {
+        if (el.closest('[data-thinking-stalled="1"]')) return;
         el.textContent = next;
       });
     }, 2600);
@@ -562,22 +575,32 @@
     let thinkIdx = 0;
     const livePhrase = getCurrentThinkingPhrase();
 
+    const isStalled = Boolean(options.stalled);
+    const idleSec = Number.isFinite(options.idleSec) ? Math.max(0, Math.floor(options.idleSec)) : 0;
+    const elapsedSec = Number.isFinite(options.elapsedSec) ? Math.max(0, Math.floor(options.elapsedSec)) : 0;
+    const stallText = `Долго нет ответа (${idleSec} сек) — возможно, зависло`;
+
     for (const part of parts) {
       if (part.type === "think") {
         const idx = thinkIdx++;
         const isThinking = !part.closed;
         const isOpen = openIndices ? openIndices.has(idx) : false;
-        const label = isThinking ? livePhrase : "Размышления";
+        const thinkStalled = isThinking && isStalled;
+        const label = isThinking ? (thinkStalled ? stallText : livePhrase) : "Размышления";
         const tail = isThinking ? extractThinkTail(part.value) : "";
         const tailHtml = tail
           ? `<div class="think-tail-preview" aria-hidden="true">${escapeHtml(tail)}</div>`
           : "";
         if (isThinking) ensureThinkingTicker();
+        const timerHtml = isThinking
+          ? `<span class="think-elapsed" data-thinking-timer="1"${!thinkStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`
+          : "";
         html +=
-          `<details class="think-block${isThinking ? " is-thinking" : ""}" data-think-idx="${idx}"${isOpen ? " open" : ""}>` +
+          `<details class="think-block${isThinking ? " is-thinking" : ""}${thinkStalled ? " is-stalled" : ""}" data-think-idx="${idx}"${thinkStalled ? ' data-thinking-stalled="1"' : ""}${isOpen ? " open" : ""}>` +
           `<summary>` +
           `<span class="think-summary-row">` +
-          `<span class="think-summary-label"${isThinking ? ' data-thinking-live="1"' : ""}>${label}</span>` +
+          `<span class="think-summary-label"${isThinking ? ' data-thinking-live="1"' : ""}>${escapeHtml(label)}</span>` +
+          timerHtml +
           (isThinking ? `<span class="think-pulse" aria-hidden="true"></span>` : "") +
           `</span>` +
           tailHtml +
@@ -592,7 +615,9 @@
     if (options.streaming) {
       if (!String(raw || "").trim()) {
         ensureThinkingTicker();
-        html += `<span class="thinking-inline-wrap"><span class="streaming-dot" aria-label="Генерация ответа"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(livePhrase)}</span></span>`;
+        const inlineLabel = isStalled ? stallText : livePhrase;
+        const inlineTimer = `<span class="think-elapsed" data-thinking-timer="1"${!isStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`;
+        html += `<span class="thinking-inline-wrap${isStalled ? " is-stalled" : ""}"${isStalled ? ' data-thinking-stalled="1"' : ""}><span class="streaming-dot" aria-label="Генерация ответа"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(inlineLabel)}</span>${inlineTimer}</span>`;
       } else {
         html += `<span class="streaming-dot" aria-label="Генерация ответа"></span>`;
       }
