@@ -7457,9 +7457,8 @@
       const hashMatch = String(window.location.hash || "").match(/token=(qweb_[A-Za-z0-9._-]+)/);
       const urlToken = (urlParams.get("token") || hashMatch?.[1] || "").trim();
       const isValidV2 = /^qweb_\d+\.\d{9,12}\.\d{1,6}\.[A-Za-z0-9_-]{24,64}$/.test(urlToken);
-      const isValidV1 = /^qweb_\d+\.[A-Za-z0-9_-]{24,64}$/.test(urlToken);
       if (urlToken) {
-        if (isValidV2 || isValidV1) {
+        if (isValidV2) {
           settings.webAccessToken = urlToken;
           saveSettingsToStorage();
         }
