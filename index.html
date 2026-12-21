@@ -16,22 +16,22 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=61">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=62">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей (BYOK) и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=61">
-  <script src="theme-init.js?v=61"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=61">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=61">
-  <link rel="manifest" href="manifest.webmanifest?v=61">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=62">
+  <script src="theme-init.js?v=62"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=62">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=62">
+  <link rel="manifest" href="manifest.webmanifest?v=62">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&amp;family=Golos+Text:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
-  <link rel="stylesheet" href="style.css?v=61">
+  <link rel="stylesheet" href="style.css?v=62">
   <style>
     :root{color-scheme:light dark}
     :root[data-theme="light"]{color-scheme:light}
@@ -509,7 +509,13 @@
               </div>
               <p class="tariff-plus-perks">20/мин · 300 запросов и 20 картинок в день · файлы · без обрезки текста и контекста</p>
               <div class="tariff-cta-row">
-                <button type="button" class="save-btn tariff-request-btn" id="buyPlusStarsBtn" hidden>Оплатить ⭐ Stars</button>
+                <button type="button" class="save-btn tariff-request-btn tariff-stars-btn" id="buyPlusStarsBtn" hidden>
+                  <svg class="tg-star-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path fill="#FFB61D" d="M12 2.35c.62 0 1.19.35 1.47.9l2.36 4.65c.17.34.5.58.88.64l5.15.79c.61.09 1.12.52 1.31 1.11.19.59.03 1.24-.41 1.67l-3.71 3.66c-.27.27-.4.65-.33 1.03l.85 5.13c.1.61-.15 1.23-.65 1.59-.5.36-1.16.41-1.71.12l-4.61-2.39a1.28 1.28 0 0 0-1.18 0l-4.61 2.39c-.55.29-1.21.24-1.71-.12-.5-.36-.75-.98-.65-1.59l.85-5.13a1.28 1.28 0 0 0-.33-1.03L1.24 12.11c-.44-.43-.6-1.08-.41-1.67.19-.59.7-1.02 1.31-1.11l5.15-.79c.38-.06.71-.3.88-.64l2.36-4.65c.28-.55.85-.9 1.47-.9Z"/>
+                    <path fill="#FFE26A" fill-opacity=".7" d="M12 4.1 9.85 8.33a2.2 2.2 0 0 1-1.64 1.19l-4.3.66 4.72 1.58c.67.22 1.24.67 1.63 1.26l1.74 2.66V4.1Z"/>
+                  </svg>
+                  <span id="buyPlusStarsLabel">Оплатить Stars</span>
+                </button>
                 <button type="button" class="btn-secondary tariff-request-btn" id="requestPlusBtn">Запросить Plus</button>
                 <a class="btn-secondary tariff-contact-btn" href="https://t.me/qualbyy" target="_blank" rel="noopener noreferrer">
                   <span>Написать админу</span>
@@ -824,7 +830,41 @@
       <div class="artifact-header">
         <h2 class="modal-title" id="artifactModalTitle">Превью</h2>
         <div class="artifact-header-actions">
-          <button type="button" class="btn-secondary artifact-action-btn" id="artifactCopyBtn">Копировать код</button>
+          <div class="artifact-viewport-toggle" role="group" aria-label="Размер экрана">
+            <button type="button" class="icon-btn artifact-vp-btn active" id="artifactVpDesktopBtn" title="Десктоп" aria-label="Десктоп" aria-pressed="true">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2"/>
+                <line x1="8" y1="21" x2="16" y2="21"/>
+                <line x1="12" y1="17" x2="12" y2="21"/>
+              </svg>
+            </button>
+            <button type="button" class="icon-btn artifact-vp-btn" id="artifactVpMobileBtn" title="Телефон" aria-label="Телефон" aria-pressed="false">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="5" y="2" width="14" height="20" rx="2.5"/>
+                <line x1="12" y1="18" x2="12.01" y2="18"/>
+              </svg>
+            </button>
+          </div>
+          <button type="button" class="icon-btn artifact-tool-btn" id="artifactNewTabBtn" title="Открыть в новой вкладке" aria-label="Открыть в новой вкладке">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+              <polyline points="15 3 21 3 21 9"/>
+              <line x1="10" y1="14" x2="21" y2="3"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn artifact-tool-btn" id="artifactDownloadBtn" title="Скачать файл" aria-label="Скачать файл">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn artifact-tool-btn" id="artifactCopyBtn" title="Копировать код" aria-label="Копировать код">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2.5"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+          </button>
           <button class="icon-btn close-modal-btn" id="closeArtifactBtn" type="button" aria-label="Закрыть">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
@@ -833,8 +873,8 @@
           </button>
         </div>
       </div>
-      <div class="artifact-frame-wrap">
-        <iframe id="artifactFrame" class="artifact-frame" sandbox="allow-scripts" title="Превью кода"></iframe>
+      <div class="artifact-frame-wrap" id="artifactFrameWrap">
+        <iframe id="artifactFrame" class="artifact-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" title="Превью кода"></iframe>
       </div>
     </div>
   </div>
@@ -976,9 +1016,9 @@
   </div>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="config.js?v=61"></script>
-  <script src="markdown.js?v=61"></script>
-  <script src="providers.js?v=61"></script>
-  <script src="app.js?v=61"></script>
+  <script src="config.js?v=62"></script>
+  <script src="markdown.js?v=62"></script>
+  <script src="providers.js?v=62"></script>
+  <script src="app.js?v=62"></script>
 </body>
 </html>

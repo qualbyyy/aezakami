@@ -397,6 +397,11 @@
     // Artifact modal
     artifactModal: $("artifactModal"),
     artifactModalTitle: $("artifactModalTitle"),
+    artifactFrameWrap: $("artifactFrameWrap"),
+    artifactVpDesktopBtn: $("artifactVpDesktopBtn"),
+    artifactVpMobileBtn: $("artifactVpMobileBtn"),
+    artifactNewTabBtn: $("artifactNewTabBtn"),
+    artifactDownloadBtn: $("artifactDownloadBtn"),
     artifactCopyBtn: $("artifactCopyBtn"),
     closeArtifactBtn: $("closeArtifactBtn"),
     artifactFrame: $("artifactFrame"),
@@ -728,6 +733,7 @@
   let pendingAttachments = [];
   let modelsCache = safeParse(localStorage.getItem(STORAGE_KEYS.modelsCache), {});
   let activeArtifactCode = "";
+  let activeArtifactMeta = { lang: "html", title: "Превью", filename: "page.html" };
   let recognition = null;
   let voiceMode = null;
   let voiceMediaRecorder = null;
@@ -1521,9 +1527,71 @@
     els.personaPopover.appendChild(footer);
   }
 
-  function openArtifactPreview(code, lang) {
+  function getMimeTypeForLang(lang) {
+    const l = String(lang || "").toLowerCase();
+    if (l === "html" || l === "htm") return "text/html;charset=utf-8";
+    if (l === "svg") return "image/svg+xml;charset=utf-8";
+    if (l === "css") return "text/css;charset=utf-8";
+    if (l === "js" || l === "javascript") return "text/javascript;charset=utf-8";
+    if (l === "json") return "application/json;charset=utf-8";
+    if (l === "csv") return "text/csv;charset=utf-8";
+    if (l === "md" || l === "markdown") return "text/markdown;charset=utf-8";
+    return "text/plain;charset=utf-8";
+  }
+
+  function downloadTextFile(filename, content, lang = "text") {
+    const safeName = String(filename || "file.txt").replace(/[\\/:*?"<>|]+/g, "-").trim() || "file.txt";
+    const blob = new Blob([String(content || "")], { type: getMimeTypeForLang(lang) });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = safeName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(`Скачан файл ${safeName}`);
+  }
+
+  function buildArtifactDocument(code, lang) {
+    return lang === "svg"
+      ? `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fafaf8;}</style></head><body>${code}</body></html>`
+      : code;
+  }
+
+  function setArtifactViewport(mode) {
+    const isMobile = mode === "mobile";
+    if (els.artifactFrameWrap) {
+      els.artifactFrameWrap.classList.toggle("is-mobile", isMobile);
+    }
+    if (els.artifactVpDesktopBtn) {
+      els.artifactVpDesktopBtn.classList.toggle("active", !isMobile);
+      els.artifactVpDesktopBtn.setAttribute("aria-pressed", String(!isMobile));
+    }
+    if (els.artifactVpMobileBtn) {
+      els.artifactVpMobileBtn.classList.toggle("active", isMobile);
+      els.artifactVpMobileBtn.setAttribute("aria-pressed", String(isMobile));
+    }
+  }
+
+  function openArtifactInNewTab() {
+    if (!activeArtifactCode) return;
+    const doc = buildArtifactDocument(activeArtifactCode, activeArtifactMeta.lang);
+    const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener,noreferrer");
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function openArtifactPreview(code, lang, meta = {}) {
     activeArtifactCode = code;
-    els.artifactModalTitle.textContent = lang === "svg" ? "Превью SVG" : "Превью HTML";
+    activeArtifactMeta = {
+      lang: lang || "html",
+      title: meta.title || (lang === "svg" ? "Превью SVG" : "Превью HTML"),
+      filename: meta.filename || (lang === "svg" ? "graphic.svg" : "page.html"),
+    };
+    els.artifactModalTitle.textContent = activeArtifactMeta.title;
+    setArtifactViewport("desktop");
     const isTauriEnv =
       typeof window !== "undefined" && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
     if (isTauriEnv) {
@@ -1531,13 +1599,12 @@
       // поэтому исполнение скриптов внутри srcdoc запрещено.
       els.artifactFrame.setAttribute("sandbox", "");
     } else {
-      els.artifactFrame.setAttribute("sandbox", "allow-scripts");
+      els.artifactFrame.setAttribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+      );
     }
-    const doc =
-      lang === "svg"
-        ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fafaf8;">${code}</body></html>`
-        : code;
-    els.artifactFrame.srcdoc = doc;
+    els.artifactFrame.srcdoc = buildArtifactDocument(code, lang);
     openModal(els.artifactModal);
   }
 
@@ -2832,15 +2899,16 @@
     if (els.buyPlusStarsBtn) {
       const tg = window?.Telegram?.WebApp;
       const starsPrice = Number(webStatus?.starsPrice ?? 100);
-      const canStars =
-        isTelegramMiniApp() &&
-        !isPlus &&
-        Number.isFinite(starsPrice) &&
-        starsPrice > 0 &&
-        typeof tg?.openInvoice === "function";
+      const hasInlineInvoice = isTelegramMiniApp() && typeof tg?.openInvoice === "function";
+      const canStars = !isPlus && Number.isFinite(starsPrice) && starsPrice > 0;
       els.buyPlusStarsBtn.hidden = !canStars;
       if (canStars) {
-        els.buyPlusStarsBtn.textContent = `Оплатить ${starsPrice} ⭐ Stars`;
+        const labelEl = els.buyPlusStarsBtn.querySelector("#buyPlusStarsLabel");
+        const labelText = hasInlineInvoice
+          ? `Оплатить ${starsPrice} Stars`
+          : `Оплатить ${starsPrice} Stars в боте`;
+        if (labelEl) labelEl.textContent = labelText;
+        else els.buyPlusStarsBtn.textContent = labelText;
       }
       if (els.requestPlusBtn) {
         els.requestPlusBtn.classList.toggle("save-btn", !canStars);
@@ -4386,6 +4454,7 @@
           b.innerHTML = renderMarkdown(msg.content, {
             streaming: true,
             openThinkIndices: activeRun.openThinkIndices,
+            openCodeIndices: activeRun.openCodeIndices,
           });
         }
         if (b) {
@@ -4418,21 +4487,65 @@
       openModal(els.lightboxModal);
       return;
     }
+    const toggleCodeBtn = e.target.closest(".artifact-code-toggle-btn");
+    if (toggleCodeBtn) {
+      const card = toggleCodeBtn.closest(".artifact-card");
+      const drawer = card?.querySelector(".artifact-code-drawer");
+      const codeIdx = Number(toggleCodeBtn.dataset.codeIdx);
+      const isNowOpen = drawer ? drawer.hidden : !toggleCodeBtn.classList.contains("is-open");
+      if (drawer) drawer.hidden = !isNowOpen;
+      toggleCodeBtn.classList.toggle("is-open", isNowOpen);
+      toggleCodeBtn.setAttribute("aria-expanded", String(isNowOpen));
+      toggleCodeBtn.title = isNowOpen ? "Скрыть код" : "Показать код";
+      const activeRun = runningChats.get(activeChatId);
+      if (activeRun && Number.isFinite(codeIdx)) {
+        if (isNowOpen) activeRun.openCodeIndices.add(codeIdx);
+        else activeRun.openCodeIndices.delete(codeIdx);
+        if (typeof activeRun.flushRender === "function") {
+          activeRun.flushRender();
+        }
+      }
+      return;
+    }
     const previewBtn = e.target.closest(".code-preview-btn");
     if (previewBtn) {
-      const pre = previewBtn.closest(".code-block")?.querySelector("pre code");
-      if (pre) openArtifactPreview(pre.textContent || "", previewBtn.dataset.lang || "html");
+      if (previewBtn.disabled) return;
+      const block = previewBtn.closest(".code-block");
+      const pre = block?.querySelector("pre code");
+      if (pre) {
+        openArtifactPreview(pre.textContent || "", previewBtn.dataset.lang || "html", {
+          title: previewBtn.dataset.title || block?.dataset.title || "",
+          filename: previewBtn.dataset.filename || block?.dataset.filename || "",
+        });
+      }
+      return;
+    }
+    const dlBtn = e.target.closest(".code-download-btn");
+    if (dlBtn) {
+      if (dlBtn.disabled) return;
+      const block = dlBtn.closest(".code-block");
+      const pre = block?.querySelector("pre code");
+      if (!pre) return;
+      const filename = dlBtn.dataset.filename || block?.dataset.filename || "file.txt";
+      const lang = dlBtn.dataset.lang || block?.dataset.lang || "text";
+      downloadTextFile(filename, pre.textContent || "", lang);
       return;
     }
     const btn = e.target.closest(".code-copy-btn");
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const pre = btn.closest(".code-block")?.querySelector("pre code");
     if (!pre) return;
     copyText(pre.textContent || "", "Код скопирован");
-    const oldText = btn.textContent;
-    btn.textContent = "Готово";
-    setTimeout(() => {
-      btn.textContent = oldText;
+    if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+    btn.classList.add("is-copied");
+    btn.innerHTML =
+      `<svg class="code-action-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<polyline points="20 6 9 17 4 12"></polyline>` +
+      `</svg>`;
+    clearTimeout(btn._copyResetTimer);
+    btn._copyResetTimer = setTimeout(() => {
+      btn.classList.remove("is-copied");
+      if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
     }, 1400);
   });
 
@@ -4681,12 +4794,70 @@
 
     const abortController = new AbortController();
     const openThinkIndices = new Set();
+    const openCodeIndices = new Set();
+    let streamRenderRaf = 0;
+    let streamRenderTimer = 0;
+    let lastStreamRenderAt = 0;
+
+    const flushStreamRender = () => {
+      streamRenderRaf = 0;
+      if (streamRenderTimer) {
+        clearTimeout(streamRenderTimer);
+        streamRenderTimer = 0;
+      }
+      if (chat.id !== activeChatId) return;
+      const liveEl =
+        document.querySelector(`#messagesList .msg-assistant[data-msg-id="${assistantMsg.id}"]`) ||
+        (streamEl.isConnected ? streamEl : null);
+      if (!liveEl) return;
+      const searchingPill = liveEl.querySelector(".msg-searching");
+      if (searchingPill) searchingPill.remove();
+      const liveBubble = liveEl.querySelector(".msg-bubble");
+      if (!liveBubble) return;
+      syncOpenThinks(liveBubble);
+      lastStreamRenderAt = performance.now();
+      liveBubble.innerHTML = renderMarkdown(assistantMsg.content || "", {
+        streaming: true,
+        openThinkIndices,
+        openCodeIndices,
+      });
+      scrollToBottom(false);
+    };
+
+    const scheduleStreamRender = () => {
+      if (streamRenderRaf || streamRenderTimer) return;
+      const len = (assistantMsg.content || "").length;
+      const minGap = len > 12000 ? 150 : len > 4000 ? 100 : 65;
+      const elapsed = performance.now() - lastStreamRenderAt;
+      if (elapsed >= minGap) {
+        streamRenderRaf = requestAnimationFrame(flushStreamRender);
+      } else {
+        streamRenderTimer = setTimeout(() => {
+          streamRenderTimer = 0;
+          streamRenderRaf = requestAnimationFrame(flushStreamRender);
+        }, Math.max(16, minGap - elapsed));
+      }
+    };
+
+    const cancelScheduledStreamRender = () => {
+      if (streamRenderRaf) {
+        cancelAnimationFrame(streamRenderRaf);
+        streamRenderRaf = 0;
+      }
+      if (streamRenderTimer) {
+        clearTimeout(streamRenderTimer);
+        streamRenderTimer = 0;
+      }
+    };
+
     const runState = {
       abortController,
       stoppedByUser: false,
       msgId: assistantMsg.id,
       searching: willRunSearch,
       openThinkIndices,
+      openCodeIndices,
+      flushRender: flushStreamRender,
     };
     runningChats.set(chat.id, runState);
     readyChats.delete(chat.id);
@@ -4718,20 +4889,7 @@
           runState.searching = false;
           assistantMsg.content = accumulated;
           if (chat.id !== activeChatId) return;
-          const liveEl =
-            document.querySelector(`#messagesList .msg-assistant[data-msg-id="${assistantMsg.id}"]`) ||
-            (streamEl.isConnected ? streamEl : null);
-          if (!liveEl) return;
-          const searchingPill = liveEl.querySelector(".msg-searching");
-          if (searchingPill) searchingPill.remove();
-          const liveBubble = liveEl.querySelector(".msg-bubble");
-          if (!liveBubble) return;
-          syncOpenThinks(liveBubble);
-          liveBubble.innerHTML = renderMarkdown(accumulated, {
-            streaming: true,
-            openThinkIndices,
-          });
-          scrollToBottom(false);
+          scheduleStreamRender();
         },
       });
       assistantMsg.content = closeUnclosedThink(result?.text || assistantMsg.content);
@@ -4758,6 +4916,7 @@
         }
       }
     } finally {
+      cancelScheduledStreamRender();
       bubbleEl.removeEventListener("toggle", onInitialBubbleToggle, true);
       runningChats.delete(chat.id);
       const chatExists = chats.some((c) => c.id === chat.id);
@@ -5632,7 +5791,9 @@
       els.buyPlusStarsBtn.addEventListener("click", async () => {
         const tg = window?.Telegram?.WebApp;
         if (!isTelegramMiniApp() || typeof tg?.openInvoice !== "function") {
-          showToast("Оплата Stars доступна только внутри Telegram", "error");
+          window.open("https://t.me/aezakamiaibot?start=pay_stars", "_blank", "noopener,noreferrer");
+          els.tariffLinkStatus.textContent = "Открыт бот @aezakamiaibot для оплаты Telegram Stars.";
+          els.tariffLinkStatus.className = "health-status";
           return;
         }
         els.buyPlusStarsBtn.disabled = true;
@@ -5786,6 +5947,21 @@
 
     els.closeArtifactBtn.addEventListener("click", closeArtifactPreview);
     els.artifactCopyBtn.addEventListener("click", () => copyText(activeArtifactCode, "Код скопирован"));
+    if (els.artifactDownloadBtn) {
+      els.artifactDownloadBtn.addEventListener("click", () => {
+        if (!activeArtifactCode) return;
+        downloadTextFile(activeArtifactMeta.filename, activeArtifactCode, activeArtifactMeta.lang);
+      });
+    }
+    if (els.artifactNewTabBtn) {
+      els.artifactNewTabBtn.addEventListener("click", openArtifactInNewTab);
+    }
+    if (els.artifactVpDesktopBtn) {
+      els.artifactVpDesktopBtn.addEventListener("click", () => setArtifactViewport("desktop"));
+    }
+    if (els.artifactVpMobileBtn) {
+      els.artifactVpMobileBtn.addEventListener("click", () => setArtifactViewport("mobile"));
+    }
     els.artifactModal.addEventListener("click", (e) => {
       if (e.target === els.artifactModal) closeArtifactPreview();
     });

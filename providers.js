@@ -1840,6 +1840,24 @@
     }
   }
 
+  const STREAM_IDLE_TIMEOUT_MS = 90_000;
+
+  async function readChunkWithTimeout(reader, timeoutMs = STREAM_IDLE_TIMEOUT_MS) {
+    let timer = null;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error("Поток ответа завис (таймаут ожидания данных). Попробуй повторить запрос."));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function readOpenAISseStream(bodyStream, onDelta, { sources, usageHolder } = {}) {
     const reader = bodyStream.getReader();
     const decoder = new TextDecoder("utf-8");
@@ -1893,7 +1911,7 @@
 
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await readChunkWithTimeout(reader);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);
@@ -2146,7 +2164,7 @@
 
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await readChunkWithTimeout(reader);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);

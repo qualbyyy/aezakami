@@ -52,21 +52,179 @@
     return text;
   }
 
-  function renderCodeBlock(lang, code) {
-    const cleanLang = escapeHtml((lang || "").trim().split(/\s+/)[0] || "text");
+  const SVG_COPY =
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<rect x="9" y="9" width="13" height="13" rx="2.5"></rect>` +
+    `<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>` +
+    `</svg>`;
+
+  const SVG_DOWNLOAD =
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>` +
+    `<polyline points="7 10 12 15 17 10"></polyline>` +
+    `<line x1="12" y1="15" x2="12" y2="3"></line>` +
+    `</svg>`;
+
+  const SVG_CODE =
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<polyline points="16 18 22 12 16 6"></polyline>` +
+    `<polyline points="8 6 2 12 8 18"></polyline>` +
+    `</svg>`;
+
+  const SVG_OPEN =
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<polygon points="6 4 20 12 6 20 6 4"></polygon>` +
+    `</svg>`;
+
+  const SVG_WEB_ARTIFACT =
+    `<svg class="artifact-card-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<rect x="3" y="4" width="18" height="16" rx="3"></rect>` +
+    `<line x1="3" y1="9" x2="21" y2="9"></line>` +
+    `<circle cx="7" cy="6.5" r="0.8" fill="currentColor" stroke="none"></circle>` +
+    `<circle cx="10" cy="6.5" r="0.8" fill="currentColor" stroke="none"></circle>` +
+    `</svg>`;
+
+  const LANG_EXT_MAP = {
+    html: "html",
+    htm: "html",
+    svg: "svg",
+    css: "css",
+    js: "js",
+    javascript: "js",
+    ts: "ts",
+    typescript: "ts",
+    jsx: "jsx",
+    tsx: "tsx",
+    json: "json",
+    py: "py",
+    python: "py",
+    md: "md",
+    markdown: "md",
+    csv: "csv",
+    xml: "xml",
+    yaml: "yml",
+    yml: "yml",
+    sh: "sh",
+    bash: "sh",
+    zsh: "zsh",
+    sql: "sql",
+    rs: "rs",
+    rust: "rs",
+    go: "go",
+    txt: "txt",
+    text: "txt",
+  };
+
+  function slugifyFilename(rawTitle, ext) {
+    const clean = String(rawTitle || "")
+      .toLowerCase()
+      .replace(/[^a-zа-яё0-9]+/gi, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 42);
+    return `${clean || (ext === "html" ? "page" : ext === "svg" ? "graphic" : "file")}.${ext}`;
+  }
+
+  function formatByteSize(str) {
+    const len = String(str || "").length;
+    if (len < 1024) return `${len} Б`;
+    return `${(len / 1024).toFixed(1).replace(/\.0$/, "")} КБ`;
+  }
+
+  function countCodeLines(code) {
+    if (!code) return 0;
+    let lines = 1;
+    for (let i = 0; i < code.length; i += 1) {
+      if (code.charCodeAt(i) === 10) lines += 1;
+    }
+    return lines;
+  }
+
+  function extractArtifactMeta(rawLangInfo, code) {
+    const tokens = String(rawLangInfo || "").trim().split(/\s+/).filter(Boolean);
+    const cleanLang = (tokens[0] || "text").replace(/[^a-zA-Z0-9_+-]/g, "") || "text";
     const lowerLang = cleanLang.toLowerCase();
-    const canPreview = lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg";
+    const ext = LANG_EXT_MAP[lowerLang] || "txt";
+    const explicitFile = tokens[1] && /^[\w.-]+\.[a-z0-9]{1,8}$/i.test(tokens[1]) ? tokens[1] : "";
+
+    let title = explicitFile;
+    if (!title && (lowerLang === "html" || lowerLang === "htm")) {
+      const m = String(code || "").match(/<title[^>]*>([^<]{1,80})<\/title>/i);
+      if (m && m[1]) {
+        title = m[1].replace(/\s+/g, " ").trim();
+      }
+    }
+    if (!title) {
+      if (lowerLang === "html" || lowerLang === "htm") title = "Веб-страница";
+      else if (lowerLang === "svg") title = "SVG-графика";
+      else title = cleanLang;
+    }
+    const filename = explicitFile || slugifyFilename(title, ext);
+    return { cleanLang, lowerLang, ext, title, filename };
+  }
+
+  function renderCodeBlock(rawLangInfo, code, ctx) {
+    const idx = ctx ? ctx.codeIdx++ : 0;
+    const meta = extractArtifactMeta(rawLangInfo, code);
+    const lowerLang = meta.lowerLang;
+    const isArtifact = lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg";
+    const lines = countCodeLines(code);
+    const sizeLabel = formatByteSize(code);
+    const safeLang = escapeHtml(meta.cleanLang);
+    const safeFilename = escapeHtml(meta.filename);
+    const safeTitle = escapeHtml(meta.title);
+
+    if (isArtifact) {
+      const isGenerating = Boolean(ctx && ctx.streaming && !ctx.closed);
+      const isCodeOpen = Boolean(ctx && ctx.openCodeIndices && ctx.openCodeIndices.has(idx));
+      const statusText = isGenerating
+        ? `Пишу ${lowerLang === "svg" ? "SVG" : "HTML"} · ${lines} стр.`
+        : `${lowerLang === "svg" ? "SVG" : "HTML"} · ${lines} стр. · ${sizeLabel}`;
+      const badgeHtml = isGenerating
+        ? `<span class="artifact-icon-badge is-loading" aria-hidden="true"><span class="artifact-spinner"></span></span>`
+        : `<span class="artifact-icon-badge" aria-hidden="true">${SVG_WEB_ARTIFACT}</span>`;
+      const progressHtml = isGenerating
+        ? `<div class="artifact-progress-track" aria-hidden="true"><div class="artifact-progress-bar"></div></div>`
+        : "";
+      const shouldRenderPre = !isGenerating || isCodeOpen;
+      const drawerHtml = shouldRenderPre
+        ? `<div class="artifact-code-drawer"${isCodeOpen ? "" : " hidden"}><pre><code>${escapeHtml(code)}</code></pre></div>`
+        : `<div class="artifact-code-drawer" hidden></div>`;
+
+      return (
+        `<div class="code-block artifact-card${isGenerating ? " is-generating" : " is-ready"}" data-code-idx="${idx}" data-lang="${lowerLang}" data-filename="${safeFilename}" data-title="${safeTitle}">` +
+        `<div class="artifact-card-head">` +
+        `<div class="artifact-card-main">` +
+        badgeHtml +
+        `<div class="artifact-card-info">` +
+        `<div class="artifact-card-title">${safeTitle}</div>` +
+        `<div class="artifact-card-meta">${escapeHtml(statusText)}</div>` +
+        `</div>` +
+        `</div>` +
+        `<div class="code-header-actions artifact-card-actions">` +
+        `<button type="button" class="code-preview-btn" data-lang="${lowerLang}" data-title="${safeTitle}" data-filename="${safeFilename}"${isGenerating ? " disabled" : ""}>` +
+        `${SVG_OPEN}<span>Открыть</span>` +
+        `</button>` +
+        `<button type="button" class="artifact-code-toggle-btn${isCodeOpen ? " is-open" : ""}" data-code-idx="${idx}" aria-expanded="${isCodeOpen ? "true" : "false"}" title="${isCodeOpen ? "Скрыть код" : "Показать код"}">` +
+        `${SVG_CODE}<span>Код</span>` +
+        `</button>` +
+        `<button type="button" class="code-icon-btn code-copy-btn" title="Копировать код" aria-label="Копировать код"${isGenerating ? " disabled" : ""}>${SVG_COPY}</button>` +
+        `<button type="button" class="code-icon-btn code-download-btn" data-filename="${safeFilename}" data-lang="${lowerLang}" title="Скачать ${safeFilename}" aria-label="Скачать файл"${isGenerating ? " disabled" : ""}>${SVG_DOWNLOAD}</button>` +
+        `</div>` +
+        `</div>` +
+        progressHtml +
+        drawerHtml +
+        `</div>`
+      );
+    }
+
     const escapedCode = escapeHtml(code);
-    const previewBtn = canPreview
-      ? `<button type="button" class="code-preview-btn" data-lang="${lowerLang}">Открыть</button>`
-      : "";
     return (
-      `<div class="code-block">` +
+      `<div class="code-block" data-code-idx="${idx}" data-lang="${lowerLang}" data-filename="${safeFilename}">` +
       `<div class="code-header">` +
-      `<span class="code-lang">${cleanLang}</span>` +
+      `<span class="code-lang">${safeLang}</span>` +
       `<div class="code-header-actions">` +
-      previewBtn +
-      `<button type="button" class="code-copy-btn">Копировать</button>` +
+      `<button type="button" class="code-icon-btn code-copy-btn" title="Копировать код" aria-label="Копировать код">${SVG_COPY}</button>` +
+      `<button type="button" class="code-icon-btn code-download-btn" data-filename="${safeFilename}" data-lang="${lowerLang}" title="Скачать ${safeFilename}" aria-label="Скачать файл">${SVG_DOWNLOAD}</button>` +
       `</div>` +
       `</div>` +
       `<pre><code>${escapedCode}</code></pre>` +
@@ -88,7 +246,7 @@
     return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
   }
 
-  function renderBlocks(text) {
+  function renderBlocks(text, ctx) {
     const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
     const out = [];
     let i = 0;
@@ -102,12 +260,25 @@
         const lang = fenceMatch[1];
         const codeLines = [];
         i += 1;
-        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        let closed = false;
+        while (i < lines.length) {
+          if (/^```\s*$/.test(lines[i])) {
+            closed = true;
+            i += 1;
+            break;
+          }
           codeLines.push(lines[i]);
           i += 1;
         }
-        if (i < lines.length) i += 1;
-        out.push(renderCodeBlock(lang, codeLines.join("\n")));
+        out.push(
+          renderCodeBlock(lang, codeLines.join("\n"), {
+            codeIdx: ctx ? ctx.codeIdx : 0,
+            streaming: Boolean(ctx && ctx.streaming),
+            openCodeIndices: ctx ? ctx.openCodeIndices : null,
+            closed,
+          })
+        );
+        if (ctx) ctx.codeIdx += 1;
         continue;
       }
 
@@ -140,7 +311,7 @@
           quoteLines.push(lines[i].replace(/^>\s?/, ""));
           i += 1;
         }
-        out.push(`<blockquote>${renderBlocks(quoteLines.join("\n"))}</blockquote>`);
+        out.push(`<blockquote>${renderBlocks(quoteLines.join("\n"), ctx)}</blockquote>`);
         continue;
       }
 
@@ -218,6 +389,9 @@
 
   function splitThinkBlocks(raw) {
     const text = String(raw || "");
+    if (!/<think>/i.test(text)) {
+      return [{ type: "text", value: text }];
+    }
     const masked = maskCodeSegments(text);
     const parts = [];
     const regex = /<think>([\s\S]*?)(<\/think>|$)/gi;
@@ -295,6 +469,12 @@
   function renderMarkdown(raw, options = {}) {
     const parts = splitThinkBlocks(raw);
     const openIndices = options.openThinkIndices instanceof Set ? options.openThinkIndices : null;
+    const openCodeIndices = options.openCodeIndices instanceof Set ? options.openCodeIndices : null;
+    const blockCtx = {
+      codeIdx: 0,
+      streaming: Boolean(options.streaming),
+      openCodeIndices,
+    };
     let html = "";
     let thinkIdx = 0;
     const livePhrase = getCurrentThinkingPhrase();
@@ -322,7 +502,7 @@
           `<div class="think-content">${escapeHtml(part.value)}</div>` +
           `</details>`;
       } else {
-        html += renderBlocks(part.value);
+        html += renderBlocks(part.value, blockCtx);
       }
     }
 
