@@ -3794,10 +3794,12 @@
     }
   }
 
-  const V2_WEB_TOKEN_RE = /^qweb_2\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
+  const V2_WEB_TOKEN_RE = /^qweb_\d+\.\d{9,12}\.\d{1,6}\.[A-Za-z0-9_-]{24,64}$/;
 
-  function isUserRegistered() {
+  function isUserRegistered(settingsOverride = null) {
     if (String(window?.Telegram?.WebApp?.initData || "").trim()) return true;
+    const overrideToken = String(settingsOverride?.webAccessToken || "").trim();
+    if (V2_WEB_TOKEN_RE.test(overrideToken)) return true;
     try {
       const saved = JSON.parse(localStorage.getItem("qchat_settings_v1") || "{}");
       const token = String(saved?.webAccessToken || "").trim();
@@ -3816,8 +3818,8 @@
       if (String(s?.apiKey || "").trim()) return true;
       if (String(s?.keysByProvider?.[pid] || "").trim()) return true;
       try {
-        const sessKey = sessionStorage.getItem(`qchat_session_key_v1_${pid}`);
-        if (String(sessKey || "").trim()) return true;
+        const sessionKeys = JSON.parse(sessionStorage.getItem("qchat_session_key_v1") || "{}");
+        if (String(sessionKeys?.[pid] || "").trim()) return true;
       } catch {
         // ignore
       }
@@ -3833,7 +3835,7 @@
   }
 
   function canUseDesktopAgent(settingsOverride = null) {
-    return isUserRegistered() || hasByokProviderConfigured(settingsOverride);
+    return isUserRegistered(settingsOverride) || hasByokProviderConfigured(settingsOverride);
   }
 
   function openSettingsTabById(tabId) {
