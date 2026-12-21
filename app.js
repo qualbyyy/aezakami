@@ -187,7 +187,7 @@
     useCustomProxyForBuiltin: false,
     webApiUrl: normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
     webAccessToken: "",
-    theme: "auto",
+    theme: "dark",
     personaId: "default",
     reasoningEffort: "auto",
     systemPrompt: "",
@@ -1304,7 +1304,7 @@
     const dark =
       mode === "dark" ||
       (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    const hex = dark ? "#111214" : "#F7F6F3";
+    const hex = dark ? "#0E1013" : "#F7F6F2";
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
       if (mode === "auto") {
         const media = m.dataset.origMedia || m.getAttribute("media") || "";
@@ -4127,7 +4127,7 @@
     const weekAgo = startOfToday - 6 * 86400000;
     if (ts >= startOfToday) return "Сегодня";
     if (ts >= startOfYesterday) return "Вчера";
-    if (ts >= weekAgo) return "7 дней";
+    if (ts >= weekAgo) return "За неделю";
     return "Раньше";
   }
 
@@ -6242,7 +6242,26 @@
             // Keep default releases/latest links
           }
         };
+        const highlightAgentOsButton = () => {
+          const ua = String(navigator.userAgent || "").toLowerCase();
+          const platform = String(
+            navigator.userAgentData?.platform || navigator.platform || ""
+          ).toLowerCase();
+          const targetBtn = /android/.test(ua)
+            ? els.agentDlAndroid
+            : /win/.test(platform) || /windows/.test(ua)
+              ? els.agentDlWindows
+              : (/linux|x11|cros/.test(platform) || /linux|x11|cros/.test(ua)) && !/android/.test(ua)
+                ? els.agentDlLinux
+                : null;
+          [els.agentDlLinux, els.agentDlWindows, els.agentDlAndroid].forEach((btn) => {
+            if (!btn) return;
+            btn.classList.toggle("is-accent", btn === targetBtn);
+          });
+        };
+        highlightAgentOsButton();
         els.downloadDesktopBtn.addEventListener("click", () => {
+          highlightAgentOsButton();
           openModal(els.agentDownloadModal);
           hydrateAgentDownloads();
         });
@@ -6427,9 +6446,12 @@
     els.requestPlusBtn.addEventListener("click", async () => {
       const token = String(settings.webAccessToken || "").trim();
       if (!token && !isTelegramMiniApp()) {
-        els.tariffLinkStatus.textContent =
-          "Сначала привяжи код из бота αezαkαmi или напиши админу напрямую.";
+        const msg = "Сначала привяжи код из бота αezαkαmi или напиши админу напрямую.";
+        els.tariffLinkStatus.textContent = msg;
         els.tariffLinkStatus.className = "health-status error";
+        showToast(msg, "error");
+        els.webTokenInput?.scrollIntoView({ behavior: "smooth", block: "center" });
+        els.webTokenInput?.focus({ preventScroll: true });
         return;
       }
       els.requestPlusBtn.disabled = true;
@@ -7292,7 +7314,7 @@
       if (settings.theme === "auto" && (tg.colorScheme === "dark" || tg.colorScheme === "light")) {
         document.documentElement.dataset.theme = tg.colorScheme;
       }
-      const bgHex = effectiveDark ? "#111214" : "#F7F6F3";
+      const bgHex = effectiveDark ? "#0E1013" : "#F7F6F2";
       if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(bgHex);
       if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(bgHex);
     } catch {
@@ -7610,7 +7632,7 @@
     link.id = "qchatGoogleFonts";
     link.rel = "stylesheet";
     link.href =
-      "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Golos+Text:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap";
+      "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap";
     document.head.appendChild(link);
   }
 

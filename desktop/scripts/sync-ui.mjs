@@ -49,6 +49,17 @@ for (const rel of optionalNestedAssets) {
   }
 }
 
+const fontsSrcDir = path.join(webChatDir, "assets", "fonts");
+if (fs.existsSync(fontsSrcDir)) {
+  const fontsDestDir = path.join(distDir, "assets", "fonts");
+  fs.mkdirSync(fontsDestDir, { recursive: true });
+  for (const file of fs.readdirSync(fontsSrcDir)) {
+    if (file.endsWith(".woff2")) {
+      fs.copyFileSync(path.join(fontsSrcDir, file), path.join(fontsDestDir, file));
+    }
+  }
+}
+
 // Copy desktop agent overlay assets
 fs.copyFileSync(path.join(srcDir, "desktop-agent.css"), path.join(distDir, "desktop-agent.css"));
 fs.copyFileSync(path.join(srcDir, "desktop-agent.js"), path.join(distDir, "desktop-agent.js"));

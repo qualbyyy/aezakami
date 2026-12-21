@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F3">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111214">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F6F2">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0E1013">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей</title>
   <meta name="description" content="αezαkαmi — бесплатный веб-чат с ИИ для своих API-ключей (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) и встроенной модели. Поиск в интернете, блокноты и приложение Agent.">
@@ -16,43 +16,43 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=79">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=81">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=79">
-  <script src="theme-init.js?v=79"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=79">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=79">
-  <link rel="manifest" href="manifest.webmanifest?v=79">
-  <link rel="stylesheet" href="style.css?v=79">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=81">
+  <script src="theme-init.js?v=81"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=81">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=81">
+  <link rel="manifest" href="manifest.webmanifest?v=81">
+  <link rel="stylesheet" href="style.css?v=81">
   <style>
-    :root{color-scheme:light dark}
+    :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
     :root[data-theme="dark"]{color-scheme:dark}
-    html,body{background:#F7F6F3;color:#18191C}
-    @media(prefers-color-scheme:dark){html,body{background:#111214;color:#ECEEF2}}
-    :root[data-theme="light"],:root[data-theme="light"] body{background:#F7F6F3;color:#18191C}
-    :root[data-theme="dark"],:root[data-theme="dark"] body{background:#111214;color:#ECEEF2}
-    .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#F7F6F3;color:#18191C;font-family:"Instrument Sans","Golos Text",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
-    @media(prefers-color-scheme:dark){.app-splash{background:#111214;color:#ECEEF2}}
-    :root[data-theme="light"] .app-splash{background:#F7F6F3;color:#18191C}
-    :root[data-theme="dark"] .app-splash{background:#111214;color:#ECEEF2}
+    html,body{background:#0E1013;color:#E8ECF2}
+    @media(prefers-color-scheme:light){:root:not([data-theme="dark"]),:root:not([data-theme="dark"]) body{background:#F7F6F2;color:#18191B}}
+    :root[data-theme="light"],:root[data-theme="light"] body{background:#F7F6F2;color:#18191B}
+    :root[data-theme="dark"],:root[data-theme="dark"] body{background:#0E1013;color:#E8ECF2}
+    .app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0E1013;color:#E8ECF2;font-family:"Google Sans Variable",system-ui,sans-serif;opacity:1;transition:opacity 280ms cubic-bezier(.2,0,0,1),transform 280ms cubic-bezier(.2,0,0,1)}
+    @media(prefers-color-scheme:light){:root:not([data-theme="dark"]) .app-splash{background:#F7F6F2;color:#18191B}}
+    :root[data-theme="light"] .app-splash{background:#F7F6F2;color:#18191B}
+    :root[data-theme="dark"] .app-splash{background:#0E1013;color:#E8ECF2}
     .app-splash.is-hidden{opacity:0;transform:scale(1.025);pointer-events:none}
-    .app-splash-badge{position:relative;width:64px;height:64px;display:flex;align-items:center;justify-content:center;color:#1D4ED8}
-    .app-splash-shape{position:absolute;inset:0;width:100%;height:100%;fill:#DBEAFE}
-    @media(prefers-color-scheme:dark){.app-splash-shape{fill:#14365C}.app-splash-badge{color:#60A5FA}}
-    :root[data-theme="light"] .app-splash-shape{fill:#DBEAFE}:root[data-theme="light"] .app-splash-badge{color:#1D4ED8}
-    :root[data-theme="dark"] .app-splash-shape{fill:#14365C}:root[data-theme="dark"] .app-splash-badge{color:#60A5FA}
+    .app-splash-badge{position:relative;width:64px;height:64px;display:flex;align-items:center;justify-content:center;color:#A6C8FF}
+    .app-splash-shape{position:absolute;inset:0;width:100%;height:100%;fill:#203A5E}
+    @media(prefers-color-scheme:light){:root:not([data-theme="dark"]) .app-splash-shape{fill:#D5E4F0}:root:not([data-theme="dark"]) .app-splash-badge{color:#2B4C65}}
+    :root[data-theme="light"] .app-splash-shape{fill:#D5E4F0}:root[data-theme="light"] .app-splash-badge{color:#2B4C65}
+    :root[data-theme="dark"] .app-splash-shape{fill:#203A5E}:root[data-theme="dark"] .app-splash-badge{color:#A6C8FF}
     .app-splash-spark{position:relative;width:100%;height:100%}
     .app-splash-title{font-size:22px;font-weight:700;letter-spacing:-.025em;line-height:1}
-    .app-splash-spinner{width:24px;height:24px;border-radius:50%;border:2.5px solid color-mix(in srgb,currentColor 16%,transparent);border-top-color:#1D4ED8;animation:appSplashSpin 780ms linear infinite}
-    @media(prefers-color-scheme:dark){.app-splash-spinner{border-top-color:#60A5FA}}
-    :root[data-theme="light"] .app-splash-spinner{border-top-color:#1D4ED8}
-    :root[data-theme="dark"] .app-splash-spinner{border-top-color:#60A5FA}
+    .app-splash-spinner{width:24px;height:24px;border-radius:50%;border:2.5px solid color-mix(in srgb,currentColor 16%,transparent);border-top-color:#A6C8FF;animation:appSplashSpin 780ms linear infinite}
+    @media(prefers-color-scheme:light){:root:not([data-theme="dark"]) .app-splash-spinner{border-top-color:#2B4C65}}
+    :root[data-theme="light"] .app-splash-spinner{border-top-color:#2B4C65}
+    :root[data-theme="dark"] .app-splash-spinner{border-top-color:#A6C8FF}
     @keyframes appSplashSpin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.app-splash-spinner{animation-duration:1.6s}.app-splash{transition-duration:.01ms}}
   </style>
@@ -526,9 +526,8 @@
               <p class="tariff-plus-perks">20/мин · 300 запросов и 20 картинок в день · файлы · без обрезки текста и контекста</p>
               <div class="tariff-cta-row">
                 <button type="button" class="save-btn tariff-request-btn tariff-stars-btn" id="buyPlusStarsBtn" hidden>
-                  <svg class="tg-star-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path fill="#FFB61D" d="M12 2.35c.62 0 1.19.35 1.47.9l2.36 4.65c.17.34.5.58.88.64l5.15.79c.61.09 1.12.52 1.31 1.11.19.59.03 1.24-.41 1.67l-3.71 3.66c-.27.27-.4.65-.33 1.03l.85 5.13c.1.61-.15 1.23-.65 1.59-.5.36-1.16.41-1.71.12l-4.61-2.39a1.28 1.28 0 0 0-1.18 0l-4.61 2.39c-.55.29-1.21.24-1.71-.12-.5-.36-.75-.98-.65-1.59l.85-5.13a1.28 1.28 0 0 0-.33-1.03L1.24 12.11c-.44-.43-.6-1.08-.41-1.67.19-.59.7-1.02 1.31-1.11l5.15-.79c.38-.06.71-.3.88-.64l2.36-4.65c.28-.55.85-.9 1.47-.9Z"/>
-                    <path fill="#FFE26A" fill-opacity=".7" d="M12 4.1 9.85 8.33a2.2 2.2 0 0 1-1.64 1.19l-4.3.66 4.72 1.58c.67.22 1.24.67 1.63 1.26l1.74 2.66V4.1Z"/>
+                  <svg class="tg-star-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                    <path d="M11.43 2.18 Q11.69 1.95 11.95 1.97 Q12.20 1.99 12.44 2.21 Q12.67 2.42 13.75 5.02 Q14.83 7.62 15.09 7.96 Q15.36 8.30 15.67 8.41 Q15.97 8.53 18.83 8.74 Q21.68 8.95 21.93 9.05 Q22.19 9.15 22.33 9.41 Q22.46 9.66 22.22 10.12 Q21.98 10.57 20.05 12.21 Q18.11 13.84 17.77 14.24 Q17.43 14.65 17.42 15.11 Q17.41 15.57 18.06 18.22 Q18.72 20.86 18.68 21.22 Q18.65 21.58 18.43 21.76 Q18.22 21.95 17.81 21.88 Q17.40 21.81 14.70 20.23 Q12.00 18.66 11.59 18.78 Q11.18 18.90 8.69 20.41 Q6.19 21.91 5.84 21.86 Q5.49 21.81 5.35 21.64 Q5.21 21.48 5.20 21.17 Q5.18 20.86 5.60 19.23 Q6.02 17.60 6.36 17.04 Q6.71 16.48 7.21 16.11 Q7.72 15.74 10.47 14.42 Q13.22 13.09 13.36 12.75 Q13.50 12.41 13.26 12.12 Q13.02 11.83 12.71 11.82 Q12.41 11.80 9.55 12.30 Q6.70 12.81 6.04 12.81 Q5.38 12.81 4.61 12.49 Q3.85 12.17 2.64 11.07 Q1.44 9.96 1.49 9.66 Q1.54 9.35 1.83 9.15 Q2.12 8.95 4.51 8.79 Q6.91 8.63 7.67 8.48 Q8.43 8.33 8.70 8.02 Q8.97 7.72 10.06 5.07 Q11.16 2.42 11.43 2.18 Z"/>
                   </svg>
                   <span id="buyPlusStarsLabel">Оплатить Stars</span>
                 </button>
@@ -570,8 +569,24 @@
                 </form>
                 <div class="tariff-token-actions">
                   <button type="button" class="btn-secondary" id="linkWebTokenBtn">Привязать</button>
-                  <button type="button" class="btn-secondary btn-danger" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере">Отозвать</button>
-                  <button type="button" class="btn-secondary btn-danger" id="unlinkWebTokenBtn" hidden>Отвязать</button>
+                  <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере">
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9"/>
+                      <path d="m5.6 5.6 12.8 12.8"/>
+                    </svg>
+                    <span>Отозвать</span>
+                  </button>
+                  <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере">
+                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                      <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                      <line x1="8" y1="2" x2="8" y2="5"/>
+                      <line x1="2" y1="8" x2="5" y2="8"/>
+                      <line x1="16" y1="19" x2="16" y2="22"/>
+                      <line x1="19" y1="16" x2="22" y2="16"/>
+                    </svg>
+                    <span>Отвязать</span>
+                  </button>
                 </div>
               </div>
               <div class="modal-hint" id="tariffTokenExpiryHint" hidden></div>
@@ -808,24 +823,11 @@
           </div>
 
           <footer class="settings-credits" aria-label="О проекте">
-            <span class="settings-credits-label">αezαkαmi · сделано qualbyy</span>
-            <div class="settings-credits-links">
-              <a class="settings-credits-link" href="https://qualby.ru" target="_blank" rel="noopener noreferrer">
-                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10"/>
-                  <path d="M2 12h20"/>
-                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z"/>
-                </svg>
-                <span>qualby.ru</span>
-              </a>
-              <a class="settings-credits-link" href="https://t.me/qualbyy" target="_blank" rel="noopener noreferrer">
-                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="m22 2-7 20-4-9-9-4Z"/>
-                  <path d="M22 2 11 13"/>
-                </svg>
-                <span>@qualbyy</span>
-              </a>
-            </div>
+            <span>αezαkαmi</span>
+            <span class="settings-credits-dot" aria-hidden="true">·</span>
+            <a class="settings-credits-link" href="https://qualby.ru" target="_blank" rel="noopener noreferrer">qualby.ru</a>
+            <span class="settings-credits-dot" aria-hidden="true">·</span>
+            <a class="settings-credits-link" href="https://t.me/qualbyy" target="_blank" rel="noopener noreferrer">@qualbyy</a>
           </footer>
         </div>
       </div>
@@ -1093,7 +1095,7 @@
               </span>
               <span class="agent-dl-os-name">Windows</span>
             </a>
-            <a class="agent-dl-btn is-accent" id="agentDlAndroid" href="https://github.com/qualbyyy/aezakami/releases/latest" target="_blank" rel="noopener noreferrer">
+            <a class="agent-dl-btn" id="agentDlAndroid" href="https://github.com/qualbyyy/aezakami/releases/latest" target="_blank" rel="noopener noreferrer">
               <span class="agent-dl-os-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><path d="M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z"/></svg>
               </span>
@@ -1145,10 +1147,10 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="config.js?v=79"></script>
-  <script src="markdown.js?v=79"></script>
-  <script src="preview.js?v=79"></script>
-  <script src="providers.js?v=79"></script>
-  <script src="app.js?v=79"></script>
+  <script src="config.js?v=81"></script>
+  <script src="markdown.js?v=81"></script>
+  <script src="preview.js?v=81"></script>
+  <script src="providers.js?v=81"></script>
+  <script src="app.js?v=81"></script>
 </body>
 </html>
