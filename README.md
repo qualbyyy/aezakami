@@ -85,27 +85,6 @@
 * При работе с локальным Ollama запросы уходят только на ваш компьютер.
 * Регистрация не требуется, если вы используете свои ключи.
 
-## Структура репозитория
-
-```text
-index.html, style.css, app.js   Веб-чат (чистый HTML/CSS/JS без сборщика)
-providers.js                    Провайдеры, модели и поисковики
-markdown.js, preview.js         Рендер сообщений и предпросмотр HTML
-sw.js, manifest.webmanifest     Офлайн-кэш и PWA
-desktop/                        Клиент для Linux, Windows и Android (Tauri v2)
-.github/workflows/release.yml   Автоматическая сборка релизов по тегу v*
-assets/                         Иконки, логотипы и карточки
-```
-
-### Быстрая проверка изменений
-
-```sh
-node --check app.js && node --check providers.js && node --check sw.js && node --check desktop/src/desktop-agent.js
-node desktop/scripts/sync-ui.mjs
-```
-
-Пуш в ветку `main` автоматически обновляет веб-чат на `chat.qualby.ru`. Пуш тега вида `v0.6.2` запускает сборку релизов под Linux, Windows и Android.
-
 ## Контакты
 
 Автор: [@qualbyy](https://t.me/qualbyy) · Telegram-бот: [@aezakamiaibot](https://t.me/aezakamiaibot)
