@@ -450,42 +450,71 @@
     return out.join("");
   }
 
-  function maskCodeSegments(text) {
-    let masked = text.replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " "));
-    masked = masked.replace(/```[\s\S]*$/g, (m) => m.replace(/[^\n]/g, " "));
-    masked = masked.replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length));
-    return masked;
-  }
-
   function splitThinkBlocks(raw) {
     const text = String(raw || "");
     if (!/<think>/i.test(text)) {
       return [{ type: "text", value: text }];
     }
-    const masked = maskCodeSegments(text);
+    const lower = text.toLowerCase();
+    const len = text.length;
     const parts = [];
-    const regex = /<think>([\s\S]*?)(<\/think>|$)/gi;
-    let lastIndex = 0;
-    let match;
+    let textStart = 0;
+    let i = 0;
 
-    while ((match = regex.exec(masked)) !== null) {
-      if (match.index > lastIndex) {
-        const before = text.slice(lastIndex, match.index);
-        if (before.trim()) parts.push({ type: "text", value: before });
+    while (i < len) {
+      // Вне <think> пропускаем fenced-блоки ```...``` и инлайн-код `...`,
+      // чтобы буквальный тег <think> в примерах кода не парсился как размышление.
+      if (text.startsWith("```", i)) {
+        const closeFence = text.indexOf("```", i + 3);
+        if (closeFence === -1) {
+          i = len;
+          break;
+        }
+        i = closeFence + 3;
+        continue;
       }
-      const closingLen = match[2] ? match[2].length : 0;
-      const contentStart = match.index + "<think>".length;
-      const contentEnd = match.index + match[0].length - closingLen;
-      parts.push({
-        type: "think",
-        value: text.slice(contentStart, contentEnd).trim(),
-        closed: match[2].toLowerCase() === "</think>",
-      });
-      lastIndex = regex.lastIndex;
+      if (text[i] === "`") {
+        const nextNl = text.indexOf("\n", i + 1);
+        const closeTick = text.indexOf("`", i + 1);
+        if (closeTick !== -1 && (nextNl === -1 || closeTick < nextNl)) {
+          i = closeTick + 1;
+          continue;
+        }
+        i += 1;
+        continue;
+      }
+      if (lower.startsWith("<think>", i)) {
+        if (i > textStart) {
+          const before = text.slice(textStart, i);
+          if (before.trim()) parts.push({ type: "text", value: before });
+        }
+        const contentStart = i + 7;
+        // Внутри <think> любые бэктики (например ```csv в мыслях модели) НЕ маскируют </think>
+        const closeIdx = lower.indexOf("</think>", contentStart);
+        if (closeIdx === -1) {
+          parts.push({
+            type: "think",
+            value: text.slice(contentStart).trim(),
+            closed: false,
+          });
+          textStart = len;
+          i = len;
+          break;
+        }
+        parts.push({
+          type: "think",
+          value: text.slice(contentStart, closeIdx).trim(),
+          closed: true,
+        });
+        i = closeIdx + 8;
+        textStart = i;
+        continue;
+      }
+      i += 1;
     }
 
-    if (lastIndex < text.length) {
-      parts.push({ type: "text", value: text.slice(lastIndex) });
+    if (textStart < len) {
+      parts.push({ type: "text", value: text.slice(textStart) });
     }
     return parts;
   }
