@@ -390,19 +390,27 @@
     return headers;
   }
 
+  function isNetworkLikeError(err) {
+    const msg = String(err?.message || "");
+    return (
+      err instanceof TypeError ||
+      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly/i.test(msg)
+    );
+  }
+
   function wrapFetchError(err, baseUrl) {
     if (err?.name === "AbortError") return err;
-    const msg = String(err?.message || "");
-    const isNetworkErr =
-      err instanceof TypeError || /networkerror|failed to fetch|load failed/i.test(msg);
+    const isNetworkErr = isNetworkLikeError(err);
 
     if (!isNetworkErr) return err;
 
     const webApi = normalizeBaseUrl(DEFAULT_CFG.webApiUrl || "");
     if (webApi && normalizeBaseUrl(baseUrl) === webApi) {
-      return new Error(
-        "Нет ответа от сервера модели. Возможно, модель временно перегружена, оборвалось соединение или мешает VPN/блокировщик — попробуй ещё раз или выбери другую модель."
+      const wrapped = new Error(
+        "Нет ответа от сервера модели. Возможно, оборвалось соединение, приложение ушло в фон или мешает VPN/прокси — попробуй ещё раз."
       );
+      wrapped.isNetworkInterruption = true;
+      return wrapped;
     }
 
     const hints = [];
@@ -417,10 +425,12 @@
     } else if (isLocalEndpoint(baseUrl)) {
       hints.push("локальный сервер недоступен или блокирует CORS");
     } else {
-      hints.push("сервер модели временно недоступен, оборвалось соединение или мешает VPN/блокировщик");
+      hints.push("сервер модели временно недоступен, оборвалось соединение или мешает VPN/прокси");
     }
 
-    return new Error(`Сетевая ошибка: ${hints.join("; ")}.`);
+    const wrapped = new Error(`Сетевая ошибка: ${hints.join("; ")}.`);
+    wrapped.isNetworkInterruption = true;
+    return wrapped;
   }
 
   async function extractErrorMessage(res) {
@@ -1784,7 +1794,7 @@
     }
 
     const usageHolder = { raw: null };
-    const text = await readOpenAISseStream(res.body, onDelta, { usageHolder });
+    const text = await readOpenAISseStream(res.body, onDelta, { usageHolder, signal });
     const usage = finalizeUsageStats({
       rawUsage: usageHolder.raw,
       model: usageModel,
@@ -1840,30 +1850,56 @@
     }
   }
 
-  const STREAM_IDLE_TIMEOUT_MS = 90_000;
+  const STREAM_IDLE_TIMEOUT_MS = 50_000;
 
-  async function readChunkWithTimeout(reader, timeoutMs = STREAM_IDLE_TIMEOUT_MS) {
+  async function readChunkWithTimeout(reader, timeoutMs = STREAM_IDLE_TIMEOUT_MS, signal = null) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Aborted");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
     let timer = null;
+    let onAbort = null;
     try {
       return await Promise.race([
         reader.read(),
         new Promise((_, reject) => {
           timer = setTimeout(() => {
-            reject(new Error("Поток ответа завис (таймаут ожидания данных). Попробуй повторить запрос."));
+            const timeoutErr = new Error("Поток ответа завис (таймаут ожидания данных). Попробуй повторить запрос.");
+            timeoutErr.isStreamTimeout = true;
+            reject(timeoutErr);
           }, timeoutMs);
+          if (signal) {
+            onAbort = () => {
+              const abortErr = new Error("Aborted");
+              abortErr.name = "AbortError";
+              reject(abortErr);
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
         }),
       ]);
+    } catch (err) {
+      if (isNetworkLikeError(err)) {
+        const wrapped = new Error("Соединение прервалось во время получения ответа (возможно, приложение свернули в фон).");
+        wrapped.isNetworkInterruption = true;
+        throw wrapped;
+      }
+      throw err;
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
 
-  async function readOpenAISseStream(bodyStream, onDelta, { sources, usageHolder } = {}) {
+  async function readOpenAISseStream(bodyStream, onDelta, { sources, usageHolder, signal } = {}) {
     const reader = bodyStream.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let fullText = "";
     let reasoningOpen = false;
+    let hasVisibleContent = false;
+    let finishReason = "";
 
     const handleEvent = (_, dataStr) => {
       if (dataStr === "[DONE]") return;
@@ -1885,6 +1921,10 @@
       collectUrlCitations(json?.choices?.[0]?.message, sources);
       collectUrlCitations(json?.choices?.[0], sources);
 
+      if (json?.choices?.[0]?.finish_reason) {
+        finishReason = String(json.choices[0].finish_reason);
+      }
+
       const delta = json?.choices?.[0]?.delta;
       if (!delta) return;
 
@@ -1904,6 +1944,7 @@
           fullText += "</think>\n\n";
           reasoningOpen = false;
         }
+        hasVisibleContent = true;
         fullText += delta.content;
         onDelta(fullText);
       }
@@ -1911,7 +1952,7 @@
 
     try {
       while (true) {
-        const { value, done } = await readChunkWithTimeout(reader);
+        const { value, done } = await readChunkWithTimeout(reader, STREAM_IDLE_TIMEOUT_MS, signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);
@@ -1935,6 +1976,13 @@
 
     if (reasoningOpen) {
       fullText += "</think>";
+      if (!hasVisibleContent) {
+        const note =
+          finishReason === "length"
+            ? "\n\n_Модель израсходовала лимит токенов на размышления. Нажми «Повторить» или снизь уровень размышления._"
+            : "\n\n_Модель остановилась на этапе размышлений — попробуй повторить запрос._";
+        fullText += note;
+      }
       onDelta(fullText);
     }
 
@@ -2034,7 +2082,7 @@
     }
 
     const usageHolder = { raw: null };
-    const text = await readOpenAISseStream(res.body, onDelta, { sources, usageHolder });
+    const text = await readOpenAISseStream(res.body, onDelta, { sources, usageHolder, signal });
     const usage = finalizeUsageStats({
       rawUsage: usageHolder.raw,
       model,
@@ -2164,7 +2212,7 @@
 
     try {
       while (true) {
-        const { value, done } = await readChunkWithTimeout(reader);
+        const { value, done } = await readChunkWithTimeout(reader, STREAM_IDLE_TIMEOUT_MS, signal);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = parseSseBuffer(buffer, handleEvent);

@@ -84,6 +84,30 @@
     `<circle cx="10" cy="6.5" r="0.8" fill="currentColor" stroke="none"></circle>` +
     `</svg>`;
 
+  const SVG_TABLE_ARTIFACT =
+    `<svg class="artifact-card-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<rect x="3" y="4" width="18" height="16" rx="2.5"></rect>` +
+    `<line x1="3" y1="9.5" x2="21" y2="9.5"></line>` +
+    `<line x1="3" y1="14.5" x2="21" y2="14.5"></line>` +
+    `<line x1="9.5" y1="4" x2="9.5" y2="20"></line>` +
+    `</svg>`;
+
+  const SVG_DOC_ARTIFACT =
+    `<svg class="artifact-card-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7Z"></path>` +
+    `<polyline points="14 2 14 7 19 7"></polyline>` +
+    `<line x1="9" y1="12" x2="15" y2="12"></line>` +
+    `<line x1="9" y1="16" x2="13" y2="16"></line>` +
+    `</svg>`;
+
+  const SVG_SLIDES_ARTIFACT =
+    `<svg class="artifact-card-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<rect x="2.5" y="4" width="19" height="13" rx="2.5"></rect>` +
+    `<line x1="12" y1="17" x2="12" y2="21"></line>` +
+    `<line x1="8" y1="21" x2="16" y2="21"></line>` +
+    `<polygon points="10 8.2 15.2 10.5 10 12.8 10 8.2" fill="currentColor" stroke="none"></polygon>` +
+    `</svg>`;
+
   const LANG_EXT_MAP = {
     html: "html",
     htm: "html",
@@ -100,7 +124,11 @@
     python: "py",
     md: "md",
     markdown: "md",
+    slides: "md",
+    marp: "md",
+    deck: "md",
     csv: "csv",
+    tsv: "tsv",
     xml: "xml",
     yaml: "yml",
     yml: "yml",
@@ -153,20 +181,49 @@
         title = m[1].replace(/\s+/g, " ").trim();
       }
     }
+    if (!title && (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck")) {
+      const hm = String(code || "").match(/^#\s+([^\n]{1,80})/m);
+      if (hm && hm[1]) {
+        title = hm[1].replace(/[*_`#]+/g, "").trim();
+      }
+    }
     if (!title) {
       if (lowerLang === "html" || lowerLang === "htm") title = "Веб-страница";
       else if (lowerLang === "svg") title = "SVG-графика";
+      else if (lowerLang === "csv" || lowerLang === "tsv") title = "Таблица";
+      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck") title = "Презентация";
+      else if (lowerLang === "md" || lowerLang === "markdown") title = "Документ";
       else title = cleanLang;
     }
     const filename = explicitFile || slugifyFilename(title, ext);
     return { cleanLang, lowerLang, ext, title, filename };
   }
 
+  function getArtifactKindInfo(lowerLang) {
+    if (lowerLang === "html" || lowerLang === "htm") {
+      return { kind: "html", label: "HTML", creating: "Создаю веб-страницу…", icon: SVG_WEB_ARTIFACT };
+    }
+    if (lowerLang === "svg") {
+      return { kind: "svg", label: "SVG", creating: "Создаю SVG-графику…", icon: SVG_WEB_ARTIFACT };
+    }
+    if (lowerLang === "csv" || lowerLang === "tsv") {
+      return { kind: "table", label: lowerLang.toUpperCase(), creating: "Собираю таблицу…", icon: SVG_TABLE_ARTIFACT };
+    }
+    if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck") {
+      return { kind: "slides", label: "Слайды", creating: "Собираю презентацию…", icon: SVG_SLIDES_ARTIFACT };
+    }
+    if (lowerLang === "md" || lowerLang === "markdown") {
+      return { kind: "document", label: "Markdown", creating: "Пишу документ…", icon: SVG_DOC_ARTIFACT };
+    }
+    return null;
+  }
+
   function renderCodeBlock(rawLangInfo, code, ctx) {
     const idx = ctx ? ctx.codeIdx++ : 0;
     const meta = extractArtifactMeta(rawLangInfo, code);
     const lowerLang = meta.lowerLang;
-    const isArtifact = lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg";
+    const artifactInfo = getArtifactKindInfo(lowerLang);
+    const isArtifact = Boolean(artifactInfo);
     const lines = countCodeLines(code);
     const sizeLabel = formatByteSize(code);
     const safeLang = escapeHtml(meta.cleanLang);
@@ -176,12 +233,13 @@
     if (isArtifact) {
       const isGenerating = Boolean(ctx && ctx.streaming && !ctx.closed);
       const isCodeOpen = Boolean(ctx && ctx.openCodeIndices && ctx.openCodeIndices.has(idx));
+      // Во время генерации не выводим счётчик строк — показываем его уже после завершения
       const statusText = isGenerating
-        ? `Пишу ${lowerLang === "svg" ? "SVG" : "HTML"} · ${lines} стр.`
-        : `${lowerLang === "svg" ? "SVG" : "HTML"} · ${lines} стр. · ${sizeLabel}`;
+        ? artifactInfo.creating
+        : `${artifactInfo.label} · ${lines} стр. · ${sizeLabel}`;
       const badgeHtml = isGenerating
         ? `<span class="artifact-icon-badge is-loading" aria-hidden="true"><span class="artifact-spinner"></span></span>`
-        : `<span class="artifact-icon-badge" aria-hidden="true">${SVG_WEB_ARTIFACT}</span>`;
+        : `<span class="artifact-icon-badge" aria-hidden="true">${artifactInfo.icon}</span>`;
       const progressHtml = isGenerating
         ? `<div class="artifact-progress-track" aria-hidden="true"><div class="artifact-progress-bar"></div></div>`
         : "";
@@ -430,20 +488,45 @@
 
   const THINKING_PHRASES = [
     "Размышляю…",
+    "Жертвую ферзём…",
     "Прикидываю…",
     "Собираю мысли…",
     "Взвешиваю варианты…",
     "Копаюсь в деталях…",
     "Выстраиваю логику…",
     "Проверяю гипотезу…",
-    "Свожу концы…",
     "Ищу лучший ход…",
-    "Полирую ответ…",
-    "Обдумываю…",
-    "Настраиваю фокус…",
-    "Сверяю факты…",
     "Раскладываю по полочкам…",
     "Просчитываю шаги…",
+    "Сверяю факты…",
+    "Полирую ответ…",
+    "Настраиваю фокус…",
+    "Свожу концы…",
+    "Ловлю инсайт…",
+    "Кидаю D20 на интеллект…",
+    "Захожу в чертоги разума…",
+    "Сверяюсь с Путеводителем по Галактике…",
+    "Проверяю, не 42 ли это…",
+    "Калибрую портальную пушку…",
+    "Ищу ближайший костёр…",
+    "Заряжаю ульту…",
+    "Считаю кадры неуязвимости…",
+    "Копаю на 12-й высоте…",
+    "Стираю пыль с палантира…",
+    "Советуюсь с резиновой уточкой…",
+    "Проверяю чекпоинт…",
+    "Прокладываю маршрут без фаст-тревела…",
+    "Перебираю билд…",
+    "Фармлю контекст…",
+    "Ищу секретную концовку…",
+    "Перематываю плёнку…",
+    "Читаю мелкий шрифт…",
+    "Взламываю терминал…",
+    "Складываю пазл без картинки…",
+    "Проверяю тайминги…",
+    "Отправляюсь в кроличью нору…",
+    "Перезагружаю Матрицу…",
+    "Готовлю идеальную комбинацию…",
   ];
   let thinkingPhraseIdx = Math.floor(Math.random() * THINKING_PHRASES.length);
   let thinkingTickerStarted = false;

@@ -25,6 +25,7 @@ const filesToCopy = [
   "style.css",
   "config.js",
   "markdown.js",
+  "preview.js",
   "providers.js",
   "app.js",
   "favicon.svg",
@@ -94,6 +95,9 @@ html = html.replace(/(href=["']style\.css)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']theme-init\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']app\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']providers\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']preview\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']markdown\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']config\.js)\?v=\d+"/g, '$1"');
 
 // Verify critical injections actually landed in the final HTML
 if (!/<link\s+rel=["']stylesheet["']\s+href=["']desktop-agent\.css["']/i.test(html)) {

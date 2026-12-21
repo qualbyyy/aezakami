@@ -396,7 +396,10 @@
 
     // Artifact modal
     artifactModal: $("artifactModal"),
+    artifactTypeBadge: $("artifactTypeBadge"),
     artifactModalTitle: $("artifactModalTitle"),
+    artifactModalSubtitle: $("artifactModalSubtitle"),
+    artifactViewportToggle: $("artifactViewportToggle"),
     artifactFrameWrap: $("artifactFrameWrap"),
     artifactVpDesktopBtn: $("artifactVpDesktopBtn"),
     artifactVpMobileBtn: $("artifactVpMobileBtn"),
@@ -404,7 +407,9 @@
     artifactDownloadBtn: $("artifactDownloadBtn"),
     artifactCopyBtn: $("artifactCopyBtn"),
     closeArtifactBtn: $("closeArtifactBtn"),
+    closeArtifactDesktopBtn: $("closeArtifactDesktopBtn"),
     artifactFrame: $("artifactFrame"),
+    artifactRichView: $("artifactRichView"),
 
     // Lightbox
     lightboxModal: $("lightboxModal"),
@@ -1574,9 +1579,39 @@
     }
   }
 
+  const PREVIEW_TYPE_ICONS = {
+    html:
+      `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+      `<rect x="3" y="4" width="18" height="16" rx="3"/><line x1="3" y1="9" x2="21" y2="9"/>` +
+      `<circle cx="7" cy="6.5" r="0.8" fill="currentColor" stroke="none"/><circle cx="10" cy="6.5" r="0.8" fill="currentColor" stroke="none"/></svg>`,
+    pdf:
+      `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+      `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/>` +
+      `<line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+    table:
+      `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+      `<rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="3" y1="9.5" x2="21" y2="9.5"/>` +
+      `<line x1="3" y1="14.5" x2="21" y2="14.5"/><line x1="9.5" y1="4" x2="9.5" y2="20"/></svg>`,
+    slides:
+      `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+      `<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><line x1="12" y1="17" x2="12" y2="21"/>` +
+      `<line x1="8" y1="21" x2="16" y2="21"/><polygon points="10 8.2 15.2 10.5 10 12.8 10 8.2" fill="currentColor" stroke="none"/></svg>`,
+    document:
+      `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+      `<path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7Z"/><polyline points="14 2 14 7 19 7"/>` +
+      `<line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>`,
+  };
+
   function openArtifactInNewTab() {
+    if (activeArtifactMeta.blobUrl) {
+      window.open(activeArtifactMeta.blobUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (!activeArtifactCode) return;
-    const doc = buildArtifactDocument(activeArtifactCode, activeArtifactMeta.lang);
+    const isWeb = activeArtifactMeta.previewKind === "html" || activeArtifactMeta.previewKind === "svg";
+    const doc = isWeb
+      ? buildArtifactDocument(activeArtifactCode, activeArtifactMeta.lang)
+      : `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(activeArtifactMeta.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;line-height:1.6;white-space:pre-wrap;}</style></head><body>${escapeHtml(activeArtifactCode)}</body></html>`;
     const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
@@ -1584,33 +1619,135 @@
   }
 
   function openArtifactPreview(code, lang, meta = {}) {
-    activeArtifactCode = code;
-    activeArtifactMeta = {
-      lang: lang || "html",
-      title: meta.title || (lang === "svg" ? "Превью SVG" : "Превью HTML"),
-      filename: meta.filename || (lang === "svg" ? "graphic.svg" : "page.html"),
-    };
-    els.artifactModalTitle.textContent = activeArtifactMeta.title;
-    setArtifactViewport("desktop");
-    const isTauriEnv =
-      typeof window !== "undefined" && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
-    if (isTauriEnv) {
-      // В Tauri WebView на Windows (WebView2) init-скрипты IPC инжектятся во все фреймы,
-      // поэтому исполнение скриптов внутри srcdoc запрещено.
-      els.artifactFrame.setAttribute("sandbox", "");
-    } else {
-      els.artifactFrame.setAttribute(
-        "sandbox",
-        "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
-      );
+    const lowerLang = String(lang || "html").toLowerCase();
+    let previewKind = meta.previewKind || "html";
+    if (!meta.previewKind) {
+      if (lowerLang === "svg") previewKind = "svg";
+      else if (lowerLang === "csv" || lowerLang === "tsv") previewKind = "table";
+      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck") previewKind = "slides";
+      else if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "txt" || lowerLang === "text") previewKind = "document";
+      else if (lowerLang === "pdf") previewKind = "pdf";
+      else previewKind = "html";
     }
-    els.artifactFrame.srcdoc = buildArtifactDocument(code, lang);
+
+    const kindLabelMap = {
+      html: "Веб-страница",
+      svg: "SVG-графика",
+      pdf: "PDF-документ",
+      table: "Таблица",
+      slides: "Презентация",
+      document: "Документ",
+    };
+
+    activeArtifactCode = String(code || "");
+    activeArtifactMeta = {
+      lang: lowerLang,
+      previewKind,
+      title: meta.title || kindLabelMap[previewKind] || "Превью",
+      filename: meta.filename || (previewKind === "svg" ? "graphic.svg" : previewKind === "html" ? "page.html" : `file.${lowerLang || "txt"}`),
+      blobUrl: meta.blobUrl || "",
+    };
+
+    els.artifactModalTitle.textContent = activeArtifactMeta.title;
+    if (els.artifactModalSubtitle) {
+      const formatLabel = kindLabelMap[previewKind] || lowerLang.toUpperCase();
+      els.artifactModalSubtitle.textContent =
+        activeArtifactMeta.filename && activeArtifactMeta.filename !== activeArtifactMeta.title
+          ? `${formatLabel} · ${activeArtifactMeta.filename}`
+          : formatLabel;
+    }
+    if (els.artifactTypeBadge) {
+      els.artifactTypeBadge.innerHTML = PREVIEW_TYPE_ICONS[previewKind] || PREVIEW_TYPE_ICONS.html;
+    }
+
+    const isWeb = previewKind === "html" || previewKind === "svg";
+    if (els.artifactViewportToggle) {
+      els.artifactViewportToggle.hidden = !isWeb;
+    }
+    if (els.artifactCopyBtn) {
+      els.artifactCopyBtn.hidden = !activeArtifactCode;
+    }
+    if (els.artifactNewTabBtn) {
+      els.artifactNewTabBtn.hidden = !isWeb && !activeArtifactMeta.blobUrl;
+    }
+
+    setArtifactViewport("desktop");
+    if (els.artifactFrameWrap) {
+      els.artifactFrameWrap.classList.toggle("is-rich", !isWeb);
+    }
+
+    if (isWeb) {
+      if (els.artifactRichView) {
+        els.artifactRichView.hidden = true;
+        els.artifactRichView.innerHTML = "";
+      }
+      els.artifactFrame.hidden = false;
+      const isTauriEnv =
+        typeof window !== "undefined" && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
+      if (isTauriEnv) {
+        els.artifactFrame.setAttribute("sandbox", "");
+      } else {
+        els.artifactFrame.setAttribute(
+          "sandbox",
+          "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+        );
+      }
+      els.artifactFrame.srcdoc = buildArtifactDocument(activeArtifactCode, lowerLang);
+    } else if (els.artifactRichView && window.QChatPreview) {
+      els.artifactFrame.hidden = true;
+      els.artifactFrame.srcdoc = "";
+      els.artifactRichView.hidden = false;
+
+      if (previewKind === "pdf") {
+        window.QChatPreview.renderPdfView(els.artifactRichView, activeArtifactMeta.blobUrl, activeArtifactMeta.filename);
+      } else if (previewKind === "table") {
+        const sheets = meta.previewData?.sheets || [
+          {
+            name: activeArtifactMeta.title || "Таблица",
+            rows: window.QChatPreview.parseCsvText(activeArtifactCode, lowerLang === "tsv" ? "\t" : ""),
+          },
+        ];
+        window.QChatPreview.renderTableView(els.artifactRichView, sheets);
+      } else if (previewKind === "slides") {
+        const slides = meta.previewData?.slides || window.QChatPreview.parseMarkdownSlides(activeArtifactCode);
+        window.QChatPreview.renderSlidesView(els.artifactRichView, slides);
+      } else {
+        const docData = meta.previewData || {
+          kind: lowerLang === "md" || lowerLang === "markdown" ? "markdown" : "text",
+          text: activeArtifactCode,
+        };
+        window.QChatPreview.renderDocumentView(els.artifactRichView, docData);
+      }
+    }
+
     openModal(els.artifactModal);
+  }
+
+  function openAttachmentPreview(att) {
+    if (!att) return;
+    if (att.kind === "image" && att.dataUrl) {
+      els.lightboxImg.src = att.dataUrl;
+      openModal(els.lightboxModal);
+      return;
+    }
+    const ext = (String(att.name || "").split(".").pop() || "txt").toLowerCase();
+    openArtifactPreview(att.text || "", ext, {
+      title: att.name || "Файл",
+      filename: att.name || `file.${ext}`,
+      previewKind: att.previewKind || undefined,
+      previewData: att.previewData || undefined,
+      blobUrl: att.blobUrl || "",
+    });
   }
 
   function closeArtifactPreview() {
     closeModal(els.artifactModal);
     els.artifactFrame.srcdoc = "";
+    if (els.artifactRichView) {
+      els.artifactRichView.innerHTML = "";
+      els.artifactRichView.hidden = true;
+    }
+    els.artifactFrame.hidden = false;
   }
 
   function stopSpeaking() {
@@ -3317,11 +3454,17 @@
       const nameEl = document.createElement("span");
       nameEl.className = "attachment-name";
       nameEl.textContent = att.name;
-      nameEl.title = att.name;
+      nameEl.title = `${att.name} — нажми для предпросмотра`;
       const sizeEl = document.createElement("span");
       sizeEl.className = "attachment-size";
       sizeEl.textContent = formatBytes(att.size);
       meta.append(nameEl, sizeEl);
+
+      chip.classList.add("is-previewable");
+      chip.addEventListener("click", (ev) => {
+        if (ev.target.closest(".attachment-remove")) return;
+        openAttachmentPreview(att);
+      });
 
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
@@ -3341,7 +3484,9 @@
   }
 
   const ALLOWED_TEXT_EXT_RE =
-    /\.(txt|md|markdown|js|mjs|cjs|ts|tsx|jsx|py|json|csv|html|htm|css|scss|xml|yaml|yml|toml|ini|env|sh|zsh|sql|log|rs|go|java|kt|c|cpp|h|hpp|php|rb|swift|svg)$/i;
+    /\.(txt|md|markdown|js|mjs|cjs|ts|tsx|jsx|py|json|csv|tsv|html|htm|css|scss|xml|yaml|yml|toml|ini|env|sh|zsh|sql|log|rs|go|java|kt|c|cpp|h|hpp|php|rb|swift|svg)$/i;
+  const RICH_PREVIEW_FILE_EXT_RE = /\.(pdf|docx|pptx|xlsx)$/i;
+  const MAX_RICH_FILE_BYTES = 10 * 1024 * 1024;
 
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
@@ -3372,6 +3517,38 @@
             });
           } catch {
             showToast(`Не удалось загрузить ${file.name}`, "error");
+          }
+        } else if (
+          (RICH_PREVIEW_FILE_EXT_RE.test(file.name || "") || file.type === "application/pdf") &&
+          window.QChatPreview?.parseUploadedFileForPreview
+        ) {
+          if (file.size > MAX_RICH_FILE_BYTES) {
+            showToast(`${file.name} больше 10 МБ`, "error");
+            continue;
+          }
+          try {
+            const parsed = await window.QChatPreview.parseUploadedFileForPreview(file);
+            if (!parsed) {
+              showToast(`Не удалось открыть ${file.name}`, "error");
+              continue;
+            }
+            if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+              showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
+              break;
+            }
+            pendingAttachments.push({
+              id: uid(),
+              kind: parsed.previewKind === "pdf" ? "pdf" : "text",
+              name: file.name || "document",
+              size: file.size || 0,
+              mime: file.type || "application/octet-stream",
+              text: String(parsed.plainText || "").slice(0, MAX_TEXT_FILE_BYTES),
+              previewKind: parsed.previewKind,
+              previewData: parsed.previewData,
+              blobUrl: parsed.blobUrl || "",
+            });
+          } catch (err) {
+            showToast(`Не удалось разобрать ${file.name}: ${err?.message || "ошибка"}`, "error");
           }
         } else {
           const isTextMime =
@@ -3974,8 +4151,14 @@
       delBtn.innerHTML =
         `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
         `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
-      delBtn.addEventListener("click", (e) => {
+      delBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
+        const ok = await askConfirm({
+          title: "Удалить чат?",
+          text: `Чат «${chat.title || "Новый чат"}» будет удалён без возможности восстановления.`,
+          okLabel: "Удалить",
+        });
+        if (!ok) return;
         if (isChatRunning(chat.id)) {
           stopChatRun(chat.id, { byUser: true });
         }
@@ -4229,9 +4412,12 @@
           img.alt = att.name || "image";
           attWrap.appendChild(img);
         } else {
-          const pill = document.createElement("span");
+          const pill = document.createElement("button");
+          pill.type = "button";
           pill.className = "msg-file-pill";
+          pill.title = `Открыть ${att.name || "файл"}`;
           pill.textContent = att.name || "file";
+          pill.addEventListener("click", () => openAttachmentPreview(att));
           attWrap.appendChild(pill);
         }
       }
@@ -4486,6 +4672,29 @@
       els.lightboxImg.src = imgEl.src;
       openModal(els.lightboxModal);
       return;
+    }
+    const thinkContent = e.target.closest(".think-content");
+    if (thinkContent && !e.target.closest("a, button")) {
+      const sel = window.getSelection ? String(window.getSelection().toString() || "") : "";
+      if (!sel) {
+        const det = thinkContent.closest("details.think-block");
+        if (det) {
+          det.open = !det.open;
+          const activeRun = runningChats.get(activeChatId);
+          const tIdx = Number(det.dataset.thinkIdx);
+          if (activeRun && Number.isFinite(tIdx)) {
+            if (det.open) activeRun.openThinkIndices.add(tIdx);
+            else activeRun.openThinkIndices.delete(tIdx);
+          }
+          if (!det.open) {
+            const rect = det.getBoundingClientRect();
+            if (rect.top < 64) {
+              det.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+          }
+        }
+        return;
+      }
     }
     const toggleCodeBtn = e.target.closest(".artifact-code-toggle-btn");
     if (toggleCodeBtn) {
@@ -4795,9 +5004,27 @@
     const abortController = new AbortController();
     const openThinkIndices = new Set();
     const openCodeIndices = new Set();
+    const streamStartedAt = performance.now();
     let streamRenderRaf = 0;
     let streamRenderTimer = 0;
     let lastStreamRenderAt = 0;
+
+    const syncGeneratingAnimations = (container) => {
+      if (!container || typeof container.querySelectorAll !== "function") return;
+      const elapsed = performance.now() - streamStartedAt;
+      container
+        .querySelectorAll(".artifact-card.is-generating .artifact-spinner, .artifact-card.is-generating .artifact-progress-bar")
+        .forEach((node) => {
+          if (typeof node.getAnimations !== "function") return;
+          node.getAnimations().forEach((anim) => {
+            try {
+              anim.currentTime = elapsed;
+            } catch {
+              // ignore unsupported timeline
+            }
+          });
+        });
+    };
 
     const flushStreamRender = () => {
       streamRenderRaf = 0;
@@ -4821,6 +5048,7 @@
         openThinkIndices,
         openCodeIndices,
       });
+      syncGeneratingAnimations(liveBubble);
       scrollToBottom(false);
     };
 
@@ -4879,19 +5107,66 @@
     const onInitialBubbleToggle = () => syncOpenThinks(bubbleEl);
     bubbleEl.addEventListener("toggle", onInitialBubbleToggle, true);
 
-    try {
-      const result = await sendChat({
-        settings: runtime,
-        messages: historyForApi,
-        webSearch: useSearch,
-        signal: abortController.signal,
-        onDelta: (accumulated) => {
-          runState.searching = false;
-          assistantMsg.content = accumulated;
-          if (chat.id !== activeChatId) return;
-          scheduleStreamRender();
-        },
+    let wentBackgroundDuringStream = document.visibilityState === "hidden";
+    const onStreamVisibility = () => {
+      if (document.visibilityState === "hidden") wentBackgroundDuringStream = true;
+    };
+    document.addEventListener("visibilitychange", onStreamVisibility);
+
+    const waitForForeground = () =>
+      new Promise((resolve) => {
+        if (document.visibilityState === "visible" || abortController.signal.aborted) {
+          resolve();
+          return;
+        }
+        const done = () => {
+          document.removeEventListener("visibilitychange", onVis);
+          abortController.signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const onVis = () => {
+          if (document.visibilityState === "visible") done();
+        };
+        document.addEventListener("visibilitychange", onVis);
+        abortController.signal.addEventListener("abort", done, { once: true });
       });
+
+    try {
+      let result = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          result = await sendChat({
+            settings: runtime,
+            messages: historyForApi,
+            webSearch: useSearch,
+            signal: abortController.signal,
+            onDelta: (accumulated) => {
+              runState.searching = false;
+              assistantMsg.content = accumulated;
+              if (chat.id !== activeChatId) return;
+              scheduleStreamRender();
+            },
+          });
+          break;
+        } catch (attemptErr) {
+          const isBgNetBreak =
+            attempt === 0 &&
+            !abortController.signal.aborted &&
+            (attemptErr?.isNetworkInterruption ||
+              attemptErr instanceof TypeError ||
+              /network|failed to fetch|load failed/i.test(String(attemptErr?.message || ""))) &&
+            (wentBackgroundDuringStream || document.visibilityState === "hidden") &&
+            !assistantMsg.content.trim();
+          if (isBgNetBreak) {
+            // При уходе в фон на телефоне прокси/браузер рвёт поток — дожидаемся возврата и мягко повторяем
+            await waitForForeground();
+            if (abortController.signal.aborted) throw attemptErr;
+            wentBackgroundDuringStream = false;
+            continue;
+          }
+          throw attemptErr;
+        }
+      }
       assistantMsg.content = closeUnclosedThink(result?.text || assistantMsg.content);
       assistantMsg.sources = Array.isArray(result?.sources) ? result.sources : [];
       assistantMsg.searchQuery = result?.searchQuery || "";
@@ -4909,6 +5184,18 @@
           if (mIdx >= 0) chat.messages.splice(mIdx, 1);
         }
         // Пользователь сам нажал «Стоп» — лишний тост не нужен
+      } else if (
+        (err?.isNetworkInterruption ||
+          err instanceof TypeError ||
+          /network|failed to fetch|load failed/i.test(String(err?.message || ""))) &&
+        wentBackgroundDuringStream
+      ) {
+        assistantMsg.error = assistantMsg.content
+          ? "Соединение прервалось в фоне — часть ответа сохранена. Нажми «Повторить», чтобы получить полный ответ."
+          : "Соединение прервалось при сворачивании приложения. Нажми «Повторить».";
+        if (chat.id === activeChatId) {
+          showToast(assistantMsg.error, "error");
+        }
       } else {
         assistantMsg.error = err?.message || "Ошибка запроса. Проверь URL, ключ и CORS.";
         if (chat.id === activeChatId) {
@@ -4916,6 +5203,7 @@
         }
       }
     } finally {
+      document.removeEventListener("visibilitychange", onStreamVisibility);
       cancelScheduledStreamRender();
       bubbleEl.removeEventListener("toggle", onInitialBubbleToggle, true);
       runningChats.delete(chat.id);
@@ -5946,9 +6234,25 @@
     }
 
     els.closeArtifactBtn.addEventListener("click", closeArtifactPreview);
-    els.artifactCopyBtn.addEventListener("click", () => copyText(activeArtifactCode, "Код скопирован"));
+    if (els.closeArtifactDesktopBtn) {
+      els.closeArtifactDesktopBtn.addEventListener("click", closeArtifactPreview);
+    }
+    els.artifactCopyBtn.addEventListener("click", () => {
+      if (!activeArtifactCode) return;
+      copyText(activeArtifactCode, "Скопировано");
+    });
     if (els.artifactDownloadBtn) {
       els.artifactDownloadBtn.addEventListener("click", () => {
+        if (activeArtifactMeta.blobUrl) {
+          const a = document.createElement("a");
+          a.href = activeArtifactMeta.blobUrl;
+          a.download = activeArtifactMeta.filename || "document.pdf";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          showToast(`Скачан файл ${a.download}`);
+          return;
+        }
         if (!activeArtifactCode) return;
         downloadTextFile(activeArtifactMeta.filename, activeArtifactCode, activeArtifactMeta.lang);
       });
