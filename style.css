@@ -7609,6 +7609,10 @@ button.sidebar-download-desktop {
   border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
 }
 
+.agent-dl-feat.is-featured {
+  grid-column: 1 / -1;
+}
+
 .agent-dl-feat-icon {
   flex: 0 0 auto;
   display: inline-flex;
