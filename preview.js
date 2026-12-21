@@ -1128,16 +1128,19 @@
 
     const prevBtn = document.createElement("button");
     prevBtn.type = "button";
-    prevBtn.className = "btn btn-tonal preview-slide-btn";
-    prevBtn.innerHTML = `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg><span>Назад</span>`;
+    prevBtn.className = "btn btn-tonal preview-slide-btn preview-slide-btn-prev";
+    prevBtn.setAttribute("aria-label", "Предыдущий слайд");
+    prevBtn.innerHTML = `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>Назад</span>`;
 
     const counter = document.createElement("span");
     counter.className = "preview-slide-counter";
+    counter.setAttribute("aria-live", "polite");
 
     const nextBtn = document.createElement("button");
     nextBtn.type = "button";
-    nextBtn.className = "btn btn-tonal preview-slide-btn";
-    nextBtn.innerHTML = `<span>Вперёд</span><svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
+    nextBtn.className = "btn btn-tonal preview-slide-btn preview-slide-btn-next";
+    nextBtn.setAttribute("aria-label", "Следующий слайд");
+    nextBtn.innerHTML = `<span>Вперёд</span><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
 
     const progressTrack = document.createElement("div");
     progressTrack.className = "preview-slide-progress";

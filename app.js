@@ -209,6 +209,8 @@
     clearAllChatsBtn: $("clearAllChatsBtn"),
 
     topChatTitle: $("topChatTitle"),
+    chatActionsGroup: $("chatActionsGroup"),
+    topCompactChatBtn: $("topCompactChatBtn"),
     statusBadge: $("statusBadge"),
     statusBadgeText: $("statusBadgeText"),
     themeToggleBtn: $("themeToggleBtn"),
@@ -565,6 +567,7 @@
     function onDocKeyDown(e) {
       if (!isOpen) return;
       if (e.key === "Escape") {
+        if (activeChatMenuState) return closeChatItemMenu();
         e.preventDefault();
         e.stopPropagation();
         close();
@@ -2495,6 +2498,7 @@
       if (inp) {
         inp.addEventListener("keydown", (e) => {
           if (e.key === "Escape") {
+        if (activeChatMenuState) return closeChatItemMenu();
             creatingProjectInline = false;
             renderProjectsUI();
           }
@@ -2936,6 +2940,10 @@
       els.topChatTitle.hidden = false;
     } else {
       els.topChatTitle.hidden = true;
+    }
+
+    if (els.chatActionsGroup) {
+      els.chatActionsGroup.hidden = !hasMessages;
     }
 
     const isPremSelected = isPremiumProviderMode() || (isPremium && builtin);
@@ -4044,6 +4052,7 @@
         scheduleCloudChatSync(chat);
       }
       renderChatList();
+      updateHeaderStatus();
     };
 
     input.addEventListener("keydown", (e) => {
@@ -4077,7 +4086,138 @@
     return "Раньше";
   }
 
+  let exportTargetChatId = null;
+  let activeChatMenuState = null;
+
+  function getExportTargetChat() {
+    if (exportTargetChatId) {
+      const found = chats.find((c) => c.id === exportTargetChatId);
+      if (found) return found;
+    }
+    return getActiveChat();
+  }
+
+  function closeChatItemMenu() {
+    if (!activeChatMenuState) return;
+    const { menuEl, li, triggerBtn } = activeChatMenuState;
+    activeChatMenuState = null;
+    if (menuEl && menuEl.parentNode) menuEl.remove();
+    if (li) li.classList.remove("is-menu-open");
+    if (triggerBtn) {
+      triggerBtn.classList.remove("is-menu-active");
+      triggerBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  function openChatItemMenu(triggerBtn, li, chat) {
+    const sameChat = activeChatMenuState && activeChatMenuState.chatId === chat.id;
+    closeChatItemMenu();
+    if (sameChat) return;
+
+    const menuEl = document.createElement("div");
+    menuEl.className = "chat-item-menu";
+    menuEl.setAttribute("role", "menu");
+    menuEl.setAttribute("aria-label", "Действия с чатом");
+
+    const renameItem = document.createElement("button");
+    renameItem.type = "button";
+    renameItem.className = "chat-menu-item";
+    renameItem.setAttribute("role", "menuitem");
+    renameItem.innerHTML =
+      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>` +
+      `<span>Переименовать</span>`;
+    renameItem.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeChatItemMenu();
+      startInlineRename(li, chat);
+    });
+    menuEl.appendChild(renameItem);
+
+    if (Array.isArray(chat.messages) && chat.messages.length > 0) {
+      const exportItem = document.createElement("button");
+      exportItem.type = "button";
+      exportItem.className = "chat-menu-item";
+      exportItem.setAttribute("role", "menuitem");
+      exportItem.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>` +
+        `<span>Экспорт чата</span>`;
+      exportItem.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeChatItemMenu();
+        exportTargetChatId = chat.id;
+        openModal(els.exportModal);
+      });
+      menuEl.appendChild(exportItem);
+    }
+
+    const divider = document.createElement("div");
+    divider.className = "chat-menu-divider";
+    divider.setAttribute("role", "separator");
+    menuEl.appendChild(divider);
+
+    const deleteItem = document.createElement("button");
+    deleteItem.type = "button";
+    deleteItem.className = "chat-menu-item is-danger";
+    deleteItem.setAttribute("role", "menuitem");
+    deleteItem.innerHTML =
+      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>` +
+      `<span>Удалить</span>`;
+    deleteItem.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      closeChatItemMenu();
+      await deleteChatWithConfirm(chat);
+    });
+    menuEl.appendChild(deleteItem);
+
+    document.body.appendChild(menuEl);
+    const rect = triggerBtn.getBoundingClientRect();
+    const menuRect = menuEl.getBoundingClientRect();
+    const pad = 10;
+    let left = Math.min(rect.right - menuRect.width, window.innerWidth - menuRect.width - pad);
+    left = Math.max(pad, left);
+    const fitsBelow = rect.bottom + 6 + menuRect.height <= window.innerHeight - pad;
+    const top = fitsBelow
+      ? rect.bottom + 6
+      : Math.max(pad, rect.top - menuRect.height - 6);
+    menuEl.style.left = `${Math.round(left)}px`;
+    menuEl.style.top = `${Math.round(top)}px`;
+    menuEl.style.transformOrigin = fitsBelow ? "top right" : "bottom right";
+
+    li.classList.add("is-menu-open");
+    triggerBtn.classList.add("is-menu-active");
+    triggerBtn.setAttribute("aria-expanded", "true");
+    activeChatMenuState = { chatId: chat.id, menuEl, li, triggerBtn };
+  }
+
+  async function deleteChatWithConfirm(chat) {
+    if (!chat) return;
+    const ok = await askConfirm({
+      title: "Удалить чат?",
+      text: `Чат «${chat.title || "Новый чат"}» будет удалён без возможности восстановления.`,
+      okLabel: "Удалить",
+    });
+    if (!ok) return;
+    if (isChatRunning(chat.id)) {
+      stopChatRun(chat.id, { byUser: true });
+    }
+    readyChats.delete(chat.id);
+    chats = chats.filter((c) => c.id !== chat.id);
+    saveChats();
+    deleteChatFromCloud(chat.id);
+    if (activeChatId === chat.id) {
+      editingMsgId = null;
+      setActiveChatId(chats[0]?.id || null);
+      setStreamingUI(isChatRunning(activeChatId));
+    }
+    renderChatList();
+    renderMessages();
+  }
+
   function renderChatList() {
+    closeChatItemMenu();
     const query = searchQuery.trim().toLowerCase();
     const filtered = chats
       .filter((c) => {
@@ -4112,7 +4252,7 @@
       }
 
       const li = document.createElement("li");
-      li.className = `chat-item${chat.id === activeChatId ? " active" : ""}`;
+      li.className = `chat-item${chat.id === activeChatId ? " active" : ""}${chat.pinned ? " is-pinned" : ""}`;
       li.dataset.chatId = chat.id;
 
       let statusEl = null;
@@ -4154,54 +4294,25 @@
         saveChats();
         scheduleCloudChatSync(chat);
         renderChatList();
+        updateHeaderStatus();
       });
 
-      const renameBtn = document.createElement("button");
-      renameBtn.type = "button";
-      renameBtn.className = "chat-mini-btn";
-      renameBtn.title = "Переименовать";
-      renameBtn.setAttribute("aria-label", "Переименовать чат");
-      renameBtn.innerHTML =
-        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
-        `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
-      renameBtn.addEventListener("click", (e) => {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "chat-mini-btn chat-more-btn";
+      moreBtn.title = "Действия с чатом";
+      moreBtn.setAttribute("aria-label", "Действия с чатом");
+      moreBtn.setAttribute("aria-haspopup", "menu");
+      moreBtn.setAttribute("aria-expanded", "false");
+      moreBtn.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">` +
+        `<circle cx="12" cy="5" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="12" cy="19" r="1.85"/></svg>`;
+      moreBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        startInlineRename(li, chat);
+        openChatItemMenu(moreBtn, li, chat);
       });
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "chat-mini-btn danger";
-      delBtn.title = "Удалить";
-      delBtn.setAttribute("aria-label", "Удалить чат");
-      delBtn.innerHTML =
-        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
-        `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`;
-      delBtn.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        const ok = await askConfirm({
-          title: "Удалить чат?",
-          text: `Чат «${chat.title || "Новый чат"}» будет удалён без возможности восстановления.`,
-          okLabel: "Удалить",
-        });
-        if (!ok) return;
-        if (isChatRunning(chat.id)) {
-          stopChatRun(chat.id, { byUser: true });
-        }
-        readyChats.delete(chat.id);
-        chats = chats.filter((c) => c.id !== chat.id);
-        saveChats();
-        deleteChatFromCloud(chat.id);
-        if (activeChatId === chat.id) {
-          editingMsgId = null;
-          setActiveChatId(chats[0]?.id || null);
-          setStreamingUI(isChatRunning(activeChatId));
-        }
-        renderChatList();
-        renderMessages();
-      });
-
-      actions.append(pinBtn, renameBtn, delBtn);
+      actions.append(pinBtn, moreBtn);
       if (statusEl) li.append(statusEl, title, actions);
       else li.append(title, actions);
       li.addEventListener("click", () => {
@@ -6897,6 +7008,23 @@
       if (e.target === els.confirmModal) settleConfirm(false);
     });
 
+    // Per-chat top-right M3 actions
+    if (els.topCompactChatBtn) {
+      els.topCompactChatBtn.addEventListener("click", () => {
+        compactCurrentChat();
+      });
+    }
+
+    document.addEventListener("click", (e) => {
+      if (activeChatMenuState && !activeChatMenuState.menuEl.contains(e.target) && !activeChatMenuState.triggerBtn.contains(e.target)) {
+        closeChatItemMenu();
+      }
+    });
+    if (els.chatList) {
+      els.chatList.addEventListener("scroll", closeChatItemMenu, { passive: true });
+    }
+    window.addEventListener("resize", closeChatItemMenu, { passive: true });
+
     // Export
     els.exportBtn.addEventListener("click", () => {
       const chat = getActiveChat();
@@ -6904,30 +7032,37 @@
         showToast("В текущем чате пока нечего экспортировать");
         return;
       }
+      exportTargetChatId = chat.id;
       openModal(els.exportModal);
     });
-    els.closeExportBtn.addEventListener("click", () => closeModal(els.exportModal));
+    els.closeExportBtn.addEventListener("click", () => {
+      exportTargetChatId = null;
+      closeModal(els.exportModal);
+    });
 
     els.exportMdBtn.addEventListener("click", () => {
-      const chat = getActiveChat();
+      const chat = getExportTargetChat();
       if (!chat) return;
       downloadFile(`aezakami-${chat.id.slice(0, 8)}.md`, chatToMarkdown(chat), "text/markdown;charset=utf-8");
+      exportTargetChatId = null;
       closeModal(els.exportModal);
       showToast("Markdown сохранён");
     });
 
     els.exportJsonBtn.addEventListener("click", () => {
-      const chat = getActiveChat();
+      const chat = getExportTargetChat();
       if (!chat) return;
       downloadFile(`aezakami-${chat.id.slice(0, 8)}.json`, JSON.stringify(chat, null, 2), "application/json;charset=utf-8");
+      exportTargetChatId = null;
       closeModal(els.exportModal);
       showToast("JSON сохранён");
     });
 
     els.copyChatMdBtn.addEventListener("click", () => {
-      const chat = getActiveChat();
+      const chat = getExportTargetChat();
       if (!chat) return;
       copyText(chatToMarkdown(chat), "Диалог скопирован");
+      exportTargetChatId = null;
       closeModal(els.exportModal);
     });
 
@@ -6940,6 +7075,7 @@
     // Глобальные горячие клавиши
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        if (activeChatMenuState) return closeChatItemMenu();
         if (!els.personaPopover.hidden) {
           els.personaPopover.hidden = true;
           els.personaBtn.setAttribute("aria-expanded", "false");
