@@ -2,10 +2,12 @@ mod documents;
 mod http_proxy;
 mod mcp;
 
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_READ_BYTES: usize = 40_000;
+const MAX_SINGLE_LINE_BYTES: usize = 256 * 1024;
 const MAX_READ_LINES: usize = 300;
+const MAX_WALK_DEPTH: usize = 32;
 const MAX_DIR_ENTRIES: usize = 120;
 const MAX_CMD_BYTES: usize = 16_000;
 const DEFAULT_CMD_TIMEOUT_SECS: u64 = 30;
@@ -640,6 +644,7 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
     };
 
     let ws_handle = state.workspace_root.clone();
+    let undo_handle = state.undo_stack.clone();
     let info = tauri::async_runtime::spawn_blocking(move || -> Result<WorkspaceInfo, String> {
         let canonical = folder
             .canonicalize()
@@ -652,6 +657,10 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
             .lock()
             .map_err(|_| "Не удалось сохранить рабочую папку".to_string())?;
         *guard = Some(canonical);
+        drop(guard);
+        if let Ok(mut stack) = undo_handle.lock() {
+            stack.clear();
+        }
         Ok(info)
     })
     .await
@@ -788,10 +797,31 @@ fn read_file_sync(
     loop {
         raw_line.clear();
         let n = reader
+            .by_ref()
+            .take((MAX_SINGLE_LINE_BYTES + 1) as u64)
             .read_until(b'\n', &mut raw_line)
             .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
         if n == 0 {
             break;
+        }
+        if raw_line.len() > MAX_SINGLE_LINE_BYTES {
+            // Drain remainder of oversized line in small chunks without allocating
+            let mut discard = [0u8; 8192];
+            while !raw_line.ends_with(b"\n") {
+                let Ok(buf) = reader.fill_buf() else { break };
+                if buf.is_empty() {
+                    break;
+                }
+                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                    reader.consume(pos + 1);
+                    break;
+                }
+                let len = buf.len().min(discard.len());
+                discard[..len].copy_from_slice(&buf[..len]);
+                reader.consume(len);
+            }
+            raw_line.truncate(MAX_SINGLE_LINE_BYTES);
+            byte_capped = true;
         }
         // Quick binary check on first chunks / lines
         if total_lines < 64 && raw_line.contains(&0) {
@@ -853,6 +883,7 @@ fn edit_file_sync(
     replacement: Option<String>,
     content: Option<String>,
     replace_all: Option<bool>,
+    append: Option<bool>,
 ) -> Result<EditFileResult, String> {
     let (canonical_root, file_path) = resolve_writable_in_workspace(&root, &path)?;
     let existed = file_path.exists();
@@ -921,7 +952,15 @@ fn edit_file_sync(
             (after, replacements)
         }
     } else if let Some(full) = content {
-        let after = if existed {
+        let after = if append.unwrap_or(false) && existed {
+            let trimmed_before = before.trim_end_matches(&['\r', '\n'][..]);
+            let piece = convert_eol(&full, eol);
+            if trimmed_before.is_empty() {
+                format!("{piece}{eol}")
+            } else {
+                format!("{trimmed_before}{eol}{piece}{eol}")
+            }
+        } else if existed {
             convert_eol(&full, eol)
         } else {
             full
@@ -968,6 +1007,7 @@ async fn edit_file(
     replacement: Option<String>,
     content: Option<String>,
     replace_all: Option<bool>,
+    append: Option<bool>,
     approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EditFileResult, String> {
@@ -985,6 +1025,7 @@ async fn edit_file(
             replacement,
             content,
             replace_all,
+            append,
         )
     })
     .await
@@ -1095,7 +1136,17 @@ async fn multi_edit(
 }
 
 fn collect_walk_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
-    if out.len() >= max_files {
+    collect_walk_files_depth(root, dir, out, max_files, 0);
+}
+
+fn collect_walk_files_depth(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    max_files: usize,
+    depth: usize,
+) {
+    if out.len() >= max_files || depth >= MAX_WALK_DEPTH {
         return;
     }
     let entries = match fs::read_dir(dir) {
@@ -1123,7 +1174,7 @@ fn collect_walk_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files
             if SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            collect_walk_files(root, &path, out, max_files);
+            collect_walk_files_depth(root, &path, out, max_files, depth + 1);
         } else if meta.is_file() && path.starts_with(root) {
             out.push(path);
         }
@@ -1557,6 +1608,11 @@ async fn git_info(
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
 
         let mut child = cmd
             .spawn()
@@ -1672,14 +1728,16 @@ pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
 }
 
 fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child, String> {
+    let clean_root = strip_windows_verbatim(root);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        let utf8_cmd = format!("chcp 65001 >nul & {cmd_str}");
         return Command::new("cmd")
             .raw_arg("/C")
-            .raw_arg(cmd_str)
+            .raw_arg(utf8_cmd)
             .creation_flags(0x08000000)
-            .current_dir(root)
+            .current_dir(&clean_root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1697,7 +1755,7 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
         sanitize_child_env(&mut cmd);
         cmd.arg(shell_flag)
             .arg(cmd_str)
-            .current_dir(root)
+            .current_dir(&clean_root)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(unix)]
@@ -1911,16 +1969,22 @@ fn spawn_script_process(
         }
     };
 
+    let clean_root = strip_windows_verbatim(root);
+    let clean_script = strip_windows_verbatim(script_abs);
     let mut cmd = Command::new(program);
     sanitize_child_env(&mut cmd);
+    if runtime == "python" {
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        cmd.env("PYTHONUTF8", "1");
+    }
     for a in &prefix_args {
         cmd.arg(a);
     }
-    cmd.arg(script_abs);
+    cmd.arg(&clean_script);
     for a in args {
         cmd.arg(a);
     }
-    cmd.current_dir(root)
+    cmd.current_dir(&clean_root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1998,11 +2062,12 @@ async fn run_script(
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| {
-                    let secs = std::time::SystemTime::now()
+                    let millis = std::time::SystemTime::now()
                         .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs())
+                        .map(|d| d.as_millis())
                         .unwrap_or(0);
-                    format!("_scripts/run_{secs}.{default_ext}")
+                    let seq = next_undo_id.fetch_add(1, Ordering::Relaxed) + 1;
+                    format!("_scripts/run_{millis}_{seq}.{default_ext}")
                 });
             let (_, abs_path) = resolve_writable_in_workspace(&canonical_root, &rel_target)?;
             if let Some(parent) = abs_path.parent() {
@@ -2169,9 +2234,9 @@ async fn open_in_os(
                 } else {
                     open_path
                 };
-                Command::new("cmd")
-                    .args(["/C", "start", ""])
-                    .arg(to_open)
+                Command::new("rundll32")
+                    .arg("url.dll,FileProtocolHandler")
+                    .arg(&to_open)
                     .creation_flags(0x08000000)
                     .spawn()
                     .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
@@ -2216,7 +2281,10 @@ async fn open_external_url(url: String) -> Result<(), String> {
     if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("tg://")) {
         return Err("Разрешены только ссылки http://, https:// или tg://".to_string());
     }
-    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '`')
+    {
         return Err("Некорректная ссылка".to_string());
     }
 
@@ -2224,8 +2292,8 @@ async fn open_external_url(url: String) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
-            Command::new("cmd")
-                .args(["/C", "start", ""])
+            Command::new("rundll32")
+                .arg("url.dll,FileProtocolHandler")
                 .arg(&trimmed)
                 .creation_flags(0x08000000)
                 .spawn()
@@ -2561,21 +2629,102 @@ struct FetchUrlResult {
     truncated: bool,
 }
 
+const MAX_FETCH_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+fn is_disallowed_fetch_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_disallowed_fetch_ip(IpAddr::V4(mapped));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
+fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| "Некорректный URL".to_string())?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return Err("URL должен начинаться с http:// или https://".to_string()),
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URL не должен содержать логин или пароль".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "В URL отсутствует хост".to_string())?;
+    let host_lc = host.trim().to_ascii_lowercase();
+    let host_unbracketed = host_lc.trim_start_matches('[').trim_end_matches(']');
+    if host_unbracketed == "localhost"
+        || host_unbracketed.ends_with(".localhost")
+        || host_unbracketed.ends_with(".local")
+        || host_unbracketed == "metadata.google.internal"
+    {
+        return Err("Доступ к локальным и внутренним адресам через fetch_url запрещён".to_string());
+    }
+    if let Ok(ip) = host_unbracketed.parse::<IpAddr>() {
+        if is_disallowed_fetch_ip(ip) {
+            return Err("Доступ к локальным и приватным IP через fetch_url запрещён".to_string());
+        }
+        return Ok(parsed);
+    }
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    if let Ok(addrs) = (host_unbracketed, port).to_socket_addrs() {
+        for addr in addrs {
+            if is_disallowed_fetch_ip(addr.ip()) {
+                return Err(
+                    "Адрес указывает на локальную или приватную сеть — запрос заблокирован"
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(parsed)
+}
+
 #[tauri::command]
 async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResult, String> {
     let trimmed = url.trim().to_string();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("URL должен начинаться с http:// или https://".to_string());
-    }
+    let parsed_url = {
+        let candidate = trimmed.clone();
+        tauri::async_runtime::spawn_blocking(move || validate_fetch_url(&candidate))
+            .await
+            .map_err(|e| format!("Ошибка проверки URL: {e}"))??
+    };
     let limit = max_chars.unwrap_or(MAX_FETCH_CHARS).clamp(500, 32_000);
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("Слишком много перенаправлений");
+        }
+        match validate_fetch_url(attempt.url().as_str()) {
+            Ok(_) => attempt.follow(),
+            Err(msg) => attempt.error(msg),
+        }
+    });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent("AezakamiAI/0.3")
+        .redirect(redirect_policy)
+        .user_agent(concat!("AezakamiAI/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
 
     let resp = client
-        .get(&trimmed)
+        .get(parsed_url)
         .send()
         .await
         .map_err(|e| format!("Ошибка загрузки URL: {e}"))?;
@@ -2587,10 +2736,25 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let raw = resp
-        .text()
-        .await
-        .map_err(|e| format!("Не удалось прочитать ответ: {e}"))?;
+
+    let mut body_bytes = Vec::new();
+    let mut stream = resp.bytes_stream();
+    let mut body_capped = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Не удалось прочитать ответ: {e}"))?;
+        let remaining = MAX_FETCH_BODY_BYTES.saturating_sub(body_bytes.len());
+        if remaining == 0 {
+            body_capped = true;
+            break;
+        }
+        if chunk.len() > remaining {
+            body_bytes.extend_from_slice(&chunk[..remaining]);
+            body_capped = true;
+            break;
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).into_owned();
 
     let processed = if content_type.to_lowercase().contains("text/html") {
         strip_html_to_text(&raw)
@@ -2603,7 +2767,7 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
         status,
         content_type,
         content,
-        truncated,
+        truncated: truncated || body_capped,
     })
 }
 

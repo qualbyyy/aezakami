@@ -13,12 +13,20 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 15;
 const REQUEST_TIMEOUT_SECS: u64 = 120;
 
-const ALLOWED_PATHS: &[&str] = &["/models", "/chat/completions", "/messages"];
+const ALLOWED_PATHS: &[&str] = &[
+    "/models",
+    "/chat/completions",
+    "/messages",
+    "/search",
+    "/res/v1/web/search",
+];
 const ALLOWED_HEADERS: &[&str] = &[
     "authorization",
     "content-type",
     "accept",
     "x-api-key",
+    "x-subscription-token",
+    "user-agent",
     "anthropic-version",
     "anthropic-dangerous-direct-browser-access",
 ];
@@ -66,6 +74,31 @@ fn is_loopback_host(host: &str) -> bool {
     clean == "localhost" || clean == "127.0.0.1" || clean == "::1"
 }
 
+fn is_metadata_or_link_local_host(host: &str) -> bool {
+    let clean = host
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    if clean == "169.254.169.254" || clean == "metadata.google.internal" {
+        return true;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                if let Some(mapped) = v6.to_ipv4_mapped() {
+                    mapped.is_link_local() || mapped.is_unspecified()
+                } else {
+                    (v6.segments()[0] & 0xffc0) == 0xfe80 || v6.is_unspecified()
+                }
+            }
+        };
+    }
+    false
+}
+
 fn validate_target_url(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -78,8 +111,7 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
     let host = parsed
         .host_str()
         .ok_or_else(|| "В URL отсутствует хост.".to_string())?;
-    let host_lc = host.to_ascii_lowercase();
-    if host_lc == "169.254.169.254" || host_lc == "metadata.google.internal" {
+    if is_metadata_or_link_local_host(host) {
         return Err("Этот адрес заблокирован политикой безопасности.".to_string());
     }
     match parsed.scheme() {
@@ -92,9 +124,11 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
         }
     }
     let path = parsed.path();
-    if !ALLOWED_PATHS.iter().any(|suffix| path.ends_with(suffix)) {
+    let is_ddg_html =
+        host.eq_ignore_ascii_case("html.duckduckgo.com") && (path == "/html/" || path == "/html");
+    if !is_ddg_html && !ALLOWED_PATHS.iter().any(|suffix| path.ends_with(suffix)) {
         return Err(
-            "Недопустимый путь API. Разрешены только /models, /chat/completions, /messages."
+            "Недопустимый путь API. Разрешены только конечные точки ИИ-провайдеров и поиска."
                 .to_string(),
         );
     }
@@ -102,10 +136,19 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
 }
 
 fn build_client() -> Result<Client, String> {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 3 {
+            return attempt.error("Слишком много перенаправлений.");
+        }
+        match validate_target_url(attempt.url().as_str()) {
+            Ok(_) => attempt.follow(),
+            Err(msg) => attempt.error(msg),
+        }
+    });
     Client::builder()
         .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .redirect(reqwest::redirect::Policy::limited(3))
+        .read_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .redirect(redirect_policy)
         .build()
         .map_err(|e| format!("Не удалось инициализировать встроенный HTTP-клиент: {e}"))
 }
@@ -175,8 +218,9 @@ pub async fn http_proxy_stream(
             .aborts
             .lock()
             .map_err(|_| "Не удалось зарегистрировать запрос".to_string())?;
-        if guard.len() > 64 {
-            guard.clear();
+        guard.retain(|_, tx| !tx.is_closed());
+        if guard.len() >= 64 {
+            return Err("Слишком много одновременных запросов. Подожди завершения текущих.".to_string());
         }
         guard.insert(req_id.clone(), cancel_tx);
     }

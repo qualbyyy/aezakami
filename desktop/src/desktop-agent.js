@@ -39,6 +39,7 @@
 
     let streamController = null;
     let streamClosed = false;
+    let closedError = null;
     let unlisten = null;
     const bufferedChunks = [];
 
@@ -56,6 +57,7 @@
     const closeStream = (errMsg = null) => {
       if (streamClosed) return;
       streamClosed = true;
+      closedError = errMsg || null;
       cleanup();
       if (streamController) {
         try {
@@ -134,7 +136,11 @@
         }
         if (streamClosed) {
           try {
-            controller.close();
+            if (closedError) {
+              controller.error(new Error(closedError));
+            } else {
+              controller.close();
+            }
           } catch {
             // ignore
           }
@@ -241,7 +247,7 @@
     {
       id: "auto_edit",
       label: "Правки сам",
-      desc: "Чтение и правка файлов автоматически. Удаление файлов и запуск скриптов/команд — с подтверждением.",
+      desc: "Чтение и правка файлов автоматически. Удаление, скрипты/команды и MCP-инструменты — с подтверждением.",
     },
     {
       id: "auto_all",
@@ -461,38 +467,6 @@
         },
       },
     },
-  ];
-
-  const TOOL_DEFS_GIT = [
-    {
-      type: "function",
-      function: {
-        name: "git_status",
-        description: "Показать статус git (git status --short --branch).",
-        parameters: { type: "object", properties: {} },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "git_diff",
-        description: "Показать изменения git (stat или полный diff).",
-        parameters: {
-          type: "object",
-          properties: {
-            full: { type: "boolean", description: "true — полный diff вместо --stat." },
-          },
-        },
-      },
-    },
-    {
-      type: "function",
-      function: {
-        name: "git_log",
-        description: "Показать последние 12 коммитов git.",
-        parameters: { type: "object", properties: {} },
-      },
-    },
     {
       type: "function",
       function: {
@@ -524,6 +498,24 @@
         },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "remember_project_note",
+        description:
+          "Сохранить постоянное правило или заметку в файл правил рабочей папки (AGENTS.md), когда пользователь просит что-то запомнить для этой папки.",
+        parameters: {
+          type: "object",
+          properties: {
+            note: { type: "string", description: "Краткое правило или факт для запоминания." },
+          },
+          required: ["note"],
+        },
+      },
+    },
+  ];
+
+  const TOOL_DEFS_COMMON = [
     {
       type: "function",
       function: {
@@ -570,19 +562,36 @@
         },
       },
     },
+  ];
+
+  const TOOL_DEFS_GIT = [
     {
       type: "function",
       function: {
-        name: "remember_project_note",
-        description:
-          "Сохранить постоянное правило или заметку в файл правил рабочей папки (AGENTS.md), когда пользователь просит что-то запомнить для этой папки.",
+        name: "git_status",
+        description: "Показать статус git (git status --short --branch).",
+        parameters: { type: "object", properties: {} },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "git_diff",
+        description: "Показать изменения git (stat или полный diff).",
         parameters: {
           type: "object",
           properties: {
-            note: { type: "string", description: "Краткое правило или факт для запоминания." },
+            full: { type: "boolean", description: "true — полный diff вместо --stat." },
           },
-          required: ["note"],
         },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "git_log",
+        description: "Показать последние 12 коммитов git.",
+        parameters: { type: "object", properties: {} },
       },
     },
   ];
@@ -744,13 +753,8 @@
       out.push(...TOOL_DEFS_BASE);
       if (isGitRepo) out.push(...TOOL_DEFS_GIT);
       if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
-    } else {
-      // Without workspace, fetch_url & update_todo are still useful alongside MCP
-      const fetchDef = TOOL_DEFS_BASE.find((t) => t.function?.name === "fetch_url");
-      const todoDef = TOOL_DEFS_BASE.find((t) => t.function?.name === "update_todo");
-      if (fetchDef) out.push(fetchDef);
-      if (todoDef) out.push(todoDef);
     }
+    out.push(...TOOL_DEFS_COMMON);
     if (hasConnectedMcp()) {
       out.push(...TOOL_DEFS_MCP);
       // Expose up to 36 direct MCP tools for native function-calling models
@@ -2034,29 +2038,28 @@
         if (!note) return JSON.stringify({ error: "Пустая заметка" });
         const existing = await invoke("read_project_rules").catch(() => null);
         const filename = existing?.filename || "AGENTS.md";
-        const prevContent = String(existing?.content || "").trimEnd();
-        const nextContent = prevContent
-          ? `${prevContent}\n- ${note}\n`
-          : `# Правила проекта\n\n- ${note}\n`;
+        const hasExisting = Boolean(existing?.filename);
         let approvalToken = null;
         if (trustMode === "ask") {
-          const gate = await requestActionApproval("edit_file", false, {
+          const gate = await requestActionApproval("edit_file", true, {
             title: `Сохранить правило в ${filename}?`,
             subtitle: note,
             riskLabel: "Память проекта",
-            riskLevel: "edit",
+            riskLevel: "normal",
             previewHtml: `+ - ${note}`,
             isDiff: true,
             signal,
           });
           if (!gate.approved) {
+            if (signal?.aborted) throw createAbortError();
             return JSON.stringify({ error: "Пользователь отклонил сохранение правила." });
           }
           approvalToken = gate.token;
         }
         const res = await invoke("edit_file", {
           path: filename,
-          content: nextContent,
+          content: hasExisting ? `- ${note}` : `# Правила проекта\n\n- ${note}\n`,
+          append: hasExisting,
           approvalToken,
         });
         steps.push({
@@ -2834,7 +2837,7 @@
           return JSON.stringify({ error: "Укажи server и tool для вызова MCP." });
         }
         const srvObj = (mcpSnapshot.servers || []).find((s) => s.id === serverId);
-        const needsApproval = !srvObj?.autoApprove && trustMode === "ask";
+        const needsApproval = !srvObj?.autoApprove && trustMode !== "auto_all";
         let approvalToken = null;
         if (needsApproval) {
           setLiveStepStatus(`Жду подтверждения MCP: ${toolName}`);
@@ -3268,6 +3271,20 @@
     if (searchInfo.contextText) {
       systemPrompt = [systemPrompt, searchInfo.contextText].filter(Boolean).join("\n\n");
     }
+    if (typeof onDelta === "function") onDelta("");
+
+    let heartbeatTimer = null;
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
+    if (typeof onDelta === "function") {
+      heartbeatTimer = setInterval(() => {
+        if (!signal?.aborted) onDelta("");
+      }, 5000);
+    }
 
     const apiMessages = buildInitialOpenAIMessages(systemPrompt, messages);
     const steps = [];
@@ -3323,6 +3340,8 @@
       }
       return body;
     };
+
+    try {
 
     // Автоматически читаем корень выбранной папки на старте хода (чтение безопасно во всех режимах),
     // чтобы даже слабые/бесплатные модели сразу видели реальные файлы и не придумывали свои темы.
@@ -3474,16 +3493,24 @@
         apiMessages.push({ role: "assistant", content: formatNormalizedToolCalls(limitedXml) });
         const results = [];
         const pendingImages = [];
+        const perToolLimit =
+          usesWebApi && !isExtended
+            ? Math.max(1800, Math.floor(10500 / Math.max(1, limitedXml.length)))
+            : 9000;
         for (const xc of limitedXml) {
           const resultStr = await executeTool(xc.name, xc.args, steps, signal, { isExtended, pendingImages });
           attachLiveSteps(steps, activeAgentMsgId);
-          results.push(`<tool_result name="${xc.name}">\n${truncateToolResult(resultStr)}\n</tool_result>`);
+          results.push(`<tool_result name="${xc.name}">\n${truncateToolResult(resultStr, perToolLimit)}\n</tool_result>`);
+        }
+        let combinedResults = results.join("\n\n");
+        if (usesWebApi && !isExtended && combinedResults.length > 11400) {
+          combinedResults = `${combinedResults.slice(0, 11320)}\n...[общий вывод инструментов обрезан]`;
         }
         if (pendingImages.length > 0) {
           apiMessages.push({
             role: "user",
             content: [
-              { type: "text", text: results.join("\n\n") },
+              { type: "text", text: combinedResults },
               ...pendingImages.slice(0, 2).map((i) => ({
                 type: "image_url",
                 image_url: { url: i.dataUrl },
@@ -3491,7 +3518,7 @@
             ],
           });
         } else {
-          apiMessages.push({ role: "user", content: results.join("\n\n") });
+          apiMessages.push({ role: "user", content: combinedResults });
         }
         continue;
       }
@@ -3578,6 +3605,9 @@
       usage: accumulatedUsage || undefined,
       agentSteps: steps,
     };
+    } finally {
+      stopHeartbeat();
+    }
   }
 
   async function runAnthropicAgentLoop({ settings, messages, signal, onDelta, webSearch = false, origSendChat }) {
@@ -3609,10 +3639,31 @@
       }
     }
 
-    const searchInfo = await prepareAgentWebSearch(settings, messages, webSearch, signal);
+    const searchInfo = await prepareAgentWebSearch({
+      settings,
+      messages,
+      webSearch: Boolean(webSearch),
+      signal,
+    });
     if (searchInfo.contextText) {
       systemPrompt = `${systemPrompt}\n\n${searchInfo.contextText}`;
     }
+    if (typeof onDelta === "function") onDelta("");
+
+    let heartbeatTimer = null;
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
+    if (typeof onDelta === "function") {
+      heartbeatTimer = setInterval(() => {
+        if (!signal?.aborted) onDelta("");
+      }, 5000);
+    }
+
+    try {
 
     const apiMessages = [];
     for (const m of messages) {
@@ -3738,19 +3789,19 @@
       usage: accumulatedUsage || undefined,
       agentSteps: steps,
     };
+    } finally {
+      stopHeartbeat();
+    }
   }
+
+  const V2_WEB_TOKEN_RE = /^qweb_2\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}$/;
 
   function isUserRegistered() {
     if (String(window?.Telegram?.WebApp?.initData || "").trim()) return true;
     try {
       const saved = JSON.parse(localStorage.getItem("qchat_settings_v1") || "{}");
-      if (String(saved?.webAccessToken || "").trim()) return true;
-    } catch {
-      // ignore
-    }
-    try {
-      const cached = JSON.parse(localStorage.getItem("qchat_web_status_v1") || "null");
-      if (cached?.data?.linked) return true;
+      const token = String(saved?.webAccessToken || "").trim();
+      if (V2_WEB_TOKEN_RE.test(token)) return true;
     } catch {
       // ignore
     }
@@ -3870,11 +3921,22 @@
     byokBtn.focus();
   }
 
+  function isInternalUtilityChatCall(params) {
+    if (params?.skipDesktopAgent) return true;
+    if (
+      params?.settings?.stream === false &&
+      /сжимаешь историю диалога/i.test(String(params?.settings?.systemPrompt || ""))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   function hookSendChat() {
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
     window.QChatProviders.sendChat = async function (params) {
-      if (!isAgentActive()) {
+      if (isInternalUtilityChatCall(params) || !isAgentActive()) {
         return origSendChat(params);
       }
       if (!canUseDesktopAgent(params?.settings)) {
@@ -4163,7 +4225,7 @@
     const settingsBtn = document.getElementById("settingsBtn");
     const modal = document.getElementById("settingsModal");
     const isClosed =
-      modal && (modal.getAttribute("aria-hidden") === "true" || !modal.classList.contains("open"));
+      modal && (modal.getAttribute("aria-hidden") === "true" || !modal.classList.contains("active"));
     if (isClosed && settingsBtn) {
       settingsBtn.click();
     }
@@ -5238,7 +5300,7 @@
     if (settingsModal) {
       const obs = new MutationObserver(() => {
         const isOpen =
-          settingsModal.classList.contains("open") &&
+          settingsModal.classList.contains("active") &&
           settingsModal.getAttribute("aria-hidden") !== "true";
         if (!isOpen) {
           hideSettingsSkillsPane();

@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const MCP_INIT_TIMEOUT_SECS: u64 = 25;
 const MCP_CALL_TIMEOUT_SECS: u64 = 60;
 const MAX_MCP_TEXT_BYTES: usize = 32_000;
+const MAX_MCP_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MCP_IMAGES: usize = 2;
 const MAX_MCP_IMAGE_B64_BYTES: usize = 2_600_000;
 
@@ -181,13 +183,16 @@ fn load_configs_from_disk(app: &AppHandle) -> Vec<McpServerConfig> {
     let Ok(raw) = fs::read_to_string(&path) else {
         return Vec::new();
     };
-    if let Ok(parsed) = serde_json::from_str::<McpConfigFile>(&raw) {
-        return parsed.servers;
-    }
-    if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-        if let Ok(list) = parse_standard_mcp_json(&val) {
-            return list;
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    if val.get("servers").and_then(|v| v.as_array()).is_some() {
+        if let Ok(parsed) = serde_json::from_value::<McpConfigFile>(val.clone()) {
+            return parsed.servers;
         }
+    }
+    if let Ok(list) = parse_standard_mcp_json(&val) {
+        return list;
     }
     Vec::new()
 }
@@ -203,7 +208,13 @@ fn save_configs_to_disk(app: &AppHandle, configs: &[McpServerConfig]) -> Result<
     };
     let text = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("Не удалось сериализовать настройки MCP: {e}"))?;
-    fs::write(&path, text).map_err(|e| format!("Не удалось сохранить настройки MCP: {e}"))
+    fs::write(&path, text).map_err(|e| format!("Не удалось сохранить настройки MCP: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 fn ensure_loaded(app: &AppHandle, state: &McpState) {
@@ -627,10 +638,16 @@ async fn http_rpc_call(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_lowercase();
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("Не удалось прочитать ответ MCP: {e}"))?;
+    let mut body_bytes = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("Не удалось прочитать ответ MCP: {e}"))?;
+        if body_bytes.len().saturating_add(chunk.len()) > MAX_MCP_HTTP_BODY_BYTES {
+            return Err("Ответ HTTP MCP превысил допустимый лимит (4 МБ).".to_string());
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&body_bytes).into_owned();
 
     if !status.is_success() {
         let preview: String = text.chars().take(300).collect();
@@ -1148,7 +1165,8 @@ pub async fn mcp_save_server(
     if config.name.is_empty() {
         return Err("Укажи название MCP-сервера".to_string());
     }
-    if config.id.trim().is_empty() {
+    let is_new_server = config.id.trim().is_empty();
+    if is_new_server {
         config.id = slugify_id(&config.name);
     } else {
         config.id = slugify_id(&config.id);
@@ -1171,6 +1189,14 @@ pub async fn mcp_save_server(
             .configs
             .lock()
             .map_err(|_| "Не удалось обновить список MCP-серверов".to_string())?;
+        if is_new_server && guard.iter().any(|c| c.id == config.id) {
+            let base = config.id.clone();
+            let mut n = 2usize;
+            while guard.iter().any(|c| c.id == format!("{base}_{n}")) {
+                n += 1;
+            }
+            config.id = format!("{base}_{n}");
+        }
         if let Some(pos) = guard.iter().position(|c| c.id == config.id) {
             guard[pos] = config.clone();
         } else {
@@ -1297,7 +1323,7 @@ pub async fn mcp_call_tool(
         crate::require_approval(
             &app_state,
             "mcp_call_tool",
-            crate::ActionKind::Edit,
+            crate::ActionKind::ExecOrDelete,
             approval_token.as_deref(),
         )?;
     }

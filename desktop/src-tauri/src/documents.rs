@@ -10,6 +10,8 @@ use std::time::UNIX_EPOCH;
 use zip::ZipArchive;
 
 const MAX_DOCUMENT_BYTES: u64 = 35 * 1024 * 1024;
+const MAX_DOCX_XML_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PPTX_SLIDE_XML_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_DOC_MAX_CHARS: usize = 10_000;
 const HARD_DOC_MAX_CHARS: usize = 28_000;
 const DEFAULT_TABLE_MAX_ROWS: usize = 80;
@@ -297,11 +299,16 @@ fn extract_docx_text(path: &Path) -> Result<String, String> {
         ZipArchive::new(file).map_err(|e| format!("Файл не является корректным DOCX-архивом: {e}"))?;
     let mut xml = String::new();
     {
-        let mut doc = archive
+        let doc = archive
             .by_name("word/document.xml")
             .map_err(|_| "В DOCX не найден word/document.xml".to_string())?;
-        doc.read_to_string(&mut xml)
+        let mut limited = doc.take(MAX_DOCX_XML_BYTES + 1);
+        limited
+            .read_to_string(&mut xml)
             .map_err(|e| format!("Ошибка чтения word/document.xml: {e}"))?;
+        if xml.len() as u64 > MAX_DOCX_XML_BYTES {
+            return Err("Содержимое DOCX превышает безопасный лимит (16 МБ XML).".to_string());
+        }
     }
 
     let mut reader = XmlReader::from_str(&xml);
@@ -379,10 +386,11 @@ fn extract_pptx_text(path: &Path) -> Result<String, String> {
     for (num, entry_name) in slide_entries {
         let mut xml = String::new();
         {
-            let Ok(mut slide) = archive.by_name(&entry_name) else {
+            let Ok(slide) = archive.by_name(&entry_name) else {
                 continue;
             };
-            if slide.read_to_string(&mut xml).is_err() {
+            let mut limited = slide.take(MAX_PPTX_SLIDE_XML_BYTES + 1);
+            if limited.read_to_string(&mut xml).is_err() || xml.len() as u64 > MAX_PPTX_SLIDE_XML_BYTES {
                 continue;
             }
         }

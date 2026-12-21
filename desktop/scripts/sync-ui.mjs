@@ -39,6 +39,16 @@ for (const name of filesToCopy) {
   }
 }
 
+const optionalNestedAssets = ["assets/logo/apple-touch-icon.png"];
+for (const rel of optionalNestedAssets) {
+  const from = path.join(webChatDir, rel);
+  if (fs.existsSync(from)) {
+    const to = path.join(distDir, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+  }
+}
+
 // Copy desktop agent overlay assets
 fs.copyFileSync(path.join(srcDir, "desktop-agent.css"), path.join(distDir, "desktop-agent.css"));
 fs.copyFileSync(path.join(srcDir, "desktop-agent.js"), path.join(distDir, "desktop-agent.js"));
@@ -92,6 +102,9 @@ if (!providersScriptRe.test(html)) {
 
 // Strip cache-busting query strings for bundled local assets
 html = html.replace(/(href=["']style\.css)\?v=\d+"/g, '$1"');
+html = html.replace(/(href=["']favicon\.svg)\?v=\d+"/g, '$1"');
+html = html.replace(/(href=["']manifest\.webmanifest)\?v=\d+"/g, '$1"');
+html = html.replace(/(href=["']assets\/logo\/apple-touch-icon\.png)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']theme-init\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']app\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']providers\.js)\?v=\d+"/g, '$1"');
