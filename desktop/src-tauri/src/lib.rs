@@ -1,4 +1,5 @@
 mod documents;
+mod github;
 mod http_proxy;
 mod mcp;
 
@@ -9,8 +10,10 @@ use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -44,6 +47,7 @@ const SKIP_DIRS: &[&str] = &[
     "lost+found",
 ];
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn sanitize_child_env(cmd: &mut Command) {
     if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
         for var in [
@@ -631,6 +635,13 @@ fn build_compact_diff(path_label: &str, before: &str, after: &str) -> String {
 
 #[tauri::command]
 async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Option<WorkspaceInfo>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = state;
+        return Err("Системный выбор папки ПК недоступен на Android — используй встроенный проводник.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let picked = tauri::async_runtime::spawn_blocking(|| {
         rfd::FileDialog::new()
             .set_title("Выбери рабочую папку")
@@ -666,6 +677,7 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
     .await
     .map_err(|e| format!("Ошибка потока: {e}"))??;
     Ok(Some(info))
+    }
 }
 
 #[tauri::command]
@@ -1571,6 +1583,13 @@ async fn git_info(
     full: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunCommandResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (action, full, state);
+        return Err("Локальный Git недоступен на Android. Используй облачное подключение GitHub.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let root = get_workspace_root(&state)?;
     let mode = action.trim().to_lowercase();
     let args: Vec<&str> = match mode.as_str() {
@@ -1677,8 +1696,10 @@ async fn git_info(
     })
     .await
     .map_err(|e| format!("Ошибка выполнения git: {e}"))?
+    }
 }
 
+#[cfg(not(target_os = "android"))]
 fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Vec<u8>>) {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -1700,6 +1721,7 @@ fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Ve
     });
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
@@ -1727,6 +1749,7 @@ pub(crate) fn kill_process_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+#[cfg(not(target_os = "android"))]
 fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child, String> {
     let clean_root = strip_windows_verbatim(root);
     #[cfg(target_os = "windows")]
@@ -1775,6 +1798,13 @@ async fn run_command(
     approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunCommandResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (command, timeout_secs, approval_token, state);
+        return Err("Терминал недоступен на Android.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     require_approval(&state, "run_command", ActionKind::ExecOrDelete, approval_token.as_deref())?;
     let cmd_str = command.trim().to_string();
     if cmd_str.is_empty() {
@@ -1857,6 +1887,7 @@ async fn run_command(
     })
     .await
     .map_err(|e| format!("Ошибка потока команды: {e}"))?
+    }
 }
 
 #[tauri::command]
@@ -1930,6 +1961,7 @@ fn snapshot_workspace_files(canonical_root: &Path) -> HashMap<String, (u64, u128
     map
 }
 
+#[cfg(not(target_os = "android"))]
 fn spawn_script_process(
     root: &Path,
     runtime: &str,
@@ -2019,6 +2051,13 @@ async fn run_script(
     approval_token: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunScriptResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (runtime, filename, code, args, timeout_secs, approval_token, state);
+        return Err("Запуск скриптов недоступен на Android.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     require_approval(&state, "run_script", ActionKind::ExecOrDelete, approval_token.as_deref())?;
     let rt = runtime.trim().to_lowercase();
     let default_ext = match rt.as_str() {
@@ -2197,6 +2236,7 @@ async fn run_script(
     })
     .await
     .map_err(|e| format!("Ошибка потока скрипта: {e}"))?
+    }
 }
 
 #[tauri::command]
@@ -2205,6 +2245,13 @@ async fn open_in_os(
     reveal: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (path, reveal, state);
+        return Err("Открытие в проводнике ПК недоступно на Android.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let root = get_workspace_root(&state)?;
     let reveal_flag = reveal.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -2272,10 +2319,18 @@ async fn open_in_os(
     })
     .await
     .map_err(|e| format!("Ошибка потока: {e}"))?
+    }
 }
 
 #[tauri::command]
 async fn open_external_url(url: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = url;
+        return Err("На Android ссылки открываются через системный мост.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let trimmed = url.trim().to_string();
     let lower = trimmed.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("tg://")) {
@@ -2321,6 +2376,7 @@ async fn open_external_url(url: String) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("Ошибка потока: {e}"))?
+    }
 }
 
 const MAX_IMAGE_BYTES: u64 = 1_500_000;
@@ -2359,8 +2415,122 @@ struct QuickWorkspaceOption {
     path: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowseDirEntry {
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowseDirResult {
+    current: String,
+    parent: Option<String>,
+    dirs: Vec<BrowseDirEntry>,
+}
+
+#[tauri::command]
+async fn browse_directories(path: String) -> Result<BrowseDirResult, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<BrowseDirResult, String> {
+        let p = PathBuf::from(path.trim());
+        let canonical = p
+            .canonicalize()
+            .map_err(|e| format!("Папка недоступна: {e}"))?;
+        if !canonical.is_dir() {
+            return Err("Указанный путь не является папкой".to_string());
+        }
+        let s = canonical.to_string_lossy();
+        if s == "/proc" || s.starts_with("/proc/") || s == "/sys" || s.starts_with("/sys/") || s == "/dev" || s.starts_with("/dev/") {
+            return Err("Системная папка недоступна".to_string());
+        }
+        let mut dirs = Vec::new();
+        let rd = fs::read_dir(&canonical).map_err(|e| format!("Нет доступа к папке: {e}"))?;
+        for entry in rd.flatten() {
+            let entry_path = entry.path();
+            if entry_path.is_dir() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                dirs.push(BrowseDirEntry {
+                    name,
+                    path: entry_path.to_string_lossy().into_owned(),
+                });
+            }
+        }
+        dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        dirs.truncate(200);
+        let parent = canonical
+            .parent()
+            .filter(|par| par.as_os_str() != canonical.as_os_str())
+            .map(|par| par.to_string_lossy().into_owned());
+        Ok(BrowseDirResult {
+            current: canonical.to_string_lossy().into_owned(),
+            parent,
+            dirs,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn create_directory(parent: String, name: String) -> Result<BrowseDirEntry, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<BrowseDirEntry, String> {
+        let clean_name = name.trim();
+        if clean_name.is_empty()
+            || clean_name == "."
+            || clean_name == ".."
+            || clean_name.contains('/')
+            || clean_name.contains('\\')
+            || clean_name.contains('\0')
+        {
+            return Err("Некорректное имя папки.".to_string());
+        }
+        let parent_p = PathBuf::from(parent.trim())
+            .canonicalize()
+            .map_err(|e| format!("Родительская папка недоступна: {e}"))?;
+        let target = parent_p.join(clean_name);
+        fs::create_dir_all(&target).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+        let canonical = target.canonicalize().unwrap_or(target);
+        Ok(BrowseDirEntry {
+            name: clean_name.to_string(),
+            path: canonical.to_string_lossy().into_owned(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn resolve_workspace_file_abs(
+    path: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let target = resolve_existing_in_workspace(&canonical_root, &path)?;
+        if !target.is_file() {
+            return Err("Указанный путь не является файлом.".to_string());
+        }
+        Ok(target.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
 #[tauri::command]
 fn get_quick_workspaces() -> Vec<QuickWorkspaceOption> {
+    #[cfg(target_os = "android")]
+    {
+        return Vec::new();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let mut list = Vec::new();
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let p = PathBuf::from(&home);
@@ -2395,10 +2565,17 @@ fn get_quick_workspaces() -> Vec<QuickWorkspaceOption> {
         }
     }
     list
+    }
 }
 
 #[tauri::command]
 fn get_system_theme(window: tauri::Window) -> String {
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
+        return "dark".to_string();
+    }
+    #[cfg(not(target_os = "android"))]
     match window.theme() {
         Ok(tauri::Theme::Dark) => "dark".to_string(),
         Ok(tauri::Theme::Light) => {
@@ -2787,6 +2964,7 @@ struct AgentCapabilities {
     mcp_http: bool,
     folder_picker: bool,
     open_in_os: bool,
+    github: bool,
 }
 
 #[tauri::command]
@@ -2806,6 +2984,7 @@ fn get_agent_capabilities() -> AgentCapabilities {
         mcp_http: true,
         folder_picker: !is_android,
         open_in_os: !is_android,
+        github: true,
     }
 }
 
@@ -2815,6 +2994,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(http_proxy::HttpProxyState::default())
         .manage(mcp::McpState::default())
+        .manage(github::GitHubState::default())
         .invoke_handler(tauri::generate_handler![
             http_proxy::http_proxy_stream,
             http_proxy::http_proxy_abort,
@@ -2824,6 +3004,9 @@ pub fn run() {
             pick_workspace_folder,
             set_workspace_root,
             clear_workspace_root,
+            browse_directories,
+            create_directory,
+            resolve_workspace_file_abs,
             set_trust_mode,
             grant_action_approval,
             inspect_folder,
@@ -2855,6 +3038,20 @@ pub fn run() {
             mcp::mcp_call_tool,
             mcp::mcp_read_resource,
             mcp::mcp_detect_local,
+            github::github_get_status,
+            github::github_connect_token,
+            github::github_start_device_flow,
+            github::github_poll_device_flow,
+            github::github_disconnect,
+            github::github_select_repo,
+            github::github_list_repos,
+            github::github_list_branches,
+            github::github_list_dir,
+            github::github_read_file,
+            github::github_search_code,
+            github::github_write_file,
+            github::github_create_branch,
+            github::github_create_pr,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

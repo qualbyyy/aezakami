@@ -3,12 +3,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
+#[cfg(not(target_os = "android"))]
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+#[cfg(not(target_os = "android"))]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "android"))]
+use std::time::Instant;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -130,6 +138,7 @@ struct McpConfigFile {
     servers: Vec<McpServerConfig>,
 }
 
+#[cfg(not(target_os = "android"))]
 struct StdioConnection {
     child: Child,
     stdin: ChildStdin,
@@ -137,12 +146,14 @@ struct StdioConnection {
     stderr_tail: Arc<Mutex<String>>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl StdioConnection {
     fn shutdown(&mut self) {
         crate::kill_process_tree(&mut self.child);
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for StdioConnection {
     fn drop(&mut self) {
         self.shutdown();
@@ -151,6 +162,7 @@ impl Drop for StdioConnection {
 
 struct ActiveServer {
     config: McpServerConfig,
+    #[cfg(not(target_os = "android"))]
     stdio: Option<Arc<Mutex<StdioConnection>>>,
     http_session_id: Arc<Mutex<Option<String>>>,
     server_info: Option<String>,
@@ -346,6 +358,7 @@ fn parse_standard_mcp_json(val: &Value) -> Result<Vec<McpServerConfig>, String> 
     Ok(result)
 }
 
+#[cfg(not(target_os = "android"))]
 fn spawn_stdio_connection(cfg: &McpServerConfig) -> Result<StdioConnection, String> {
     let cmd_name = cfg
         .command
@@ -455,6 +468,7 @@ fn spawn_stdio_connection(cfg: &McpServerConfig) -> Result<StdioConnection, Stri
     })
 }
 
+#[cfg(not(target_os = "android"))]
 fn stdio_send_notification(conn: &mut StdioConnection, method: &str, params: Option<Value>) -> Result<(), String> {
     let mut payload = json!({
         "jsonrpc": "2.0",
@@ -470,6 +484,7 @@ fn stdio_send_notification(conn: &mut StdioConnection, method: &str, params: Opt
         .map_err(|e| format!("Ошибка записи в stdin MCP-сервера: {e}"))
 }
 
+#[cfg(not(target_os = "android"))]
 fn stdio_rpc_call(
     conn: &mut StdioConnection,
     rpc_id: u64,
@@ -761,6 +776,7 @@ async fn connect_single_server(cfg: McpServerConfig, next_id: Arc<AtomicU64>) ->
     if !cfg.enabled {
         return ActiveServer {
             config: cfg,
+            #[cfg(not(target_os = "android"))]
             stdio: None,
             http_session_id: Arc::new(Mutex::new(None)),
             server_info: None,
@@ -793,6 +809,7 @@ async fn connect_single_server(cfg: McpServerConfig, next_id: Arc<AtomicU64>) ->
             Err(e) => {
                 return ActiveServer {
                     config: cfg,
+                    #[cfg(not(target_os = "android"))]
                     stdio: None,
                     http_session_id: session_holder,
                     server_info: None,
@@ -844,6 +861,7 @@ async fn connect_single_server(cfg: McpServerConfig, next_id: Arc<AtomicU64>) ->
         return ActiveServer {
             server_info: extract_server_info(&init_res),
             config: cfg,
+            #[cfg(not(target_os = "android"))]
             stdio: None,
             http_session_id: session_holder,
             tools: all_tools,
@@ -854,6 +872,22 @@ async fn connect_single_server(cfg: McpServerConfig, next_id: Arc<AtomicU64>) ->
     }
 
     // Stdio transport
+    #[cfg(target_os = "android")]
+    {
+        let _ = next_id;
+        ActiveServer {
+            config: cfg,
+            http_session_id: Arc::new(Mutex::new(None)),
+            server_info: None,
+            tools: Vec::new(),
+            resources: Vec::new(),
+            last_error: Some("Локальные stdio MCP-серверы недоступны на Android. Используй HTTP/SSE MCP.".to_string()),
+            connected: false,
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
     let cfg_clone = cfg.clone();
     let res = tauri::async_runtime::spawn_blocking(move || -> Result<ActiveServer, String> {
         let mut conn = spawn_stdio_connection(&cfg_clone)?;
@@ -946,6 +980,7 @@ async fn connect_single_server(cfg: McpServerConfig, next_id: Arc<AtomicU64>) ->
             last_error: Some(format!("Ошибка потока MCP: {e}")),
             connected: false,
         },
+    }
     }
 }
 
@@ -1177,6 +1212,11 @@ pub async fn mcp_save_server(
         "stdio".to_string()
     };
     if config.transport == "stdio" {
+        #[cfg(target_os = "android")]
+        {
+            return Err("Локальные stdio MCP-серверы недоступны на Android. Используй HTTP/SSE MCP.".to_string());
+        }
+        #[cfg(not(target_os = "android"))]
         if config.command.as_deref().map(str::trim).unwrap_or("").is_empty() {
             return Err("Укажи команду запуска (например node или python3)".to_string());
         }
@@ -1314,7 +1354,10 @@ pub async fn mcp_call_tool(
             srv.config.auto_approve,
             srv.config.transport.clone(),
             srv.config.clone(),
+            #[cfg(not(target_os = "android"))]
             srv.stdio.clone(),
+            #[cfg(target_os = "android")]
+            (),
             srv.http_session_id.clone(),
         )
     };
@@ -1350,22 +1393,30 @@ pub async fn mcp_call_tool(
         )
         .await?
     } else {
-        let conn_arc = stdio_conn
-            .ok_or_else(|| format!("Stdio-соединение MCP-сервера «{server_id}» потеряно"))?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut conn = conn_arc
-                .lock()
-                .map_err(|_| "Не удалось заблокировать stdio MCP-соединение".to_string())?;
-            stdio_rpc_call(
-                &mut conn,
-                rpc_id,
-                "tools/call",
-                params,
-                Duration::from_secs(MCP_CALL_TIMEOUT_SECS),
-            )
-        })
-        .await
-        .map_err(|e| format!("Ошибка потока MCP: {e}"))??
+        #[cfg(target_os = "android")]
+        {
+            let _ = stdio_conn;
+            return Err("Локальные stdio MCP-серверы недоступны на Android.".to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let conn_arc = stdio_conn
+                .ok_or_else(|| format!("Stdio-соединение MCP-сервера «{server_id}» потеряно"))?;
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut conn = conn_arc
+                    .lock()
+                    .map_err(|_| "Не удалось заблокировать stdio MCP-соединение".to_string())?;
+                stdio_rpc_call(
+                    &mut conn,
+                    rpc_id,
+                    "tools/call",
+                    params,
+                    Duration::from_secs(MCP_CALL_TIMEOUT_SECS),
+                )
+            })
+            .await
+            .map_err(|e| format!("Ошибка потока MCP: {e}"))??
+        }
     };
 
     Ok(parse_call_result(&server_id, &tool, &result_val))
@@ -1394,7 +1445,10 @@ pub async fn mcp_read_resource(
         (
             srv.config.transport.clone(),
             srv.config.clone(),
+            #[cfg(not(target_os = "android"))]
             srv.stdio.clone(),
+            #[cfg(target_os = "android")]
+            (),
             srv.http_session_id.clone(),
         )
     };
@@ -1413,22 +1467,30 @@ pub async fn mcp_read_resource(
         )
         .await?
     } else {
-        let conn_arc = stdio_conn
-            .ok_or_else(|| format!("Stdio-соединение MCP-сервера «{server_id}» потеряно"))?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut conn = conn_arc
-                .lock()
-                .map_err(|_| "Не удалось заблокировать stdio MCP-соединение".to_string())?;
-            stdio_rpc_call(
-                &mut conn,
-                rpc_id,
-                "resources/read",
-                params,
-                Duration::from_secs(MCP_INIT_TIMEOUT_SECS),
-            )
-        })
-        .await
-        .map_err(|e| format!("Ошибка потока MCP: {e}"))??
+        #[cfg(target_os = "android")]
+        {
+            let _ = stdio_conn;
+            return Err("Локальные stdio MCP-серверы недоступны на Android.".to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let conn_arc = stdio_conn
+                .ok_or_else(|| format!("Stdio-соединение MCP-сервера «{server_id}» потеряно"))?;
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut conn = conn_arc
+                    .lock()
+                    .map_err(|_| "Не удалось заблокировать stdio MCP-соединение".to_string())?;
+                stdio_rpc_call(
+                    &mut conn,
+                    rpc_id,
+                    "resources/read",
+                    params,
+                    Duration::from_secs(MCP_INIT_TIMEOUT_SECS),
+                )
+            })
+            .await
+            .map_err(|e| format!("Ошибка потока MCP: {e}"))??
+        }
     };
 
     let mut parts = Vec::new();
@@ -1461,6 +1523,11 @@ pub struct DetectedMcpServer {
 
 #[tauri::command]
 pub async fn mcp_detect_local() -> Result<Vec<DetectedMcpServer>, String> {
+    #[cfg(target_os = "android")]
+    {
+        return Ok(Vec::new());
+    }
+    #[cfg(not(target_os = "android"))]
     tauri::async_runtime::spawn_blocking(|| {
         let mut found = Vec::new();
         let home = std::env::var("HOME")

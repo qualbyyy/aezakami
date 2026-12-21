@@ -6,6 +6,56 @@
   "use strict";
 
   const invoke = window.__TAURI__?.core?.invoke;
+  const androidBridge =
+    typeof window !== "undefined" && window.AndroidAgentBridge?.isAvailable?.()
+      ? window.AndroidAgentBridge
+      : null;
+  let activeAgentAbortController = null;
+  if (typeof window !== "undefined") {
+    window.__AEZAKAMI_ANDROID_STOP_AGENT__ = () => {
+      try {
+        activeAgentAbortController?.abort();
+      } catch {
+        // ignore
+      }
+      try {
+        androidBridge?.stopAgentService?.();
+      } catch {
+        // ignore
+      }
+    };
+  }
+  if (androidBridge && typeof document !== "undefined" && document.body) {
+    document.body.classList.add("is-android-app");
+  }
+  function isAndroidPlatform() {
+    return Boolean(androidBridge) || agentCapabilities?.platform === "android";
+  }
+  let githubStatus = {
+    connected: false,
+    login: null,
+    name: null,
+    avatarUrl: null,
+    authMethod: null,
+    clientId: null,
+    activeRepo: null,
+    activeBranch: null,
+  };
+  let githubRepos = [];
+  let githubBranches = [];
+  let githubRepoSearch = "";
+  let githubAuthTab = "token";
+  let githubDevicePollTimer = null;
+  let githubDeviceState = null;
+  function hasActiveGitHubRepo() {
+    return Boolean(githubStatus?.connected && githubStatus?.activeRepo);
+  }
+  function stopGithubDevicePolling() {
+    if (githubDevicePollTimer) {
+      clearInterval(githubDevicePollTimer);
+      githubDevicePollTimer = null;
+    }
+  }
   const listen = window.__TAURI__?.event?.listen;
   if (typeof invoke !== "function") return;
 
@@ -596,6 +646,121 @@
     },
   ];
 
+  const TOOL_DEFS_GITHUB = [
+    {
+      type: "function",
+      function: {
+        name: "github_list_dir",
+        description: "Показать файлы и папки в подключённом облачном репозитории GitHub.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Относительный путь папки (пусто = корень)." },
+            repo: { type: "string", description: "Необязательно: owner/repo (по умолчанию выбранный репозиторий)." },
+            branch: { type: "string", description: "Необязательно: ветка." },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_read_file",
+        description: "Прочитать текстовый файл из подключённого репозитория GitHub (возвращает content и sha).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Путь к файлу в репозитории." },
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+            branch: { type: "string", description: "Необязательно: ветка." },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_search_code",
+        description: "Поиск кода в подключённом репозитории GitHub.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Поисковый запрос." },
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_list_branches",
+        description: "Показать список веток в подключённом репозитории GitHub.",
+        parameters: {
+          type: "object",
+          properties: {
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_write_file",
+        description: "Создать или обновить файл в репозитории GitHub (сразу коммитом).",
+        parameters: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Путь к файлу." },
+            content: { type: "string", description: "Полное новое содержимое файла." },
+            message: { type: "string", description: "Сообщение коммита (Conventional Commits)." },
+            branch: { type: "string", description: "Необязательно: ветка." },
+            sha: { type: "string", description: "SHA существующего файла (необязательно — подтянется сам)." },
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+          },
+          required: ["path", "content", "message"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_create_branch",
+        description: "Создать новую ветку в подключённом репозитории GitHub.",
+        parameters: {
+          type: "object",
+          properties: {
+            branch: { type: "string", description: "Имя новой ветки." },
+            from_branch: { type: "string", description: "Базовая ветка (необязательно)." },
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+          },
+          required: ["branch"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "github_create_pr",
+        description: "Создать Pull Request в подключённом репозитории GitHub.",
+        parameters: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "Заголовок PR." },
+            body: { type: "string", description: "Описание PR." },
+            head: { type: "string", description: "Исходная ветка." },
+            base: { type: "string", description: "Целевая ветка (необязательно)." },
+            repo: { type: "string", description: "Необязательно: owner/repo." },
+          },
+          required: ["title", "head"],
+        },
+      },
+    },
+  ];
+
   const TOOL_DEFS_MCP = [
     {
       type: "function",
@@ -696,7 +861,7 @@
   }
 
   function isAgentActive() {
-    return Boolean(workspace) || hasConnectedMcp();
+    return Boolean(workspace) || hasConnectedMcp() || hasActiveGitHubRepo();
   }
 
   function buildMcpPromptSection(compact = false) {
@@ -745,6 +910,10 @@
     "update_todo",
     "mcp_list_tools",
     "mcp_read_resource",
+    "github_list_dir",
+    "github_read_file",
+    "github_search_code",
+    "github_list_branches",
   ]);
 
   const DEFAULT_AGENT_CAPABILITIES = {
@@ -761,6 +930,7 @@
     mcpHttp: true,
     folderPicker: true,
     openInOs: true,
+    github: true,
   };
   let agentCapabilities = { ...DEFAULT_AGENT_CAPABILITIES };
 
@@ -779,6 +949,9 @@
       if (isExtended) out.push(TOOL_DEF_MULTI_EDIT);
     }
     out.push(...TOOL_DEFS_COMMON);
+    if (hasActiveGitHubRepo() && caps.github) {
+      out.push(...TOOL_DEFS_GITHUB);
+    }
     if (hasConnectedMcp()) {
       out.push(...TOOL_DEFS_MCP);
       // Expose up to 36 direct MCP tools for native function-calling models
@@ -1115,6 +1288,30 @@
         const chip = document.createElement("span");
         chip.className = "agent-file-chip";
 
+        if (androidBridge) {
+          const shareBtn = document.createElement("button");
+          shareBtn.type = "button";
+          shareBtn.className = "agent-file-chip-open";
+          shareBtn.title = `Поделиться ${filePath}`;
+          shareBtn.innerHTML =
+            `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+            `<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>` +
+            `<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>` +
+            `<span class="agent-file-chip-name">${escHtml(filePath)}</span>`;
+          shareBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            try {
+              const abs = await invoke("resolve_workspace_file_abs", { path: filePath });
+              if (abs) androidBridge.shareFile(String(abs));
+            } catch (err) {
+              console.error("Share failed:", err);
+            }
+          });
+          chip.append(shareBtn);
+          bar.appendChild(chip);
+          continue;
+        }
+
         const openBtn = document.createElement("button");
         openBtn.type = "button";
         openBtn.className = "agent-file-chip-open";
@@ -1340,9 +1537,24 @@
         : []),
     ];
     const mcpBlock = buildMcpPromptSection(false);
+    const ghBlock = hasActiveGitHubRepo() && caps.github
+      ? [
+          `## Облачный GitHub (${githubStatus.activeRepo}${githubStatus.activeBranch ? ` @ ${githubStatus.activeBranch}` : ""})`,
+          "У тебя ЕСТЬ прямой доступ к этому репозиторию на GitHub:",
+          "- github_list_dir({ path?, repo?, branch? }) — файлы и папки репозитория",
+          "- github_read_file({ path, repo?, branch? }) — прочитать файл (вернёт content и sha)",
+          "- github_search_code({ query, repo? }) — поиск кода по репозиторию",
+          "- github_list_branches({ repo? }) — список веток",
+          "- github_write_file({ path, content, message, branch?, sha?, repo? }) — создать/обновить файл коммитом",
+          "- github_create_branch({ branch, from_branch?, repo? }) — создать ветку",
+          "- github_create_pr({ title, body?, head, base?, repo? }) — открыть Pull Request",
+        ].join("\n")
+      : "";
     const headerLine = ws
       ? `## Режим автономного агента (рабочая папка: ${ws.name})\nПуть: ${ws.path}\nУ тебя ЕСТЬ реальный доступ к выбранной папке. Никогда не говори, что доступа нет.`
-      : `## Режим автономного агента (MCP-инструменты)\nРабочая папка не выбрана, но подключены MCP-серверы — используй их инструменты напрямую.`;
+      : hasActiveGitHubRepo()
+        ? `## Режим автономного агента (облачный GitHub: ${githubStatus.activeRepo})\nУ тебя ЕСТЬ реальный доступ к подключённому репозиторию GitHub. Работай через github_* инструменты.`
+        : `## Режим автономного агента (MCP-инструменты)\nРабочая папка не выбрана, но подключены MCP-серверы — используй их инструменты напрямую.`;
     const planModeBlock =
       agentMode === "plan"
         ? "## РЕЖИМ ПЛАНА (ТОЛЬКО ЧТЕНИЕ)\nСейчас включён режим «План». Изменения файлов, удаление и запуск команд ЗАБЛОКИРОВАНЫ. Сначала изучи нужные файлы инструментами чтения, затем выдай короткий, понятный пошаговый план работ на русском языке. Не пытайся редактировать файлы до переключения в режим «Действие»."
@@ -1353,6 +1565,7 @@
       "Инструменты:",
       ...wsToolLines,
       ...commonTools,
+      ...(ghBlock ? ["", ghBlock] : []),
       ...(mcpBlock ? ["", mcpBlock] : []),
       "Правила поведения агента:",
       ...(ws
@@ -2775,6 +2988,125 @@
         return JSON.stringify(res);
       }
 
+      if (name === "github_list_dir") {
+        const path = args?.path ? String(args.path) : "";
+        setLiveStepStatus(`GitHub: открываю ${path || "/"}…`);
+        const res = await invoke("github_list_dir", {
+          path,
+          repo: args?.repo ? String(args.repo) : null,
+          branch: args?.branch ? String(args.branch) : null,
+        });
+        steps.push({ kind: "read", desc: "GitHub папка", target: path || "/", detail: `${res.length} элементов` });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_read_file") {
+        const path = String(args?.path || "").trim();
+        setLiveStepStatus(`GitHub: читаю ${path}…`);
+        const res = await invoke("github_read_file", {
+          path,
+          repo: args?.repo ? String(args.repo) : null,
+          branch: args?.branch ? String(args.branch) : null,
+        });
+        steps.push({ kind: "read", desc: "GitHub файл", target: `${res.repo}:${res.path}`, detail: `${res.size} байт · sha ${String(res.sha || "").slice(0, 7)}` });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_search_code") {
+        const query = String(args?.query || "").trim();
+        setLiveStepStatus(`GitHub: ищу «${query}»…`);
+        const res = await invoke("github_search_code", {
+          query,
+          repo: args?.repo ? String(args.repo) : null,
+        });
+        steps.push({ kind: "read", desc: "GitHub поиск", target: query, detail: `Совпадений: ${res.length}` });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_list_branches") {
+        setLiveStepStatus("GitHub: список веток…");
+        const res = await invoke("github_list_branches", {
+          repo: args?.repo ? String(args.repo) : null,
+        });
+        steps.push({ kind: "read", desc: "GitHub ветки", target: githubStatus.activeRepo || "repo", detail: res.join(", ") });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_write_file") {
+        const path = String(args?.path || "").trim();
+        const message = String(args?.message || "chore: update via AezakamiAI Agent").trim();
+        const content = String(args?.content ?? "");
+        const repoName = args?.repo ? String(args.repo) : githubStatus.activeRepo || "GitHub";
+        const ok = await requestApproval({
+          title: "Коммит в GitHub?",
+          subtitle: `${repoName} · ${path}`,
+          preview: `${message}\n\n${content.slice(0, 600)}`,
+          action: "github_write_file",
+          kind: "edit",
+          signal,
+        });
+        if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил коммит в GitHub." });
+        setLiveStepStatus(`GitHub: коммит ${path}…`);
+        const res = await invoke("github_write_file", {
+          path,
+          content,
+          message,
+          branch: args?.branch ? String(args.branch) : null,
+          sha: args?.sha ? String(args.sha) : null,
+          repo: args?.repo ? String(args.repo) : null,
+          approvalToken: ok.token,
+        });
+        steps.push({ kind: "edit", desc: "GitHub коммит", target: `${res.repo}:${res.path}`, detail: `${message}\nsha: ${res.commitSha || ""}` });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_create_branch") {
+        const branch = String(args?.branch || "").trim();
+        const ok = await requestApproval({
+          title: "Создать ветку GitHub?",
+          subtitle: `${args?.repo || githubStatus.activeRepo || "GitHub"} · ${branch}`,
+          preview: `Новая ветка: ${branch}`,
+          action: "github_create_branch",
+          kind: "edit",
+          signal,
+        });
+        if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил создание ветки." });
+        setLiveStepStatus(`GitHub: создаю ветку ${branch}…`);
+        const res = await invoke("github_create_branch", {
+          branch,
+          fromBranch: args?.from_branch ? String(args.from_branch) : null,
+          repo: args?.repo ? String(args.repo) : null,
+          approvalToken: ok.token,
+        });
+        steps.push({ kind: "edit", desc: "GitHub ветка", target: branch, detail: `От ${res.fromBranch}` });
+        return JSON.stringify(res);
+      }
+
+      if (name === "github_create_pr") {
+        const title = String(args?.title || "").trim();
+        const head = String(args?.head || "").trim();
+        const ok = await requestApproval({
+          title: "Открыть Pull Request?",
+          subtitle: `${args?.repo || githubStatus.activeRepo || "GitHub"} · ${head}`,
+          preview: `${title}\n\n${String(args?.body || "").slice(0, 600)}`,
+          action: "github_create_pr",
+          kind: "exec",
+          signal,
+        });
+        if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил создание PR." });
+        setLiveStepStatus(`GitHub: создаю PR…`);
+        const res = await invoke("github_create_pr", {
+          title,
+          body: args?.body ? String(args.body) : null,
+          head,
+          base: args?.base ? String(args.base) : null,
+          repo: args?.repo ? String(args.repo) : null,
+          approvalToken: ok.token,
+        });
+        steps.push({ kind: "exec", desc: "GitHub PR", target: `#${res.number} ${res.title}`, detail: res.htmlUrl });
+        return JSON.stringify(res);
+      }
+
       if (name === "mcp_list_tools") {
         const serverFilter = String(args?.server || "").trim().toLowerCase();
         const queryFilter = String(args?.query || "").trim().toLowerCase();
@@ -3433,6 +3765,9 @@
         body.hasWorkspace = Boolean(workspace);
         body.workspaceName = workspace?.name || "";
         body.isGitRepo = Boolean(workspace?.is_git_repo) && agentCapabilities.git;
+        if (hasActiveGitHubRepo() && agentCapabilities.github) {
+          body.githubRepo = `${githubStatus.activeRepo}${githubStatus.activeBranch ? `@${githubStatus.activeBranch}` : ""}`;
+        }
         if (mcpSummaryText) body.mcpSummary = mcpSummaryText;
         if (hasTextFiles) body.hasTextFiles = true;
       }
@@ -4066,10 +4401,39 @@
         );
       }
       const preset = window.QChatProviders.getPreset(params.settings.providerId);
-      if (preset.type === "anthropic") {
-        return runAnthropicAgentLoop({ ...params, origSendChat });
+      const localAbort = new AbortController();
+      activeAgentAbortController = localAbort;
+      const onOuterAbort = () => localAbort.abort();
+      if (params.signal) {
+        if (params.signal.aborted) localAbort.abort();
+        else params.signal.addEventListener("abort", onOuterAbort, { once: true });
       }
-      return runOpenAIAgentLoop(params);
+      if (androidBridge) {
+        try {
+          androidBridge.startAgentService(
+            workspace ? `Папка: ${workspace.name}` : hasActiveGitHubRepo() ? `GitHub: ${githubStatus.activeRepo}` : "Выполняет задачу…"
+          );
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        const nextParams = { ...params, signal: localAbort.signal };
+        if (preset.type === "anthropic") {
+          return await runAnthropicAgentLoop({ ...nextParams, origSendChat });
+        }
+        return await runOpenAIAgentLoop(nextParams);
+      } finally {
+        if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
+        if (activeAgentAbortController === localAbort) activeAgentAbortController = null;
+        if (androidBridge) {
+          try {
+            androidBridge.stopAgentService();
+          } catch {
+            // ignore
+          }
+        }
+      }
     };
   }
 
@@ -4121,7 +4485,8 @@
 
     const connectedMcp = (mcpSnapshot?.servers || []).filter((s) => s.connected);
     const mcpActive = connectedMcp.length > 0;
-    const active = Boolean(workspace) || mcpActive;
+    const ghActive = hasActiveGitHubRepo();
+    const active = Boolean(workspace) || mcpActive || ghActive;
 
     if (mcpChip) {
       if (mcpActive) {
@@ -4192,12 +4557,18 @@
       const badgeText = workspace
         ? mcpActive
           ? `${workspace.name} + MCP`
+          : ghActive
+          ? `${workspace.name} + GH`
           : workspace.name
+        : ghActive
+        ? githubStatus.activeRepo
         : connectedMcp.length === 1
         ? `MCP · ${connectedMcp[0].name}`
         : `MCP (${connectedMcp.length})`;
       headerAgentBadge.title = workspace
         ? `Режим агента · ${workspace.path} (${mode.label})`
+        : ghActive
+        ? `Режим агента · GitHub ${githubStatus.activeRepo} (${mode.label})`
         : `Режим агента · MCP (${mode.label})`;
       if (headerAgentFolder) headerAgentFolder.textContent = badgeText;
     }
@@ -4207,6 +4578,8 @@
         "placeholder",
         workspace
           ? `Что сделать с файлами в «${workspace.name}»?`
+          : ghActive
+          ? `Что сделать в репозитории ${githubStatus.activeRepo}?`
           : `Дай задачу для ${connectedMcp.map((s) => s.name).join(", ")}…`
       );
     }
@@ -4554,6 +4927,309 @@
     }
     settingsSkillsPane.appendChild(secWs);
 
+    // 0b. Cloud GitHub section (works identically on Desktop & Android)
+    const secGh = document.createElement("div");
+    secGh.className = "desktop-settings-group desktop-gh-group";
+    const ghHead = document.createElement("div");
+    ghHead.className = "desktop-settings-group-head";
+    const ghTitle = document.createElement("h4");
+    ghTitle.className = "desktop-settings-group-title";
+    ghTitle.textContent = githubStatus.connected
+      ? `GitHub (@${githubStatus.login})`
+      : "Облачный GitHub";
+    ghHead.appendChild(ghTitle);
+
+    if (githubStatus.connected) {
+      const ghActions = document.createElement("div");
+      ghActions.className = "desktop-mcp-actions-row";
+      const refreshReposBtn = document.createElement("button");
+      refreshReposBtn.type = "button";
+      refreshReposBtn.className = "desktop-mcp-mini-btn";
+      refreshReposBtn.textContent = "Обновить";
+      refreshReposBtn.addEventListener("click", async () => {
+        refreshReposBtn.disabled = true;
+        try {
+          githubRepos = await invoke("github_list_repos", { query: null, page: 1 });
+          if (githubStatus.activeRepo) {
+            githubBranches = await invoke("github_list_branches", { repo: githubStatus.activeRepo }).catch(() => []);
+          }
+        } catch (err) {
+          console.error(err);
+        } finally {
+          renderSettingsSkillsTab();
+        }
+      });
+      const logoutGhBtn = document.createElement("button");
+      logoutGhBtn.type = "button";
+      logoutGhBtn.className = "desktop-mcp-mini-btn";
+      logoutGhBtn.textContent = "Выйти";
+      logoutGhBtn.addEventListener("click", async () => {
+        stopGithubDevicePolling();
+        githubStatus = await invoke("github_disconnect").catch(() => ({ connected: false }));
+        githubRepos = [];
+        githubBranches = [];
+        updateDesktopUI();
+        renderSettingsSkillsTab();
+      });
+      ghActions.append(refreshReposBtn, logoutGhBtn);
+      ghHead.appendChild(ghActions);
+      secGh.appendChild(ghHead);
+
+      if (githubStatus.activeRepo) {
+        const activeInfo = document.createElement("div");
+        activeInfo.className = "desktop-gh-active-card";
+        const activeText = document.createElement("div");
+        activeText.className = "desktop-gh-active-text";
+        activeText.textContent = `${githubStatus.activeRepo}${githubStatus.activeBranch ? ` · ${githubStatus.activeBranch}` : ""}`;
+        const clearRepoBtn = document.createElement("button");
+        clearRepoBtn.type = "button";
+        clearRepoBtn.className = "desktop-mcp-mini-btn";
+        clearRepoBtn.textContent = "Отключить";
+        clearRepoBtn.addEventListener("click", async () => {
+          githubStatus = await invoke("github_select_repo", { fullName: "", branch: null });
+          githubBranches = [];
+          updateDesktopUI();
+          renderSettingsSkillsTab();
+        });
+        activeInfo.append(activeText, clearRepoBtn);
+        secGh.appendChild(activeInfo);
+
+        if (githubBranches.length > 1) {
+          const brRow = document.createElement("div");
+          brRow.className = "desktop-quick-ws-row";
+          for (const br of githubBranches.slice(0, 12)) {
+            const bBtn = document.createElement("button");
+            bBtn.type = "button";
+            bBtn.className = `desktop-quick-ws-btn${githubStatus.activeBranch === br ? " active" : ""}`;
+            bBtn.textContent = br;
+            bBtn.addEventListener("click", async () => {
+              githubStatus = await invoke("github_select_repo", { fullName: githubStatus.activeRepo, branch: br });
+              updateDesktopUI();
+              renderSettingsSkillsTab();
+            });
+            brRow.appendChild(bBtn);
+          }
+          secGh.appendChild(brRow);
+        }
+      }
+
+      const searchIn = document.createElement("input");
+      searchIn.type = "text";
+      searchIn.className = "text-input";
+      searchIn.placeholder = "Фильтр репозиториев…";
+      searchIn.value = githubRepoSearch;
+      searchIn.addEventListener("input", () => {
+        githubRepoSearch = searchIn.value;
+        renderRepoList();
+      });
+      const repoList = document.createElement("div");
+      repoList.className = "desktop-gh-repo-list";
+      const renderRepoList = () => {
+        repoList.innerHTML = "";
+        const q = githubRepoSearch.trim().toLowerCase();
+        const filtered = githubRepos.filter((r) => !q || String(r.fullName || "").toLowerCase().includes(q));
+        if (githubRepos.length === 0) {
+          const p = document.createElement("p");
+          p.className = "desktop-settings-trust-desc";
+          p.textContent = "Нажми «Обновить», чтобы загрузить список репозиториев.";
+          repoList.appendChild(p);
+          return;
+        }
+        if (filtered.length === 0) {
+          const p = document.createElement("p");
+          p.className = "desktop-settings-trust-desc";
+          p.textContent = "Ничего не найдено.";
+          repoList.appendChild(p);
+          return;
+        }
+        for (const r of filtered.slice(0, 20)) {
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = `desktop-gh-repo-item${githubStatus.activeRepo === r.fullName ? " active" : ""}`;
+          const nameEl = document.createElement("span");
+          nameEl.className = "desktop-gh-repo-name";
+          nameEl.textContent = r.fullName;
+          const metaEl = document.createElement("span");
+          metaEl.className = "desktop-gh-repo-meta";
+          metaEl.textContent = `${r.private ? "Приватный" : "Публичный"} · ${r.defaultBranch}`;
+          item.append(nameEl, metaEl);
+          item.addEventListener("click", async () => {
+            item.disabled = true;
+            try {
+              githubStatus = await invoke("github_select_repo", { fullName: r.fullName, branch: r.defaultBranch });
+              githubBranches = await invoke("github_list_branches", { repo: r.fullName }).catch(() => [r.defaultBranch]);
+              updateDesktopUI();
+              renderSettingsSkillsTab();
+            } catch (err) {
+              console.error(err);
+              item.disabled = false;
+            }
+          });
+          repoList.appendChild(item);
+        }
+      };
+      renderRepoList();
+      secGh.append(searchIn, repoList);
+      if (githubRepos.length === 0) {
+        invoke("github_list_repos", { query: null, page: 1 })
+          .then((list) => {
+            if (Array.isArray(list)) {
+              githubRepos = list;
+              renderRepoList();
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      secGh.appendChild(ghHead);
+      const ghDesc = document.createElement("p");
+      ghDesc.className = "desktop-settings-trust-desc";
+      ghDesc.textContent = "Читай и правь файлы в репозиториях, создавай ветки и PR прямо с телефона или ПК — без терминала.";
+      const ghSeg = document.createElement("div");
+      ghSeg.className = "m3-segmented-tabs";
+      const tokTab = document.createElement("button");
+      tokTab.type = "button";
+      tokTab.className = `m3-seg-tab${githubAuthTab === "token" ? " active" : ""}`;
+      tokTab.textContent = "По токену";
+      const devTab = document.createElement("button");
+      devTab.type = "button";
+      devTab.className = `m3-seg-tab${githubAuthTab === "device" ? " active" : ""}`;
+      devTab.textContent = "По коду (OAuth)";
+      tokTab.addEventListener("click", () => { githubAuthTab = "token"; renderSettingsSkillsTab(); });
+      devTab.addEventListener("click", () => { githubAuthTab = "device"; renderSettingsSkillsTab(); });
+      ghSeg.append(tokTab, devTab);
+
+      const errEl = document.createElement("div");
+      errEl.className = "desktop-mcp-editor-error";
+      errEl.hidden = true;
+
+      secGh.append(ghDesc, ghSeg);
+
+      if (githubAuthTab === "token") {
+        const tokIn = document.createElement("input");
+        tokIn.type = "password";
+        tokIn.className = "text-input";
+        tokIn.autocomplete = "off";
+        tokIn.placeholder = "github_pat_… или ghp_…";
+        const row = document.createElement("div");
+        row.className = "desktop-mcp-actions-row";
+        const connectBtn = document.createElement("button");
+        connectBtn.type = "button";
+        connectBtn.className = "save-btn";
+        connectBtn.style.height = "32px";
+        connectBtn.style.padding = "0 14px";
+        connectBtn.style.fontSize = "12.5px";
+        connectBtn.textContent = "Подключить";
+        connectBtn.addEventListener("click", async () => {
+          errEl.hidden = true;
+          connectBtn.disabled = true;
+          connectBtn.textContent = "Проверяю…";
+          try {
+            githubStatus = await invoke("github_connect_token", { token: tokIn.value });
+            githubRepos = await invoke("github_list_repos", { query: null, page: 1 }).catch(() => []);
+            updateDesktopUI();
+            renderSettingsSkillsTab();
+          } catch (err) {
+            errEl.textContent = typeof err === "string" ? err : err?.message || "Не удалось подключить GitHub";
+            errEl.hidden = false;
+            connectBtn.disabled = false;
+            connectBtn.textContent = "Подключить";
+          }
+        });
+        const linkBtn = document.createElement("a");
+        linkBtn.className = "desktop-mcp-mini-btn";
+        linkBtn.href = "https://github.com/settings/personal-access-tokens/new";
+        linkBtn.target = "_blank";
+        linkBtn.rel = "noopener noreferrer";
+        linkBtn.textContent = "Создать токен ↗";
+        row.append(connectBtn, linkBtn);
+        secGh.append(tokIn, row, errEl);
+      } else {
+        const cidIn = document.createElement("input");
+        cidIn.type = "text";
+        cidIn.className = "text-input";
+        cidIn.placeholder = "Client ID OAuth-приложения GitHub";
+        cidIn.value = githubDeviceState?.clientId || localStorage.getItem("qchat_gh_client_id") || "";
+        const startBtn = document.createElement("button");
+        startBtn.type = "button";
+        startBtn.className = "save-btn";
+        startBtn.style.height = "32px";
+        startBtn.style.padding = "0 14px";
+        startBtn.style.fontSize = "12.5px";
+        startBtn.textContent = "Получить код входа";
+        startBtn.addEventListener("click", async () => {
+          errEl.hidden = true;
+          const cid = cidIn.value.trim();
+          if (!cid) {
+            errEl.textContent = "Введи Client ID OAuth-приложения GitHub (с включённым Device Flow).";
+            errEl.hidden = false;
+            return;
+          }
+          localStorage.setItem("qchat_gh_client_id", cid);
+          startBtn.disabled = true;
+          try {
+            const started = await invoke("github_start_device_flow", { clientId: cid });
+            stopGithubDevicePolling();
+            githubDeviceState = {
+              clientId: cid,
+              deviceCode: started.deviceCode,
+              userCode: started.userCode,
+              verificationUri: started.verificationUri,
+              statusText: "Ожидаю подтверждения в браузере…",
+            };
+            if (androidBridge) androidBridge.openExternalUrl(started.verificationUri);
+            else invoke("open_external_url", { url: started.verificationUri }).catch(() => {});
+            const intervalMs = Math.max(5000, Number(started.interval || 5) * 1000);
+            githubDevicePollTimer = setInterval(async () => {
+              if (!githubDeviceState) return stopGithubDevicePolling();
+              try {
+                const res = await invoke("github_poll_device_flow", {
+                  clientId: githubDeviceState.clientId,
+                  deviceCode: githubDeviceState.deviceCode,
+                });
+                if (res.status === "complete" && res.auth) {
+                  stopGithubDevicePolling();
+                  githubDeviceState = null;
+                  githubStatus = res.auth;
+                  githubRepos = await invoke("github_list_repos", { query: null, page: 1 }).catch(() => []);
+                  updateDesktopUI();
+                  renderSettingsSkillsTab();
+                } else if (res.status === "expired" || res.status === "error") {
+                  stopGithubDevicePolling();
+                  if (githubDeviceState) githubDeviceState.statusText = res.message || "Код истёк — попробуй снова.";
+                  renderSettingsSkillsTab();
+                }
+              } catch {
+                // keep polling
+              }
+            }, intervalMs);
+            renderSettingsSkillsTab();
+          } catch (err) {
+            errEl.textContent = typeof err === "string" ? err : err?.message || "Ошибка запуска входа";
+            errEl.hidden = false;
+            startBtn.disabled = false;
+          }
+        });
+        secGh.append(cidIn, startBtn, errEl);
+        if (githubDeviceState) {
+          const codeBox = document.createElement("div");
+          codeBox.className = "desktop-gh-device-box";
+          codeBox.innerHTML =
+            `<div>Код для ввода на GitHub: <strong class="desktop-gh-user-code">${escHtml(githubDeviceState.userCode)}</strong></div>` +
+            `<div class="desktop-settings-trust-desc">${escHtml(githubDeviceState.statusText || "")}</div>`;
+          const openUriBtn = document.createElement("a");
+          openUriBtn.className = "desktop-mcp-mini-btn";
+          openUriBtn.href = githubDeviceState.verificationUri;
+          openUriBtn.target = "_blank";
+          openUriBtn.rel = "noopener noreferrer";
+          openUriBtn.textContent = "Открыть GitHub ↗";
+          codeBox.appendChild(openUriBtn);
+          secGh.appendChild(codeBox);
+        }
+      }
+    }
+    settingsSkillsPane.appendChild(secGh);
+
     // 1. Trust mode (native M3 segmented control + concise description)
     const secTrust = document.createElement("div");
     secTrust.className = "desktop-settings-group";
@@ -4760,7 +5436,11 @@
         url: "",
         headers: {},
       };
-      let currentTransport = base.transport === "http" ? "http" : "stdio";
+      let currentTransport = !agentCapabilities.mcpStdio
+        ? "http"
+        : base.transport === "http"
+          ? "http"
+          : "stdio";
       const box = document.createElement("div");
       box.className = "desktop-mcp-editor";
 
@@ -4774,7 +5454,11 @@
       httpTab.type = "button";
       httpTab.className = `m3-seg-tab${currentTransport === "http" ? " active" : ""}`;
       httpTab.textContent = "Удалённый (HTTP)";
-      trSeg.append(stdioTab, httpTab);
+      if (agentCapabilities.mcpStdio) {
+        trSeg.append(stdioTab, httpTab);
+      } else {
+        trSeg.hidden = true;
+      }
 
       const nameIn = document.createElement("input");
       nameIn.type = "text";
@@ -5436,9 +6120,182 @@
     }
   }
 
+  async function openAndroidFolderSheet() {
+    let roots = [];
+    let hasAll = false;
+    try {
+      hasAll = Boolean(androidBridge?.hasAllFilesAccess?.());
+      roots = JSON.parse(androidBridge?.getStorageRoots?.() || "[]");
+    } catch {
+      roots = [];
+    }
+    let currentDir = workspace?.path || roots[0]?.path || androidBridge?.getAppProjectsDir?.() || "";
+    let dirData = { current: currentDir, parent: null, dirs: [] };
+
+    const overlay = document.createElement("div");
+    overlay.className = "agent-confirm-overlay android-sheet-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+
+    const sheet = document.createElement("div");
+    sheet.className = "agent-confirm-card android-folder-sheet";
+
+    const handle = document.createElement("div");
+    handle.className = "android-sheet-handle";
+
+    const head = document.createElement("div");
+    head.className = "desktop-rules-head";
+    const title = document.createElement("h3");
+    title.className = "modal-title";
+    title.style.margin = "0";
+    title.textContent = "Рабочая папка";
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn-secondary";
+    closeBtn.textContent = "Закрыть";
+    closeBtn.addEventListener("click", () => overlay.remove());
+    head.append(title, closeBtn);
+
+    const rootsRow = document.createElement("div");
+    rootsRow.className = "desktop-quick-ws-row";
+
+    const permCard = document.createElement("div");
+    permCard.className = "android-perm-card";
+    if (!hasAll) {
+      const pTitle = document.createElement("div");
+      pTitle.className = "android-perm-title";
+      pTitle.textContent = "Папки телефона (Документы, Загрузки и др.)";
+      const pDesc = document.createElement("div");
+      pDesc.className = "desktop-settings-trust-desc";
+      pDesc.textContent = "Внутренняя папка работает сразу. Чтобы открывать любые папки телефона, включи доступ ко всем файлам.";
+      const pBtns = document.createElement("div");
+      pBtns.className = "desktop-mcp-actions-row";
+      const grantBtn = document.createElement("button");
+      grantBtn.type = "button";
+      grantBtn.className = "save-btn";
+      grantBtn.style.height = "32px";
+      grantBtn.style.padding = "0 14px";
+      grantBtn.style.fontSize = "12.5px";
+      grantBtn.textContent = "Открыть настройки";
+      grantBtn.addEventListener("click", () => androidBridge?.requestAllFilesAccess?.());
+      const recheckBtn = document.createElement("button");
+      recheckBtn.type = "button";
+      recheckBtn.className = "desktop-mcp-mini-btn";
+      recheckBtn.textContent = "Обновить";
+      recheckBtn.addEventListener("click", () => {
+        overlay.remove();
+        openAndroidFolderSheet();
+      });
+      pBtns.append(grantBtn, recheckBtn);
+      permCard.append(pTitle, pDesc, pBtns);
+    } else {
+      permCard.hidden = true;
+    }
+
+    const pathBar = document.createElement("div");
+    pathBar.className = "android-path-bar";
+    const listWrap = document.createElement("div");
+    listWrap.className = "android-dir-list";
+
+    const newDirRow = document.createElement("div");
+    newDirRow.className = "android-newdir-row";
+    const newDirIn = document.createElement("input");
+    newDirIn.type = "text";
+    newDirIn.className = "text-input";
+    newDirIn.placeholder = "Новая папка здесь…";
+    const newDirBtn = document.createElement("button");
+    newDirBtn.type = "button";
+    newDirBtn.className = "desktop-mcp-mini-btn";
+    newDirBtn.textContent = "+ Создать";
+    newDirBtn.addEventListener("click", async () => {
+      const name = newDirIn.value.trim();
+      if (!name || !dirData.current) return;
+      try {
+        await invoke("create_directory", { parent: dirData.current, name });
+        newDirIn.value = "";
+        await loadDir(dirData.current);
+      } catch (err) {
+        console.error(err);
+      }
+    });
+    newDirRow.append(newDirIn, newDirBtn);
+
+    const foot = document.createElement("div");
+    foot.className = "desktop-mcp-actions-row android-sheet-foot";
+    const chooseBtn = document.createElement("button");
+    chooseBtn.type = "button";
+    chooseBtn.className = "save-btn";
+    chooseBtn.style.flex = "1";
+    chooseBtn.textContent = "Выбрать эту папку";
+    chooseBtn.addEventListener("click", async () => {
+      if (dirData.current) {
+        await selectWorkspacePath(dirData.current);
+      }
+      overlay.remove();
+    });
+    foot.appendChild(chooseBtn);
+
+    const loadDir = async (targetPath) => {
+      if (!targetPath) return;
+      listWrap.innerHTML = `<p class="desktop-settings-trust-desc" style="padding:10px">Открываю…</p>`;
+      try {
+        dirData = await invoke("browse_directories", { path: targetPath });
+        pathBar.textContent = dirData.current;
+        listWrap.innerHTML = "";
+        if (dirData.parent && hasAll) {
+          const up = document.createElement("button");
+          up.type = "button";
+          up.className = "android-dir-item";
+          up.textContent = "← На уровень выше";
+          up.addEventListener("click", () => loadDir(dirData.parent));
+          listWrap.appendChild(up);
+        }
+        if (!dirData.dirs.length) {
+          const empty = document.createElement("p");
+          empty.className = "desktop-settings-trust-desc";
+          empty.style.padding = "10px";
+          empty.textContent = "Внутри нет подпапок — можно выбрать эту папку или создать новую.";
+          listWrap.appendChild(empty);
+          return;
+        }
+        for (const d of dirData.dirs) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "android-dir-item";
+          btn.textContent = d.name;
+          btn.addEventListener("click", () => loadDir(d.path));
+          listWrap.appendChild(btn);
+        }
+      } catch (err) {
+        listWrap.innerHTML = `<p class="desktop-settings-trust-desc" style="padding:10px">${escHtml(String(err))}</p>`;
+      }
+    };
+
+    for (const r of roots) {
+      const rb = document.createElement("button");
+      rb.type = "button";
+      rb.className = "desktop-quick-ws-btn";
+      rb.textContent = r.label;
+      rb.addEventListener("click", () => loadDir(r.path));
+      rootsRow.appendChild(rb);
+    }
+
+    sheet.append(handle, head, rootsRow, permCard, pathBar, listWrap, newDirRow, foot);
+    overlay.appendChild(sheet);
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+    document.body.appendChild(overlay);
+    loadDir(currentDir);
+  }
+
   async function pickFolder() {
     if (!canUseDesktopAgent()) {
       promptRequireRegistration();
+      return;
+    }
+    if (androidBridge) {
+      openAndroidFolderSheet();
       return;
     }
     try {
@@ -5719,9 +6576,13 @@
         if (isBlank || !isSameOrigin) {
           e.preventDefault();
           e.stopPropagation();
-          invoke("open_external_url", { url: href }).catch((err) => {
-            console.error("Failed to open external URL:", err);
-          });
+          if (androidBridge) {
+            androidBridge.openExternalUrl(href);
+          } else {
+            invoke("open_external_url", { url: href }).catch((err) => {
+              console.error("Failed to open external URL:", err);
+            });
+          }
         }
       },
       true
@@ -5790,7 +6651,9 @@
         if (rootOpt?.path) selectWorkspacePath(rootOpt.path);
       });
 
-      menu.prepend(rootFolderBtn);
+      if (!androidBridge) {
+        menu.prepend(rootFolderBtn);
+      }
       menu.prepend(folderBtn);
     }
 
@@ -6004,31 +6867,72 @@
       }
     }
 
-    // Sync real OS theme on Linux/SteamOS WebKitGTK when user theme is still "auto"
+    // Sync real OS theme on Linux/SteamOS WebKitGTK or Android when user theme is still "auto"
     try {
       const rawSettings = JSON.parse(localStorage.getItem("qchat_settings_v1") || "null");
       const savedTheme = rawSettings?.theme;
       if (savedTheme !== "light" && savedTheme !== "dark") {
-        invoke("get_system_theme")
-          .then((osTheme) => {
-            if (osTheme === "dark" && !document.documentElement.dataset.theme) {
-              document.documentElement.dataset.theme = "dark";
-            }
-          })
-          .catch(() => {});
+        if (androidBridge) {
+          const osTheme = androidBridge.getSystemTheme();
+          if (osTheme === "dark" && !document.documentElement.dataset.theme) {
+            document.documentElement.dataset.theme = "dark";
+          }
+        } else {
+          invoke("get_system_theme")
+            .then((osTheme) => {
+              if (osTheme === "dark" && !document.documentElement.dataset.theme) {
+                document.documentElement.dataset.theme = "dark";
+              }
+            })
+            .catch(() => {});
+        }
       }
     } catch {
       // ignore
     }
 
-    // Load platform capabilities (desktop vs future android)
+    // Load platform capabilities (desktop vs android)
     invoke("get_agent_capabilities")
       .then((caps) => {
         if (caps && typeof caps === "object" && caps.platform) {
           agentCapabilities = { ...DEFAULT_AGENT_CAPABILITIES, ...caps };
+          if (agentCapabilities.platform === "android" && document.body) {
+            document.body.classList.add("is-android-app");
+            if (rootFolderBtn) rootFolderBtn.hidden = true;
+          }
         }
       })
       .catch(() => {});
+
+    // Load cloud GitHub status
+    invoke("github_get_status")
+      .then((st) => {
+        if (st && typeof st === "object") {
+          githubStatus = { ...githubStatus, ...st };
+          updateDesktopUI();
+        }
+      })
+      .catch(() => {});
+
+    // On Android, auto-select internal projects folder if nothing restored
+    if (androidBridge && !workspace) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_WORKSPACE) || "null");
+        if (!saved?.path) {
+          const defPath = androidBridge.getAppProjectsDir();
+          if (defPath) {
+            invoke("set_workspace_root", { path: defPath })
+              .then((info) => {
+                workspace = info;
+                updateDesktopUI();
+              })
+              .catch(() => {});
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     // Load quick workspace options (Home / Root)
     invoke("get_quick_workspaces")
@@ -6037,12 +6941,14 @@
       })
       .catch(() => {});
 
-    // Detect local MCP servers (e.g. Locus) and connect saved enabled servers
-    invoke("mcp_detect_local")
-      .then((list) => {
-        if (Array.isArray(list)) mcpDetected = list;
-      })
-      .catch(() => {});
+    // Detect local MCP servers (desktop only) and connect saved enabled servers
+    if (!androidBridge) {
+      invoke("mcp_detect_local")
+        .then((list) => {
+          if (Array.isArray(list)) mcpDetected = list;
+        })
+        .catch(() => {});
+    }
     refreshMcpSnapshot(true);
 
     updateDesktopUI();

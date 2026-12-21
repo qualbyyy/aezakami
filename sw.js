@@ -1,16 +1,16 @@
-const CACHE_NAME = "aezakami-chat-v70";
+const CACHE_NAME = "aezakami-chat-v71";
 const ASSETS = [
   "./",
   "./index.html",
-  "./theme-init.js?v=70",
-  "./style.css?v=70",
-  "./config.js?v=70",
-  "./markdown.js?v=70",
-  "./preview.js?v=70",
-  "./providers.js?v=70",
-  "./app.js?v=70",
-  "./favicon.svg?v=70",
-  "./manifest.webmanifest?v=70",
+  "./theme-init.js?v=71",
+  "./style.css?v=71",
+  "./config.js?v=71",
+  "./markdown.js?v=71",
+  "./preview.js?v=71",
+  "./providers.js?v=71",
+  "./app.js?v=71",
+  "./favicon.svg?v=71",
+  "./manifest.webmanifest?v=71",
 ];
 
 self.addEventListener("install", (event) => {

@@ -221,6 +221,12 @@
     quotaRingFill: $("quotaRingFill"),
     usagePopover: $("usagePopover"),
     downloadDesktopBtn: $("downloadDesktopBtn"),
+    agentDownloadModal: $("agentDownloadModal"),
+    closeAgentDownloadBtn: $("closeAgentDownloadBtn"),
+    agentDlLinux: $("agentDlLinux"),
+    agentDlWindows: $("agentDlWindows"),
+    agentDlAndroid: $("agentDlAndroid"),
+    agentDlVersion: $("agentDlVersion"),
     modelDot: $("modelDot"),
     modelPillText: $("modelPillText"),
     exportBtn: $("exportBtn"),
@@ -6146,8 +6152,46 @@
         toggleUsagePopover();
       });
     }
-    if (els.downloadDesktopBtn && window.__TAURI__) {
-      els.downloadDesktopBtn.hidden = true;
+    if (els.downloadDesktopBtn) {
+      if (window.__TAURI__ || window.__TAURI_INTERNALS__) {
+        els.downloadDesktopBtn.hidden = true;
+      } else if (els.agentDownloadModal) {
+        let dlMetaLoaded = false;
+        const hydrateAgentDownloads = async () => {
+          if (dlMetaLoaded) return;
+          dlMetaLoaded = true;
+          try {
+            const res = await fetch("https://api.github.com/repos/qualbyyy/aezakami/releases/latest", {
+              headers: { Accept: "application/vnd.github+json" },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data?.tag_name && els.agentDlVersion) {
+              els.agentDlVersion.textContent = `Актуальная версия: ${data.tag_name}`;
+            }
+            const assets = Array.isArray(data?.assets) ? data.assets : [];
+            const pickUrl = (pred) => assets.find((a) => pred(String(a?.name || "").toLowerCase()))?.browser_download_url;
+            const linuxUrl = pickUrl((n) => n.endsWith(".appimage")) || pickUrl((n) => n.endsWith(".deb"));
+            const winUrl = pickUrl((n) => n.endsWith(".exe")) || pickUrl((n) => n.endsWith(".msi"));
+            const androidUrl = pickUrl((n) => n.endsWith(".apk"));
+            if (linuxUrl && els.agentDlLinux) els.agentDlLinux.href = linuxUrl;
+            if (winUrl && els.agentDlWindows) els.agentDlWindows.href = winUrl;
+            if (androidUrl && els.agentDlAndroid) els.agentDlAndroid.href = androidUrl;
+          } catch {
+            // Keep default releases/latest links
+          }
+        };
+        els.downloadDesktopBtn.addEventListener("click", () => {
+          openModal(els.agentDownloadModal);
+          hydrateAgentDownloads();
+        });
+        if (els.closeAgentDownloadBtn) {
+          els.closeAgentDownloadBtn.addEventListener("click", () => closeModal(els.agentDownloadModal));
+        }
+        els.agentDownloadModal.addEventListener("click", (e) => {
+          if (e.target === els.agentDownloadModal) closeModal(els.agentDownloadModal);
+        });
+      }
     }
     document.addEventListener("click", (e) => {
       if (

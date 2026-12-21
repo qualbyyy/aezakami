@@ -1829,3 +1829,209 @@ details[open] > summary .agent-steps-chevron {
 .desktop-rules-status.is-err {
   color: var(--md-error);
 }
+
+/* ===== Cloud GitHub UI ===== */
+.desktop-gh-active-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--md-secondary-container) 65%, transparent);
+  margin: 6px 0;
+}
+
+.desktop-gh-active-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-secondary-container);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-gh-repo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+
+.desktop-gh-repo-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.desktop-gh-repo-item.active {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  border-color: transparent;
+}
+
+.desktop-gh-repo-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-gh-repo-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.desktop-gh-device-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--md-surface-container-high);
+  border: 1px solid var(--md-outline-variant);
+  font-size: 13px;
+}
+
+.desktop-gh-user-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  color: var(--md-primary);
+}
+
+/* ===== Android Safe-Area & Bottom Sheet ===== */
+body.is-android-app {
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+}
+
+body.is-android-app .top-bar {
+  padding-top: max(8px, var(--safe-top));
+}
+
+body.is-android-app .sidebar {
+  padding-top: max(8px, var(--safe-top));
+  padding-bottom: max(8px, var(--safe-bottom));
+}
+
+body.is-android-app .composer-wrap {
+  padding-bottom: max(10px, var(--safe-bottom), var(--android-ime-bottom, 0px));
+}
+
+.android-sheet-overlay {
+  align-items: flex-end !important;
+  padding: 0 !important;
+}
+
+.android-folder-sheet {
+  width: 100% !important;
+  max-width: 560px !important;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: 24px 24px 0 0 !important;
+  padding: 10px 16px max(16px, var(--android-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+  margin: 0 auto;
+}
+
+.android-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--md-outline-variant);
+  margin: 0 auto 4px;
+}
+
+.android-perm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--md-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+}
+
+.android-perm-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.android-path-bar {
+  font-size: 11.5px;
+  font-family: var(--font-mono, monospace);
+  color: var(--md-on-surface-variant);
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--md-surface-container-low);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.android-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 120px;
+  max-height: 260px;
+}
+
+.android-dir-item {
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--md-surface-container-low);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.android-dir-item:active {
+  background: var(--md-secondary-container);
+}
+
+.android-newdir-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.android-newdir-row .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .agent-confirm-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .agent-confirm-card {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: max(18px, var(--android-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}
