@@ -312,14 +312,14 @@ jobs:
             echo "::error::Expected a signed release APK, got $APK_PATH"
             exit 1
           fi
-          cp -v "$APK_PATH" android-out/AEZAKAMI-AGENT-ANDROID-ARM64.apk
+          cp -v "$APK_PATH" android-out/Aezakami-agent-android-arm64.apk
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: aezakami-android-bundles
           if-no-files-found: error
-          path: android-out/AEZAKAMI-AGENT-ANDROID-ARM64.apk
+          path: android-out/Aezakami-agent-android-arm64.apk
 
   publish-release:
     needs: [build-linux, build-windows, build-android]
@@ -342,7 +342,7 @@ jobs:
             base="$(basename "$f")"
             case "$base" in
               *.apk)
-                dest="AEZAKAMI-AGENT-ANDROID-ARM64.apk"
+                dest="Aezakami-agent-android-arm64.apk"
                 ;;
               aezakami_*|aezakami-*|AezakamiAI\ Agent_*|AezakamiAI\ Agent-*)
                 dest="$(printf '%s' "$base" | sed -E 's/^(aezakami|AezakamiAI Agent)([_-])/AezakamiAgent\2/')"
