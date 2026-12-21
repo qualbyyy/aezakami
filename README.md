@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="og-image.png" alt="αezαkαmi: веб-чат и приложения для работы со своими API-ключами" width="100%">
+<img src="assets/icon-512.png" alt="αezαkαmi: веб-чат и приложения для работы со своими API-ключами" width="100%">
 
 <br>
 
