@@ -394,7 +394,7 @@
     const msg = String(err?.message || "");
     return (
       err instanceof TypeError ||
-      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
+      /networkerror|network error|failed to fetch|fetch failed|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
     );
   }
 
@@ -451,6 +451,9 @@
         data?.detail ||
         "";
       if (msg) {
+        if (/^\s*(fetch failed|bad gateway)\s*$/i.test(msg)) {
+          return "Временная ошибка прокси-сервера. Попробуй ещё раз через пару секунд.";
+        }
         return /\(HTTP \d+\)/.test(msg) ? msg : `${msg}`;
       }
     } catch {
@@ -1117,7 +1120,27 @@
       : "";
     const canUseYandex = Boolean(yandexProxy && isWorkersWeb);
 
-    const doYandex = async () => {
+    const isTransientRelayStatus = (res) =>
+      Boolean(res && (res.status === 502 || res.status === 503 || res.status === 504));
+
+    const delayAbortable = (ms) =>
+      new Promise((resolve, reject) => {
+        const sig = init?.signal;
+        if (sig?.aborted) return reject(sig.reason || new DOMException("Aborted", "AbortError"));
+        const t = setTimeout(resolve, ms);
+        if (sig) {
+          sig.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(t);
+              reject(sig.reason || new DOMException("Aborted", "AbortError"));
+            },
+            { once: true }
+          );
+        }
+      });
+
+    const doYandexOnce = async () => {
       const yInit = { ...init };
       if (typeof transformBodyForYandex === "function" && yInit.body) {
         yInit.body = transformBodyForYandex(yInit.body);
@@ -1128,6 +1151,21 @@
         headers: buildRelayWebHeaders(yandexProxy, targetUrl, headers),
       });
       return { res, viaYandex: true };
+    };
+
+    const doYandex = async () => {
+      try {
+        const out = await doYandexOnce();
+        if (isTransientRelayStatus(out.res)) {
+          await delayAbortable(550);
+          return await doYandexOnce();
+        }
+        return out;
+      } catch (err) {
+        if (err?.name === "AbortError" || !isNetworkLikeError(err)) throw err;
+        await delayAbortable(550);
+        return await doYandexOnce();
+      }
     };
 
     // Priority 1: explicit opt-in custom proxy for built-in model (with Yandex fallback on failure)
@@ -1149,11 +1187,27 @@
       }
     }
 
+    const doDirect = desktopFetch || fetch;
     if (canUseYandex && preferYandexForWeb) {
-      return doYandex();
+      try {
+        const out = await doYandexOnce();
+        if (!isTransientRelayStatus(out.res)) {
+          return out;
+        }
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+      }
+      preferYandexForWeb = false;
+      try {
+        const res = await doDirect(targetUrl, { ...init, headers });
+        return { res, viaYandex: false };
+      } catch (err) {
+        if (err?.name === "AbortError" || !isNetworkLikeError(err)) throw err;
+        await delayAbortable(550);
+        return await doYandexOnce();
+      }
     }
 
-    const doDirect = desktopFetch || fetch;
     try {
       const res = await doDirect(targetUrl, {
         ...init,

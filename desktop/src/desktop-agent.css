@@ -1112,27 +1112,45 @@ details[open] > summary .agent-steps-chevron {
 }
 
 .desktop-settings-mini-btn {
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: none;
   border-radius: var(--shape-pill);
-  background: transparent;
-  color: var(--md-on-surface-variant);
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
-  padding: 4px 10px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 120ms var(--ease-standard), color 120ms var(--ease-standard);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    border-radius 200ms var(--spring-spatial),
+    transform 160ms var(--spring-spatial);
 }
 
 .desktop-settings-mini-btn:hover {
-  background: var(--md-surface-container-highest);
-  color: var(--md-on-surface);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.desktop-settings-mini-btn:active {
+  border-radius: var(--shape-sm);
+  transform: scale(0.95);
 }
 
 .desktop-settings-mini-btn.primary {
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
-  border-color: transparent;
 }
 
 .desktop-settings-mini-btn.primary:hover {
@@ -1142,7 +1160,6 @@ details[open] > summary .agent-steps-chevron {
 .desktop-settings-mini-btn.danger:hover {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
-  border-color: transparent;
 }
 
 .desktop-settings-empty {
@@ -1276,46 +1293,68 @@ details[open] > summary .agent-steps-chevron {
   flex-shrink: 0;
 }
 
-/* Quick workspace buttons in Agent settings */
+/* Quick workspace buttons in Agent settings (M3 Expressive Tonal Filter Chips) */
 .desktop-quick-ws-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .desktop-quick-ws-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
+  height: 36px;
+  padding: 0 15px;
   border-radius: var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
-  background: var(--md-surface-container);
+  border: none;
+  background: var(--md-surface-container-highest);
   color: var(--md-on-surface);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: background-color 120ms var(--ease-standard), border-color 120ms var(--ease-standard);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    border-radius 200ms var(--spring-spatial),
+    transform 160ms var(--spring-spatial);
 }
 
 .desktop-quick-ws-btn:hover {
-  background: var(--md-surface-container-high);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.desktop-quick-ws-btn:active {
+  border-radius: var(--shape-sm);
+  transform: scale(0.95);
 }
 
 .desktop-quick-ws-btn.active {
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
-  border-color: color-mix(in srgb, var(--md-primary) 45%, transparent);
 }
 
 /* MCP servers management inside Agent settings */
+.desktop-settings-group-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .desktop-mcp-actions-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .desktop-mcp-detected {
@@ -1441,31 +1480,50 @@ details[open] > summary .agent-steps-chevron {
 .desktop-mcp-card-btns {
   display: flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .desktop-mcp-mini-btn {
-  height: 26px;
-  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
   border-radius: var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
-  background: transparent;
-  color: var(--md-on-surface-variant);
+  border: none;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    border-radius 200ms var(--spring-spatial),
+    transform 160ms var(--spring-spatial);
 }
 
 .desktop-mcp-mini-btn:hover {
-  background: var(--md-surface-container-high);
-  color: var(--md-on-surface);
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.desktop-mcp-mini-btn:active {
+  border-radius: var(--shape-sm);
+  transform: scale(0.95);
 }
 
 .desktop-mcp-mini-btn.is-danger:hover {
   background: var(--md-error-container);
   color: var(--md-on-error-container);
-  border-color: transparent;
 }
 
 .desktop-mcp-editor {
@@ -1915,22 +1973,95 @@ details[open] > summary .agent-steps-chevron {
 }
 
 /* ===== Android Safe-Area & Bottom Sheet ===== */
+.desktop-rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.desktop-rules-card .desktop-rules-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.android-sheet-foot {
+  padding-top: 4px;
+}
+
 body.is-android-app {
   --safe-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--android-inset-left, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--android-inset-right, 0px));
 }
 
 body.is-android-app .top-bar {
-  padding-top: max(8px, var(--safe-top));
+  padding-top: max(10px, var(--safe-top));
+  padding-left: max(10px, var(--safe-left));
+  padding-right: max(10px, var(--safe-right));
 }
 
 body.is-android-app .sidebar {
-  padding-top: max(8px, var(--safe-top));
-  padding-bottom: max(8px, var(--safe-bottom));
+  padding-top: max(12px, var(--safe-top));
+  padding-bottom: max(12px, var(--safe-bottom));
+  padding-left: max(10px, var(--safe-left));
 }
 
 body.is-android-app .composer-wrap {
-  padding-bottom: max(10px, var(--safe-bottom), var(--android-ime-bottom, 0px));
+  padding-bottom: max(10px, var(--safe-bottom));
+  padding-left: max(10px, var(--safe-left));
+  padding-right: max(10px, var(--safe-right));
+}
+
+body.is-android-app.has-android-ime .composer-wrap {
+  padding-bottom: 8px;
+}
+
+body.is-android-app.has-android-ime .chat-stage.is-empty {
+  justify-content: flex-end;
+  padding-bottom: 10px;
+}
+
+body.is-android-app.has-android-ime .chat-stage.is-empty .messages-scroll {
+  padding-bottom: 12px;
+}
+
+body.is-android-app.has-android-ime .chat-stage.is-empty .composer-wrap {
+  padding-bottom: 0;
+}
+
+body.is-android-app.has-android-ime .empty-hero {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+body.is-android-app.has-android-ime .hero-emblem {
+  width: 44px;
+  height: 44px;
+}
+
+body.is-android-app.has-android-ime .hero-title {
+  font-size: 20px;
+}
+
+body.is-android-app.has-android-ime .scroll-bottom-btn {
+  bottom: calc(var(--composer-h, 110px) + 10px);
+}
+
+body.is-android-app .modal-card,
+body.is-android-app .modal-card-wide {
+  max-height: min(90dvh, calc(100dvh - var(--safe-top, 0px) - 12px));
+}
+
+body.is-android-app .modal-inner {
+  padding-bottom: max(18px, var(--safe-bottom));
+}
+
+body.is-android-app .desktop-agent-header-badge {
+  height: 30px;
+  max-width: min(220px, 48vw);
 }
 
 .android-sheet-overlay {
@@ -1941,12 +2072,12 @@ body.is-android-app .composer-wrap {
 .android-folder-sheet {
   width: 100% !important;
   max-width: 560px !important;
-  max-height: 82vh;
+  max-height: min(84dvh, calc(100dvh - var(--safe-top, 0px) - 18px));
   display: flex;
   flex-direction: column;
   gap: 10px;
   border-radius: 24px 24px 0 0 !important;
-  padding: 10px 16px max(16px, var(--android-inset-bottom, env(safe-area-inset-bottom, 0px))) !important;
+  padding: 10px max(16px, var(--safe-right, 0px)) max(16px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) max(16px, var(--safe-left, 0px)) !important;
   margin: 0 auto;
 }
 
@@ -1958,18 +2089,51 @@ body.is-android-app .composer-wrap {
   margin: 0 auto 4px;
 }
 
+.android-newdir-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.android-newdir-row .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  border-radius: var(--shape-pill);
+  padding: 0 16px;
+}
+
+.android-newdir-btn {
+  height: 44px !important;
+  padding: 0 16px !important;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.android-sheet-foot .save-btn {
+  min-height: 46px;
+  font-size: 14.5px;
+}
+
 .android-perm-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 11px 12px;
-  border-radius: 14px;
-  background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  gap: 10px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--md-surface-container-highest);
+  border: none;
+}
+
+.android-perm-card .save-btn,
+.android-perm-card .btn-secondary {
+  min-height: 40px;
+  padding: 0 18px;
+  font-size: 13px;
 }
 
 .android-perm-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--md-on-surface);
 }
@@ -1978,8 +2142,8 @@ body.is-android-app .composer-wrap {
   font-size: 11.5px;
   font-family: var(--font-mono, monospace);
   color: var(--md-on-surface-variant);
-  padding: 6px 10px;
-  border-radius: 9px;
+  padding: 7px 11px;
+  border-radius: 10px;
   background: var(--md-surface-container-low);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1993,12 +2157,13 @@ body.is-android-app .composer-wrap {
   overflow-y: auto;
   min-height: 120px;
   max-height: 260px;
+  -webkit-overflow-scrolling: touch;
 }
 
 .android-dir-item {
   width: 100%;
-  padding: 11px 12px;
-  border-radius: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
   border: 0;
   background: var(--md-surface-container-low);
   color: var(--md-on-surface);
@@ -2006,32 +2171,137 @@ body.is-android-app .composer-wrap {
   font-size: 13.5px;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms var(--ease-standard), transform 140ms var(--spring-spatial);
 }
 
 .android-dir-item:active {
   background: var(--md-secondary-container);
+  transform: scale(0.985);
 }
 
-.android-newdir-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.android-newdir-row .text-input {
-  flex: 1 1 auto;
-  min-width: 0;
+@media (max-width: 780px) {
+  .android-newdir-row .text-input,
+  .desktop-rules-textarea,
+  .desktop-settings-editor .text-input,
+  .desktop-mcp-editor .text-input,
+  .desktop-skill-input,
+  .desktop-skill-textarea {
+    font-size: 16px;
+  }
 }
 
 @media (max-width: 640px) {
+  .desktop-folder-chip,
+  .desktop-mcp-chip,
+  .desktop-mode-seg,
+  .desktop-trust-btn,
+  .desktop-skills-btn {
+    flex: 0 0 auto !important;
+    flex-shrink: 0 !important;
+    white-space: nowrap;
+  }
+
+  .desktop-folder-chip {
+    height: 30px;
+    max-width: 190px;
+    padding: 0 4px 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  .desktop-folder-chip-btn {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .desktop-folder-chip-btn svg {
+    flex-shrink: 0;
+  }
+
+  .desktop-folder-chip-clear {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+  }
+
+  .desktop-mode-seg {
+    height: 30px;
+    padding: 2px;
+    box-sizing: border-box;
+  }
+
+  .desktop-mode-btn {
+    height: 24px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .desktop-trust-btn,
+  .desktop-skills-btn,
+  .desktop-mcp-chip {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .desktop-trust-popover,
+  .desktop-skills-popover {
+    left: max(10px, var(--safe-left, 0px)) !important;
+    right: max(10px, var(--safe-right, 0px)) !important;
+    top: auto !important;
+    bottom: max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px))) !important;
+    width: auto !important;
+    max-width: none !important;
+    z-index: 90 !important;
+  }
+
+  .agent-confirm-dock {
+    padding: 11px 12px;
+  }
+
+  .agent-confirm-dock .agent-confirm-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .agent-confirm-dock .agent-confirm-hint {
+    width: 100%;
+  }
+
+  .agent-confirm-dock .agent-confirm-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .agent-file-chip {
+    max-width: 100%;
+  }
+
+  .desktop-settings-skill-card,
+  .desktop-gh-active-card {
+    flex-wrap: wrap;
+  }
+
   .agent-confirm-overlay {
     align-items: flex-end;
     padding: 0;
   }
+
   .agent-confirm-card {
     width: 100%;
     max-width: 100%;
+    max-height: min(88dvh, calc(100dvh - var(--safe-top, 0px) - 12px));
     border-radius: 24px 24px 0 0;
-    padding-bottom: max(18px, var(--android-inset-bottom, env(safe-area-inset-bottom, 0px)));
+    padding-bottom: max(18px, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+
+  .desktop-rules-card {
+    width: 100%;
+    max-width: 100%;
   }
 }

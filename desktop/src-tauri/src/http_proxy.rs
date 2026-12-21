@@ -10,8 +10,10 @@ use tokio::sync::oneshot;
 
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-const CONNECT_TIMEOUT_SECS: u64 = 15;
+const CONNECT_TIMEOUT_SECS: u64 = 12;
 const REQUEST_TIMEOUT_SECS: u64 = 120;
+const TCP_KEEPALIVE_SECS: u64 = 30;
+const POOL_IDLE_TIMEOUT_SECS: u64 = 90;
 
 const ALLOWED_PATHS: &[&str] = &[
     "/models",
@@ -53,6 +55,7 @@ const ALLOWED_HEADERS: &[&str] = &[
 #[derive(Default)]
 pub struct HttpProxyState {
     aborts: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    client: Mutex<Option<Client>>,
 }
 
 #[derive(Deserialize)]
@@ -196,9 +199,33 @@ fn build_client() -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .read_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .tcp_keepalive(Duration::from_secs(TCP_KEEPALIVE_SECS))
+        .pool_idle_timeout(Duration::from_secs(POOL_IDLE_TIMEOUT_SECS))
         .redirect(redirect_policy)
         .build()
         .map_err(|e| format!("Не удалось инициализировать встроенный HTTP-клиент: {e}"))
+}
+
+fn get_or_build_client(state: &HttpProxyState) -> Result<Client, String> {
+    {
+        let guard = state
+            .client
+            .lock()
+            .map_err(|_| "Не удалось получить состояние HTTP-клиента".to_string())?;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+    }
+    let created = build_client()?;
+    if let Ok(mut guard) = state.client.lock() {
+        if guard.is_none() {
+            *guard = Some(created.clone());
+        }
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+    }
+    Ok(created)
 }
 
 #[tauri::command]
@@ -291,7 +318,7 @@ pub async fn http_proxy_stream(
         guard.insert(req_id.clone(), cancel_tx);
     }
 
-    let client = match build_client() {
+    let client = match get_or_build_client(&state) {
         Ok(c) => c,
         Err(e) => {
             if let Ok(mut g) = state.aborts.lock() {

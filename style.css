@@ -7,6 +7,10 @@
 
 :root {
   color-scheme: light dark;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   /* M3 Tonal Surface Ladder — синхронизировано с AezakamiAI Warm Paper Light */
   --md-surface: #F7F6F3;
   --md-surface-container-lowest: #FFFFFF;
@@ -2613,15 +2617,24 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 .save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
   background: var(--md-primary);
   color: var(--md-on-primary);
   border: none;
   border-radius: var(--shape-pill);
-  padding: 11px 22px;
+  padding: 0 20px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background-color 140ms var(--ease-standard),
     border-radius 220ms var(--spring-spatial),
@@ -2703,15 +2716,20 @@ input[type="search"]::-webkit-search-results-decoration {
   color: var(--md-on-secondary-container);
   border: none;
   border-radius: var(--shape-pill);
-  padding: 11px 18px;
+  min-height: 40px;
+  padding: 0 18px;
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 7px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background-color 140ms var(--ease-standard),
     border-radius 220ms var(--spring-spatial),
@@ -3606,7 +3624,15 @@ input[type="search"]::-webkit-search-results-decoration {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
+  min-height: 44px;
+  white-space: nowrap;
+  flex-wrap: nowrap;
+  flex: 1 1 100%;
+}
+
+.tariff-stars-btn > span {
+  white-space: nowrap;
 }
 
 .tg-star-icon {
@@ -5073,17 +5099,24 @@ button.badge:active {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .tariff-request-btn,
 .tariff-contact-btn {
-  flex: 1 1 160px;
+  flex: 1 1 140px;
+  min-height: 42px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
+  white-space: nowrap;
   text-decoration: none;
+}
+
+.tariff-request-btn.tariff-stars-btn {
+  flex: 1 1 100%;
+  min-height: 44px;
 }
 
 .model-popover-section {
@@ -5189,15 +5222,23 @@ button.badge {
 @media (max-width: 780px) {
   html,
   body,
-  .app-shell {
+  .app-shell,
+  .chat-pane {
     height: 100dvh;
+    overflow-x: hidden;
     overscroll-behavior: none;
+  }
+
+  .messages-scroll {
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
   }
 
   .sidebar {
     width: min(84vw, 300px);
-    padding-top: max(12px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    padding-top: max(12px, var(--safe-top));
+    padding-bottom: max(12px, var(--safe-bottom));
+    padding-left: max(10px, var(--safe-left));
   }
 
   /* Предотвращаем авто-зум iOS Safari при фокусе в поля ввода */
@@ -5225,7 +5266,7 @@ button.badge {
 
 @media (max-width: 640px) {
   .top-bar {
-    padding: max(8px, env(safe-area-inset-top)) 10px 6px;
+    padding: max(10px, var(--safe-top)) max(10px, var(--safe-right)) 6px max(10px, var(--safe-left));
     gap: 6px;
   }
 
@@ -5263,7 +5304,7 @@ button.badge {
   }
 
   .composer-wrap {
-    padding: 6px 10px max(10px, env(safe-area-inset-bottom));
+    padding: 6px max(10px, var(--safe-right)) max(10px, var(--safe-bottom)) max(10px, var(--safe-left));
   }
 
   .composer-card {
@@ -5324,10 +5365,10 @@ button.badge {
   .persona-popover,
   .usage-popover {
     position: fixed !important;
-    left: 10px !important;
-    right: 10px !important;
+    left: max(10px, var(--safe-left)) !important;
+    right: max(10px, var(--safe-right)) !important;
     top: auto !important;
-    bottom: max(12px, env(safe-area-inset-bottom)) !important;
+    bottom: max(12px, var(--safe-bottom)) !important;
     width: auto !important;
     max-width: none !important;
     max-height: min(68dvh, 440px);
@@ -5345,19 +5386,34 @@ button.badge {
   .modal-card-wide {
     width: 100%;
     max-width: 100%;
-    max-height: 90dvh;
+    max-height: min(90dvh, calc(100dvh - var(--safe-top) - 12px));
     border-radius: var(--shape-xl) var(--shape-xl) 0 0;
   }
 
   .modal-inner {
-    padding: 18px 16px max(18px, env(safe-area-inset-bottom));
+    padding: 18px 16px max(18px, var(--safe-bottom));
   }
 
   .modal-title {
     font-size: 19px;
   }
 
+  .m3-segmented-tabs {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  .m3-segmented-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
   .m3-seg-tab {
+    flex: 1 0 auto;
+    padding: 0 11px;
+    white-space: nowrap;
     height: 38px;
     font-size: 12.5px;
   }
@@ -5382,12 +5438,15 @@ button.badge {
 
   .tariff-cta-row {
     flex-direction: column;
+    gap: 8px;
   }
 
   .tariff-request-btn,
   .tariff-contact-btn {
     flex: 1 1 auto;
     width: 100%;
+    min-height: 44px;
+    padding: 0 18px;
   }
 
   .queue-item {
@@ -7288,43 +7347,95 @@ input[type="number"] {
 
   .composer-meta-row {
     padding: 0 4px;
-    margin-top: 6px;
-    gap: 4px;
-    min-height: 24px;
+    margin-top: 7px;
+    gap: 6px;
+    min-height: 28px;
   }
 
   .composer-active-chips {
-    gap: 4px;
+    gap: 5px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .composer-active-chips::-webkit-scrollbar {
+    display: none;
   }
 
   .composer-meta-chip {
-    height: 24px;
-    padding: 0 8px;
-    gap: 4px;
-    font-size: 11px;
-    max-width: 118px;
+    height: 28px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 11.5px;
+    max-width: 160px;
+    flex: 0 0 auto;
   }
 
   .composer-meta-right {
-    gap: 2px;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .quota-ring-btn {
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
   }
 
   .composer-meta-model {
-    height: 24px;
-    padding: 0 6px;
-    max-width: 132px;
-    font-size: 11.5px;
+    height: 28px;
+    padding: 0 9px;
+    max-width: 152px;
+    font-size: 12px;
   }
 
   .composer-meta-mode {
-    height: 24px;
-    padding: 0 6px;
-    font-size: 11.5px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .composer-meta-row.is-agent-mode,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 0 2px;
+  }
+
+  .composer-meta-row.is-agent-mode .composer-active-chips,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-active-chips {
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 1px 2px 2px;
+    gap: 6px;
+  }
+
+  .composer-meta-row.is-agent-mode .composer-active-chips > *,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-active-chips > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .composer-meta-row.is-agent-mode .composer-meta-right,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-right {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    padding: 0 2px;
+    gap: 6px;
+  }
+
+  .composer-meta-row.is-agent-mode .composer-meta-model,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-model {
+    max-width: calc(100% - 104px);
+  }
+
+  .composer-meta-row.is-agent-mode .composer-meta-mode,
+  .composer-wrap:has(.composer-card.is-agent-mode) .composer-meta-mode {
+    margin-left: auto;
   }
 }
 

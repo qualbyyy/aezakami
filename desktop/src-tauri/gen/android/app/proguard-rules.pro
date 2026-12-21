@@ -1,4 +1,4 @@
-# ProGuard / R8 rules for AezakamiAI Agent
+# ProGuard / R8 rules for aezakami
 -keep class ru.qualby.aezakamiai.AndroidAgentBridge { *; }
 -keepclassmembers class ru.qualby.aezakamiai.AndroidAgentBridge {
     @android.webkit.JavascriptInterface <methods>;

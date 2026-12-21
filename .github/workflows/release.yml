@@ -338,7 +338,21 @@ jobs:
       - name: Flatten release files
         run: |
           mkdir -p release-files
-          find release-artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' -o -name '*.apk' \) -exec cp -v {} release-files/ \;
+          while IFS= read -r -d '' f; do
+            base="$(basename "$f")"
+            case "$base" in
+              *.apk)
+                dest="aezakami-agent-android-arm64.apk"
+                ;;
+              aezakami_*|aezakami-*|AezakamiAI\ Agent_*|AezakamiAI\ Agent-*)
+                dest="$(printf '%s' "$base" | sed -E 's/^(aezakami|AezakamiAI Agent)([_-])/AezakamiAgent\2/')"
+                ;;
+              *)
+                dest="$base"
+                ;;
+            esac
+            cp -v "$f" "release-files/$dest"
+          done < <(find release-artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' -o -name '*.apk' \) -print0)
           ls -la release-files
 
       - name: Publish GitHub Release artifacts

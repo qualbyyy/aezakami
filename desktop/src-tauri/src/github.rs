@@ -11,7 +11,7 @@ const GITHUB_API_BASE: &str = "https://api.github.com";
 const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const GITHUB_DEVICE_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const GITHUB_API_VERSION: &str = "2022-11-28";
-const GITHUB_USER_AGENT: &str = concat!("AezakamiAI-Agent/", env!("CARGO_PKG_VERSION"));
+const GITHUB_USER_AGENT: &str = concat!("aezakami/", env!("CARGO_PKG_VERSION"));
 const GITHUB_TIMEOUT_SECS: u64 = 25;
 const MAX_FILE_READ_CHARS: usize = 120_000;
 

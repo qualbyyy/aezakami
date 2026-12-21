@@ -13,21 +13,31 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 class MainActivity : TauriActivity() {
   private var attachedWebView: WebView? = null
+  @Volatile private var lastTopDp: Float = 0f
+  @Volatile private var lastBottomDp: Float = 0f
+  @Volatile private var lastLeftDp: Float = 0f
+  @Volatile private var lastRightDp: Float = 0f
+  @Volatile private var lastImeDp: Float = 0f
+
   private val stopReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AgentForegroundService.ACTION_STOP_REQUESTED) {
@@ -44,12 +54,49 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    syncSystemBarsAppearance(isSystemNightMode())
+
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val wv = attachedWebView
+        if (wv == null) {
+          isEnabled = false
+          onBackPressedDispatcher.onBackPressed()
+          isEnabled = true
+          return
+        }
+        wv.evaluateJavascript(
+          "try{window.__AEZAKAMI_ANDROID_BACK__?Boolean(window.__AEZAKAMI_ANDROID_BACK__()):false}catch(_){false}"
+        ) { result ->
+          if (result != "true") {
+            moveTaskToBack(true)
+          }
+        }
+      }
+    })
+
     val filter = IntentFilter(AgentForegroundService.ACTION_STOP_REQUESTED)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
     } else {
       @Suppress("DEPRECATION")
       registerReceiver(stopReceiver, filter)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    attachedWebView?.let { wv ->
+      ViewCompat.requestApplyInsets(wv)
+      pushInsetsToWebView(wv)
+    }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    syncSystemBarsAppearance((newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+    attachedWebView?.let { wv ->
+      ViewCompat.requestApplyInsets(wv)
     }
   }
 
@@ -61,10 +108,47 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private fun isSystemNightMode(): Boolean {
+    return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+  }
+
+  fun syncSystemBarsAppearance(isDark: Boolean) {
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.isAppearanceLightStatusBars = !isDark
+    controller.isAppearanceLightNavigationBars = !isDark
+  }
+
+  fun getInsetsJson(): String {
+    return JSONObject()
+      .put("top", lastTopDp.toDouble())
+      .put("bottom", lastBottomDp.toDouble())
+      .put("left", lastLeftDp.toDouble())
+      .put("right", lastRightDp.toDouble())
+      .put("ime", lastImeDp.toDouble())
+      .toString()
+  }
+
+  private fun pushInsetsToWebView(webView: WebView) {
+    val js =
+      "try{" +
+      "var r=document.documentElement.style;" +
+      "r.setProperty('--android-inset-top','${lastTopDp}px');" +
+      "r.setProperty('--android-inset-bottom','${lastBottomDp}px');" +
+      "r.setProperty('--android-inset-left','${lastLeftDp}px');" +
+      "r.setProperty('--android-inset-right','${lastRightDp}px');" +
+      "r.setProperty('--android-ime-bottom','${lastImeDp}px');" +
+      "if(document.body){document.body.classList.add('is-android-app');document.body.classList.toggle('has-android-ime',${lastImeDp}>1);}" +
+      "if(window.__AEZAKAMI_ANDROID_INSETS_CHANGED__)window.__AEZAKAMI_ANDROID_INSETS_CHANGED__(${getInsetsJson()});" +
+      "}catch(_){}"
+    webView.post { webView.evaluateJavascript(js, null) }
+  }
+
   @SuppressLint("SetJavaScriptEnabled")
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     attachedWebView = webView
+    webView.isHorizontalScrollBarEnabled = false
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.addJavascriptInterface(AndroidAgentBridge(this), "AndroidAgentBridge")
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
@@ -73,16 +157,23 @@ class MainActivity : TauriActivity() {
         WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
       )
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-      val topDp = (sysBars.top / density)
-      val bottomDp = (sysBars.bottom / density)
-      val imeDp = (ime.bottom / density)
-      val js =
-        "document.documentElement.style.setProperty('--android-inset-top','${topDp}px');" +
-        "document.documentElement.style.setProperty('--android-inset-bottom','${bottomDp}px');" +
-        "document.documentElement.style.setProperty('--android-ime-bottom','${imeDp}px');"
-      webView.post { webView.evaluateJavascript(js, null) }
+      val imeBottomPx = ime.bottom
+      lastTopDp = sysBars.top / density
+      lastBottomDp = sysBars.bottom / density
+      lastLeftDp = sysBars.left / density
+      lastRightDp = sysBars.right / density
+      lastImeDp = imeBottomPx / density
+      webView.post {
+        val lp = webView.layoutParams as? ViewGroup.MarginLayoutParams
+        if (lp != null && lp.bottomMargin != imeBottomPx) {
+          lp.bottomMargin = imeBottomPx
+          webView.layoutParams = lp
+        }
+        pushInsetsToWebView(webView)
+      }
       insets
     }
+    ViewCompat.requestApplyInsets(webView)
   }
 
   fun ensureNotificationPermission() {
@@ -291,5 +382,15 @@ class AndroidAgentBridge(private val activity: MainActivity) {
   fun getSystemTheme(): String {
     val night = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     return if (night == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+  }
+
+  @JavascriptInterface
+  fun getWindowInsets(): String = activity.getInsetsJson()
+
+  @JavascriptInterface
+  fun setSystemBarsTheme(isDark: Boolean) {
+    activity.runOnUiThread {
+      activity.syncSystemBarsAppearance(isDark)
+    }
   }
 }

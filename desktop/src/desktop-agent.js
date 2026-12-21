@@ -25,7 +25,49 @@
       ? window.AndroidAgentBridge
       : null;
   let activeAgentAbortController = null;
+  function applyAndroidInsetsObj(data) {
+    if (!data || typeof data !== "object" || typeof document === "undefined") return;
+    const root = document.documentElement?.style;
+    if (!root) return;
+    const top = Number(data.top) || 0;
+    const bottom = Number(data.bottom) || 0;
+    const left = Number(data.left) || 0;
+    const right = Number(data.right) || 0;
+    const ime = Number(data.ime) || 0;
+    root.setProperty("--android-inset-top", `${top}px`);
+    root.setProperty("--android-inset-bottom", `${bottom}px`);
+    root.setProperty("--android-inset-left", `${left}px`);
+    root.setProperty("--android-inset-right", `${right}px`);
+    root.setProperty("--android-ime-bottom", `${ime}px`);
+    if (document.body) {
+      document.body.classList.add("is-android-app");
+      document.body.classList.toggle("has-android-ime", ime > 1);
+    }
+  }
+  function syncAndroidInsets() {
+    if (!androidBridge) return;
+    try {
+      const raw = androidBridge.getWindowInsets?.();
+      if (raw) applyAndroidInsetsObj(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }
+  function syncAndroidSystemBarsTheme() {
+    if (!androidBridge || typeof androidBridge.setSystemBarsTheme !== "function") return;
+    try {
+      const explicit = document.documentElement?.dataset?.theme;
+      const isDark =
+        explicit === "dark" ||
+        (explicit !== "light" &&
+          Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
+      androidBridge.setSystemBarsTheme(isDark);
+    } catch {
+      // ignore
+    }
+  }
   if (typeof window !== "undefined") {
+    window.__AEZAKAMI_ANDROID_INSETS_CHANGED__ = applyAndroidInsetsObj;
     window.__AEZAKAMI_ANDROID_STOP_AGENT__ = () => {
       try {
         activeAgentAbortController?.abort();
@@ -38,9 +80,63 @@
         // ignore
       }
     };
+    window.__AEZAKAMI_ANDROID_BACK__ = () => {
+      const androidSheet = document.querySelector(".android-sheet-overlay");
+      if (androidSheet) {
+        androidSheet.remove();
+        return true;
+      }
+      const confirmOverlay = document.querySelector(".agent-confirm-overlay");
+      if (confirmOverlay) {
+        const deny = confirmOverlay.querySelector(".btn-secondary");
+        if (deny) deny.click();
+        else confirmOverlay.remove();
+        return true;
+      }
+      if (trustPopover && !trustPopover.hidden) {
+        trustPopover.hidden = true;
+        return true;
+      }
+      if (skillsPopover && !skillsPopover.hidden) {
+        skillsPopover.hidden = true;
+        return true;
+      }
+      const openPopovers = ["modelPopover", "personaPopover", "reasoningPopover", "usagePopover"];
+      for (const id of openPopovers) {
+        const el = document.getElementById(id);
+        if (el && !el.hidden) {
+          el.hidden = true;
+          return true;
+        }
+      }
+      const openModal = document.querySelector(".modal-overlay.open, .modal-overlay[aria-hidden='false']");
+      if (openModal) {
+        const closeBtn = openModal.querySelector(".close-modal-btn");
+        if (closeBtn) closeBtn.click();
+        return true;
+      }
+      const shell = document.getElementById("appShell");
+      if (shell && shell.classList.contains("sidebar-open")) {
+        shell.classList.remove("sidebar-open");
+        return true;
+      }
+      return false;
+    };
   }
-  if (androidBridge && typeof document !== "undefined" && document.body) {
-    document.body.classList.add("is-android-app");
+  if (androidBridge && typeof document !== "undefined") {
+    if (document.body) document.body.classList.add("is-android-app");
+    syncAndroidInsets();
+    syncAndroidSystemBarsTheme();
+    window.addEventListener("load", syncAndroidInsets);
+    window.addEventListener("resize", syncAndroidInsets);
+    window.visualViewport?.addEventListener?.("resize", syncAndroidInsets);
+    try {
+      const themeObs = new MutationObserver(() => syncAndroidSystemBarsTheme());
+      themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", syncAndroidSystemBarsTheme);
+    } catch {
+      // ignore
+    }
   }
   function isAndroidPlatform() {
     return Boolean(androidBridge) || agentCapabilities?.platform === "android";
@@ -3363,7 +3459,7 @@
     const msg = String(err?.message || "");
     return (
       err instanceof TypeError ||
-      /networkerror|network error|failed to fetch|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
+      /networkerror|network error|failed to fetch|fetch failed|load failed|err_network|connection reset|aborted unexpectedly|ошибка соединения|не ответил вовремя|таймаут|timed out|dns error|connection refused|unexpected eof|broken pipe/i.test(msg)
     );
   }
 
@@ -3445,7 +3541,24 @@
     if (!useProxy) {
       const isWorkersWeb = /^https:\/\/nethers-gemini\.qualbyy\.workers\.dev\/web\//i.test(targetUrl);
       const canUseYandex = Boolean(yandexProxyUrl && isWorkersWeb);
-      const doYandexWeb = () => {
+      const isTransientRelayStatus = (res) =>
+        Boolean(res && (res.status === 502 || res.status === 503 || res.status === 504));
+      const delayAbortable = (ms) =>
+        new Promise((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason || new DOMException("Aborted", "AbortError"));
+          const t = setTimeout(resolve, ms);
+          if (signal) {
+            signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(t);
+                reject(signal.reason || new DOMException("Aborted", "AbortError"));
+              },
+              { once: true }
+            );
+          }
+        });
+      const doYandexWebOnce = () => {
         const yReq = buildAgentRequest(
           targetUrl,
           { ...settings, proxyUrl: yandexProxyUrl },
@@ -3454,6 +3567,20 @@
         );
         const yInit = { ...init, body: JSON.stringify({ ...body, stream: false }) };
         return (desktopFetch || fetch)(yReq.url, { ...yInit, headers: yReq.headers });
+      };
+      const doYandexWeb = async () => {
+        try {
+          const res = await doYandexWebOnce();
+          if (isTransientRelayStatus(res)) {
+            await delayAbortable(550);
+            return await doYandexWebOnce();
+          }
+          return res;
+        } catch (err) {
+          if (err?.name === "AbortError" || !isAgentNetworkError(err)) throw err;
+          await delayAbortable(550);
+          return await doYandexWebOnce();
+        }
       };
 
       if (useCustomProxyForBuiltin && isWorkersWeb) {
@@ -3479,7 +3606,23 @@
       }
 
       if (canUseYandex && preferYandexForAgentWeb) {
-        return await doYandexWeb();
+        try {
+          const yRes = await doYandexWebOnce();
+          if (!isTransientRelayStatus(yRes)) return yRes;
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+        }
+        preferYandexForAgentWeb = false;
+        try {
+          return await (desktopFetch || fetch)(targetUrl, { ...init, headers });
+        } catch (err) {
+          if (err?.name === "AbortError") throw err;
+          if (isAgentNetworkError(err)) {
+            await delayAbortable(550);
+            return await doYandexWebOnce();
+          }
+          throw err;
+        }
       }
 
       try {
@@ -3492,6 +3635,9 @@
             return await doYandexWeb();
           } catch (fallbackErr) {
             if (fallbackErr?.name === "AbortError") throw fallbackErr;
+            throw new Error(
+              "Сервер модели временно недоступен через прокси. Попробуй ещё раз через пару секунд."
+            );
           }
         }
         throw new Error(
@@ -4530,6 +4676,7 @@
       if (skillsPopover) skillsPopover.hidden = true;
       if (headerAgentBadge) headerAgentBadge.hidden = true;
       if (composerBox) composerBox.classList.remove("is-agent-mode");
+      document.getElementById("composerMetaRow")?.classList.remove("is-agent-mode");
       if (promptInput && defaultPromptPlaceholder) {
         promptInput.setAttribute("placeholder", defaultPromptPlaceholder);
       }
@@ -4587,13 +4734,25 @@
       if (headerAgentFolder) headerAgentFolder.textContent = badgeText;
     }
     if (composerBox) composerBox.classList.add("is-agent-mode");
+    document.getElementById("composerMetaRow")?.classList.add("is-agent-mode");
     if (promptInput) {
+      const compactPlaceholder = isAndroidPlatform() || window.innerWidth <= 640;
+      const shortWs =
+        workspace?.name && workspace.name.length > 14
+          ? `${workspace.name.slice(0, 13)}…`
+          : workspace?.name || "";
       promptInput.setAttribute(
         "placeholder",
         workspace
-          ? `Что сделать с файлами в «${workspace.name}»?`
+          ? compactPlaceholder
+            ? `Задача в «${shortWs}»…`
+            : `Что сделать с файлами в «${workspace.name}»?`
           : ghActive
-          ? `Что сделать в репозитории ${githubStatus.activeRepo}?`
+          ? compactPlaceholder
+            ? "Задача для GitHub…"
+            : `Что сделать в репозитории ${githubStatus.activeRepo}?`
+          : compactPlaceholder
+          ? "Задача для MCP…"
           : `Дай задачу для ${connectedMcp.map((s) => s.name).join(", ")}…`
       );
     }
@@ -5292,7 +5451,9 @@
     const addMcpBtn = document.createElement("button");
     addMcpBtn.type = "button";
     addMcpBtn.className = "desktop-mcp-mini-btn";
-    addMcpBtn.textContent = "+ Сервер";
+    addMcpBtn.innerHTML =
+      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>` +
+      `<span>Сервер</span>`;
     addMcpBtn.addEventListener("click", () => {
       showMcpJsonImport = false;
       editingMcpServer = null;
@@ -6167,9 +6328,15 @@
     title.textContent = "Рабочая папка";
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
-    closeBtn.className = "btn-secondary";
-    closeBtn.textContent = "Закрыть";
+    closeBtn.className = "icon-btn close-modal-btn";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    closeBtn.innerHTML =
+      `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">` +
+      `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
     closeBtn.addEventListener("click", () => overlay.remove());
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
     head.append(title, closeBtn);
 
     const rootsRow = document.createElement("div");
@@ -6189,14 +6356,11 @@
       const grantBtn = document.createElement("button");
       grantBtn.type = "button";
       grantBtn.className = "save-btn";
-      grantBtn.style.height = "32px";
-      grantBtn.style.padding = "0 14px";
-      grantBtn.style.fontSize = "12.5px";
       grantBtn.textContent = "Открыть настройки";
       grantBtn.addEventListener("click", () => androidBridge?.requestAllFilesAccess?.());
       const recheckBtn = document.createElement("button");
       recheckBtn.type = "button";
-      recheckBtn.className = "desktop-mcp-mini-btn";
+      recheckBtn.className = "btn-secondary";
       recheckBtn.textContent = "Обновить";
       recheckBtn.addEventListener("click", () => {
         overlay.remove();
@@ -6221,8 +6385,10 @@
     newDirIn.placeholder = "Новая папка здесь…";
     const newDirBtn = document.createElement("button");
     newDirBtn.type = "button";
-    newDirBtn.className = "desktop-mcp-mini-btn";
-    newDirBtn.textContent = "+ Создать";
+    newDirBtn.className = "btn-secondary android-newdir-btn";
+    newDirBtn.innerHTML =
+      `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>` +
+      `<span>Создать</span>`;
     newDirBtn.addEventListener("click", async () => {
       const name = newDirIn.value.trim();
       if (!name || !dirData.current) return;
@@ -6625,6 +6791,11 @@
   }
 
   function injectDesktopControls() {
+    if (androidBridge && document.body) {
+      document.body.classList.add("is-android-app");
+      syncAndroidInsets();
+      syncAndroidSystemBarsTheme();
+    }
     injectAgentBrandMark();
     bindExternalLinks();
     ensureMessagesObserver();
