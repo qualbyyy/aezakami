@@ -782,13 +782,19 @@ input[type="number"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   color: var(--md-on-surface-variant);
   font-size: 13.5px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .thinking-inline-label {
   opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: opacity 220ms var(--ease-standard);
 }
 
@@ -1623,6 +1629,15 @@ input[type="number"] {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.think-summary-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .think-summary-row::before {
@@ -5724,11 +5739,12 @@ button.badge {
 .voice-wave-bar {
   flex: 1;
   min-width: 0;
-  height: 36px;
+  height: 38px;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 12px;
+  box-sizing: border-box;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
   overflow: hidden;
@@ -6618,10 +6634,11 @@ button.badge {
   left: 0;
   right: auto;
   bottom: calc(100% + 10px);
-  width: min(256px, calc(100vw - 24px));
-  max-height: min(65dvh, 420px);
+  width: min(264px, calc(100vw - 24px));
+  max-height: min(62dvh, 460px);
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 6px;
@@ -6633,6 +6650,13 @@ button.badge {
   border: none;
   box-shadow: var(--md-elev-3);
   z-index: 35;
+}
+
+.composer-menu-divider {
+  height: 1px;
+  flex-shrink: 0;
+  margin: 4px 10px;
+  background: color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
 }
 
 .composer-secondary-tools.is-open {
@@ -6782,20 +6806,33 @@ button.badge {
 
 .composer-card.is-recording .composer-pill-row {
   align-items: center;
+  min-height: 38px;
 }
 
 .composer-card.is-recording .prompt-input {
   display: none !important;
 }
 
-/* Chips bar directly ABOVE the composer pill (M3 Expressive unified pills) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Circular icon toggles bar directly ABOVE the composer pill (M3 Expressive) */
 .composer-chips-bar {
   max-width: 760px;
   margin: 0 auto 7px;
   padding: 0 6px;
   display: flex;
   align-items: center;
-  min-height: var(--meta-pill-h);
+  min-height: 34px;
 }
 
 /* Metadata row directly BELOW the composer pill (model + reasoning left, context ring far right) */
@@ -6814,12 +6851,44 @@ button.badge {
 .composer-active-chips {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   width: 100%;
   flex: 1 1 auto;
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.composer-icon-toggle {
+  position: relative;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border-radius: 50% !important;
+  justify-content: center !important;
+  flex: 0 0 34px !important;
+}
+
+.composer-icon-toggle > svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.composer-icon-toggle[aria-pressed="true"]::after,
+.composer-icon-toggle[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px var(--md-primary-container);
 }
 
 .composer-meta-chip {
@@ -7520,6 +7589,20 @@ input[type="number"] {
     min-height: 36px;
   }
 
+  .voice-wave-bar {
+    height: 36px;
+  }
+
+  .composer-card.is-recording .composer-pill-row {
+    min-height: 36px;
+  }
+
+  .composer-card.is-recording .mic-btn,
+  .composer-card.is-recording .voice-cancel-btn {
+    width: 36px;
+    height: 36px;
+  }
+
   .composer-pill-row .composer-tools {
     flex: 0 0 auto;
     min-width: auto;
@@ -7575,42 +7658,36 @@ input[type="number"] {
   }
 
   .composer-active-chips {
-    gap: 6px;
+    gap: 8px;
     flex-wrap: nowrap;
-    overflow: hidden;
+    overflow: visible;
     min-width: 0;
   }
 
   .composer-active-chips > #desktopFolderChip,
   .composer-active-chips > #desktopGithubChip {
     order: 1;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 44%;
+    flex: 0 0 34px;
   }
 
   .composer-active-chips > #searchStatusChip {
     order: 2;
-    flex: 0 0 auto;
-  }
-
-  .composer-active-chips > #desktopTrustBtn {
-    order: 3;
-    flex: 0 0 auto;
-  }
-
-  .composer-active-chips > #desktopMcpChip {
-    order: 4;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 34%;
+    flex: 0 0 34px;
   }
 
   .composer-active-chips > #personaStatusChip {
+    order: 3;
+    flex: 0 0 34px;
+  }
+
+  .composer-active-chips > #desktopTrustBtn {
+    order: 4;
+    flex: 0 0 34px;
+  }
+
+  .composer-active-chips > #desktopMcpChip {
     order: 5;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 34%;
+    flex: 0 0 34px;
   }
 
   .composer-active-chips > #desktopModeSeg,

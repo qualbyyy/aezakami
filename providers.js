@@ -2211,18 +2211,23 @@
     if (useOpenRouterWebTool) {
       body.tools = [{ type: "openrouter:web_search" }];
     }
+    const isOpenRouter = /^https?:\/\/(?:[^/]+\.)?openrouter\.ai\b/i.test(baseUrl);
+    const deprioritizeGroq = isOpenRouter && body.provider === undefined;
+    let activeBody = deprioritizeGroq
+      ? { ...body, provider: { ignore: ["groq"], allow_fallbacks: true } }
+      : { ...body };
 
     const inputChars = estimateMessagesInputChars(apiMessages, "");
 
     let res = await fetchViaProxy(
       `${baseUrl}/chat/completions`,
       settings,
-      { method: "POST", body: JSON.stringify(body), signal },
+      { method: "POST", body: JSON.stringify(activeBody), signal },
       true
     );
 
-    if (!res.ok && res.status === 400 && (body.stream_options || body.reasoning_effort)) {
-      const retryBody = { ...body };
+    if (!res.ok && res.status === 400 && (activeBody.stream_options || activeBody.reasoning_effort)) {
+      const retryBody = { ...activeBody };
       if (retryBody.stream_options) {
         delete retryBody.stream_options;
         res = await fetchViaProxy(
@@ -2241,6 +2246,38 @@
           true
         );
       }
+      activeBody = retryBody;
+    }
+
+    // Keep Groq only as a last resort on OpenRouter to avoid tiny TPM/RPM limits and frequent 502s
+    if (
+      deprioritizeGroq &&
+      !res.ok &&
+      !signal?.aborted &&
+      (res.status === 400 || res.status === 404 || res.status === 429 || res.status >= 500)
+    ) {
+      const fallbackBody = { ...activeBody };
+      delete fallbackBody.provider;
+      await new Promise((r) => setTimeout(r, 350));
+      res = await fetchViaProxy(
+        `${baseUrl}/chat/completions`,
+        settings,
+        { method: "POST", body: JSON.stringify(fallbackBody), signal },
+        true
+      );
+    } else if (
+      !deprioritizeGroq &&
+      !res.ok &&
+      !signal?.aborted &&
+      (res.status === 502 || res.status === 503 || res.status === 504)
+    ) {
+      await new Promise((r) => setTimeout(r, 400));
+      res = await fetchViaProxy(
+        `${baseUrl}/chat/completions`,
+        settings,
+        { method: "POST", body: JSON.stringify(activeBody), signal },
+        true
+      );
     }
 
     if (!res.ok) {

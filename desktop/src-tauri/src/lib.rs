@@ -2323,6 +2323,72 @@ async fn open_in_os(
 }
 
 #[tauri::command]
+async fn open_html_preview(html: String, filename: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (html, filename);
+        return Err("На Android превью открывается через системный мост.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if html.len() > 8 * 1024 * 1024 {
+            return Err("HTML-превью слишком большое.".to_string());
+        }
+        let raw_name = filename.unwrap_or_else(|| "preview.html".to_string());
+        let stem: String = raw_name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+            .collect();
+        let clean_name = if stem.is_empty() {
+            "aezakami-preview.html".to_string()
+        } else if stem.to_ascii_lowercase().ends_with(".html") || stem.to_ascii_lowercase().ends_with(".htm") {
+            format!("aezakami-{stem}")
+        } else {
+            format!("aezakami-{stem}.html")
+        };
+
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            let path = std::env::temp_dir().join(clean_name);
+            fs::write(&path, html.as_bytes())
+                .map_err(|e| format!("Не удалось сохранить превью: {e}"))?;
+            let path_str = path.to_string_lossy().to_string();
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                Command::new("rundll32")
+                    .arg("url.dll,FileProtocolHandler")
+                    .arg(&path_str)
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open")
+                    .arg(&path_str)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let mut cmd = Command::new("xdg-open");
+                sanitize_child_env(&mut cmd);
+                cmd.arg(&path_str)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть браузер: {e}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока: {e}"))?
+    }
+}
+
+#[tauri::command]
 async fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
@@ -3028,6 +3094,7 @@ pub fn run() {
             run_command,
             run_script,
             open_in_os,
+            open_html_preview,
             open_external_url,
             mcp::mcp_get_snapshot,
             mcp::mcp_connect_all,

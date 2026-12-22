@@ -1467,7 +1467,12 @@
     els.personaBtnLabel.textContent = persona.name;
     els.personaBtn.setAttribute("aria-pressed", String(isCustom));
     if (els.personaStatusChip && els.personaStatusChipText) {
-      els.personaStatusChip.hidden = !isCustom;
+      els.personaStatusChip.hidden = false;
+      els.personaStatusChip.setAttribute("aria-pressed", String(isCustom));
+      els.personaStatusChip.title = isCustom
+        ? `Персона: ${persona.name} — нажми, чтобы сменить`
+        : "Выбрать персону";
+      els.personaStatusChip.setAttribute("aria-label", isCustom ? `Персона: ${persona.name}` : "Выбрать персону");
       els.personaStatusChipText.textContent = persona.name;
     }
     if (els.personaResetBtn) {
@@ -1619,9 +1624,21 @@
   }
 
   function buildArtifactDocument(code, lang) {
-    return lang === "svg"
-      ? `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fafaf8;}</style></head><body>${code}</body></html>`
-      : code;
+    const raw = String(code || "");
+    const viewportMeta = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">';
+    if (lang === "svg") {
+      return `<!doctype html><html lang="ru"><head><meta charset="utf-8">${viewportMeta}<style>html,body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fafaf8;}svg{max-width:100%;height:auto;}</style></head><body>${raw}</body></html>`;
+    }
+    if (!/<html[\s>]/i.test(raw) && !/<!doctype\s+html/i.test(raw)) {
+      return `<!doctype html><html lang="ru"><head><meta charset="utf-8">${viewportMeta}<style>*,*::before,*::after{box-sizing:border-box;}html,body{margin:0;padding:12px;font-family:system-ui,-apple-system,sans-serif;line-height:1.5;max-width:100%;overflow-x:hidden;}</style></head><body>${raw}</body></html>`;
+    }
+    if (!/<meta[^>]+name=["']viewport["']/i.test(raw)) {
+      if (/<head[^>]*>/i.test(raw)) {
+        return raw.replace(/<head[^>]*>/i, (m) => `${m}\n${viewportMeta}`);
+      }
+      return raw.replace(/<html[^>]*>/i, (m) => `${m}<head><meta charset="utf-8">${viewportMeta}</head>`);
+    }
+    return raw;
   }
 
   function setArtifactViewport(mode) {
@@ -1671,7 +1688,35 @@
     const isWeb = activeArtifactMeta.previewKind === "html" || activeArtifactMeta.previewKind === "svg";
     const doc = isWeb
       ? buildArtifactDocument(activeArtifactCode, activeArtifactMeta.lang)
-      : `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(activeArtifactMeta.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;line-height:1.6;white-space:pre-wrap;}</style></head><body>${escapeHtml(activeArtifactCode)}</body></html>`;
+      : `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(activeArtifactMeta.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;line-height:1.6;white-space:pre-wrap;}</style></head><body>${escapeHtml(activeArtifactCode)}</body></html>`;
+    const safeFile =
+      String(activeArtifactMeta.filename || "preview.html")
+        .replace(/[\\/:*?"<>|]+/g, "-")
+        .replace(/\.(?!html?$|htm$)[a-z0-9]{1,8}$/i, "")
+        .trim() || "preview.html";
+    const htmlFilename = /\.html?$/i.test(safeFile) ? safeFile : `${safeFile}.html`;
+
+    // Android native WebView: save temp HTML and open in external browser app
+    if (window.AndroidAgentBridge && typeof window.AndroidAgentBridge.openHtmlPreview === "function") {
+      try {
+        const ok = window.AndroidAgentBridge.openHtmlPreview(doc, htmlFilename);
+        if (ok) return;
+      } catch {
+        // fall through
+      }
+    }
+
+    // Desktop Tauri: save temp HTML and open in system default browser
+    const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+    if (typeof tauriInvoke === "function") {
+      tauriInvoke("open_html_preview", { html: doc, filename: htmlFilename })
+        .then(() => showToast("Открыто в браузере"))
+        .catch((err) => {
+          showToast(err?.message || "Не удалось открыть превью в браузере", "error");
+        });
+      return;
+    }
+
     const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
@@ -1742,16 +1787,11 @@
         els.artifactRichView.innerHTML = "";
       }
       els.artifactFrame.hidden = false;
-      const isTauriEnv =
-        typeof window !== "undefined" && Boolean(window.__TAURI__ || window.__TAURI_INTERNALS__);
-      if (isTauriEnv) {
-        els.artifactFrame.setAttribute("sandbox", "");
-      } else {
-        els.artifactFrame.setAttribute(
-          "sandbox",
-          "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
-        );
-      }
+      // Keep scripts/forms working in isolated opaque origin (no allow-same-origin) so Tauri APIs stay unreachable
+      els.artifactFrame.setAttribute(
+        "sandbox",
+        "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+      );
       els.artifactFrame.srcdoc = buildArtifactDocument(activeArtifactCode, lowerLang);
     } else if (els.artifactRichView && window.QChatPreview) {
       els.artifactFrame.hidden = true;
@@ -3565,6 +3605,14 @@
   const RICH_PREVIEW_FILE_EXT_RE = /\.(pdf|docx|pptx|xlsx)$/i;
   const MAX_RICH_FILE_BYTES = 10 * 1024 * 1024;
 
+  const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif|svg)$/i;
+
+  function isImageFile(file) {
+    if (!file) return false;
+    if (String(file.type || "").startsWith("image/")) return true;
+    return IMAGE_EXT_RE.test(String(file.name || ""));
+  }
+
   async function addFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
@@ -3577,7 +3625,7 @@
           break;
         }
 
-        if (file.type.startsWith("image/")) {
+        if (isImageFile(file)) {
           try {
             const dataUrl = await compressImageToDataUrl(file);
             if (pendingAttachments.length >= MAX_ATTACHMENTS) {
@@ -5218,6 +5266,8 @@
     let streamRenderRaf = 0;
     let streamRenderTimer = 0;
     let lastStreamRenderAt = 0;
+    let streamTargetText = "";
+    let streamShownLen = 0;
     const STALL_WARN_SEC = 12;
 
     const getStreamTiming = () => {
@@ -5276,7 +5326,7 @@
         });
     };
 
-    const flushStreamRender = () => {
+    const flushStreamRender = (forceAll = false) => {
       streamRenderRaf = 0;
       if (streamRenderTimer) {
         clearTimeout(streamRenderTimer);
@@ -5291,10 +5341,33 @@
       if (searchingPill) searchingPill.remove();
       const liveBubble = liveEl.querySelector(".msg-bubble");
       if (!liveBubble) return;
+
+      const target = streamTargetText || assistantMsg.content || "";
+      if (forceAll || document.visibilityState === "hidden") {
+        streamShownLen = target.length;
+      } else if (streamShownLen < target.length) {
+        const backlog = target.length - streamShownLen;
+        if (backlog > 2800) {
+          streamShownLen = target.length;
+        } else {
+          // Adaptive smooth pacing: gentle on small bursts, catches up quickly on big SSE chunks
+          const step = Math.max(4, Math.min(180, Math.ceil(backlog / 6.5)));
+          let nextLen = Math.min(target.length, streamShownLen + step);
+          if (nextLen < target.length) {
+            const code = target.charCodeAt(nextLen - 1);
+            if (code >= 0xd800 && code <= 0xdbff) nextLen += 1;
+          }
+          streamShownLen = nextLen;
+        }
+      } else {
+        streamShownLen = target.length;
+      }
+
+      const displayText = target.slice(0, streamShownLen);
       syncOpenThinks(liveBubble);
       lastStreamRenderAt = performance.now();
       const timing = getStreamTiming();
-      liveBubble.innerHTML = renderMarkdown(assistantMsg.content || "", {
+      liveBubble.innerHTML = renderMarkdown(displayText, {
         streaming: true,
         openThinkIndices,
         openCodeIndices,
@@ -5304,20 +5377,25 @@
       });
       syncGeneratingAnimations(liveBubble);
       scrollToBottom(false);
+
+      if (!forceAll && streamShownLen < target.length && !abortController.signal.aborted) {
+        scheduleStreamRender();
+      }
     };
 
     const scheduleStreamRender = () => {
       if (streamRenderRaf || streamRenderTimer) return;
-      const len = (assistantMsg.content || "").length;
-      const minGap = len > 12000 ? 150 : len > 4000 ? 100 : 65;
+      const len = streamShownLen || (assistantMsg.content || "").length;
+      // Balanced cadence: fluid visual flow without hammering low-RAM devices on long markdown
+      const minGap = len > 14000 ? 125 : len > 6000 ? 85 : len > 2000 ? 55 : 38;
       const elapsed = performance.now() - lastStreamRenderAt;
       if (elapsed >= minGap) {
-        streamRenderRaf = requestAnimationFrame(flushStreamRender);
+        streamRenderRaf = requestAnimationFrame(() => flushStreamRender(false));
       } else {
         streamRenderTimer = setTimeout(() => {
           streamRenderTimer = 0;
-          streamRenderRaf = requestAnimationFrame(flushStreamRender);
-        }, Math.max(16, minGap - elapsed));
+          streamRenderRaf = requestAnimationFrame(() => flushStreamRender(false));
+        }, Math.max(12, minGap - elapsed));
       }
     };
 
@@ -5339,7 +5417,7 @@
       searching: willRunSearch,
       openThinkIndices,
       openCodeIndices,
-      flushRender: flushStreamRender,
+      flushRender: () => flushStreamRender(true),
     };
     runningChats.set(chat.id, runState);
     readyChats.delete(chat.id);
@@ -5398,6 +5476,8 @@
               runState.searching = false;
               lastDeltaAt = Date.now();
               assistantMsg.content = accumulated;
+              streamTargetText = accumulated;
+              if (accumulated.length < streamShownLen) streamShownLen = accumulated.length;
               if (chat.id !== activeChatId) return;
               scheduleStreamRender();
             },
@@ -6662,6 +6742,17 @@
       }
     });
 
+    const positionComposerToolsMenu = () => {
+      if (!els.composerSecondaryTools || !els.mobileToolsBtn) return;
+      const btnRect = els.mobileToolsBtn.getBoundingClientRect();
+      const safeTop =
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) ||
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--android-inset-top")) ||
+        0;
+      const avail = Math.max(160, Math.floor(btnRect.top - safeTop - 22));
+      els.composerSecondaryTools.style.maxHeight = `${Math.min(460, avail)}px`;
+    };
+
     els.mobileToolsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       closeModelPopover();
@@ -6669,6 +6760,16 @@
       els.reasoningPopover.hidden = true;
       const open = els.composerSecondaryTools.classList.toggle("is-open");
       els.mobileToolsBtn.setAttribute("aria-expanded", String(open));
+      if (open) {
+        positionComposerToolsMenu();
+        els.composerSecondaryTools.scrollTop = 0;
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (els.composerSecondaryTools.classList.contains("is-open")) {
+        positionComposerToolsMenu();
+      }
     });
 
     document.addEventListener("click", (e) => {
@@ -6732,20 +6833,64 @@
       }
     });
 
-    els.promptInput.addEventListener("paste", (e) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const imageFiles = [];
+    const extractPastedImages = (clipboardData) => {
+      const files = [];
+      if (!clipboardData) return files;
+      const items = clipboardData.items ? Array.from(clipboardData.items) : [];
       for (const item of items) {
-        if (item.type.startsWith("image/")) {
+        if (item.kind === "file") {
           const f = item.getAsFile();
-          if (f) imageFiles.push(f);
+          if (f && isImageFile(f)) files.push(f);
         }
       }
+      if (files.length === 0 && clipboardData.files && clipboardData.files.length) {
+        for (const f of Array.from(clipboardData.files)) {
+          if (isImageFile(f)) files.push(f);
+        }
+      }
+      if (files.length === 0) {
+        try {
+          const html = clipboardData.getData?.("text/html") || "";
+          const match = html.match(/<img[^>]+src=["'](data:image\/([^;"'\s]+);base64,([^"']+))["']/i);
+          if (match) {
+            const mime = `image/${match[2].toLowerCase()}`;
+            const bin = atob(match[3]);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            const ext = match[2].toLowerCase().replace("jpeg", "jpg");
+            files.push(new File([bytes], `pasted.${ext}`, { type: mime }));
+          }
+        } catch {
+          // ignore malformed html clipboard payload
+        }
+      }
+      return files;
+    };
+
+    const handlePasteImages = (e) => {
+      const imageFiles = extractPastedImages(e.clipboardData);
       if (imageFiles.length > 0) {
         e.preventDefault();
         addFiles(imageFiles);
       }
+    };
+
+    els.promptInput.addEventListener("paste", handlePasteImages);
+    els.promptInput.addEventListener("beforeinput", (e) => {
+      if (e.inputType === "insertFromPaste" && e.dataTransfer) {
+        const imageFiles = extractPastedImages(e.dataTransfer);
+        if (imageFiles.length > 0) {
+          e.preventDefault();
+          addFiles(imageFiles);
+        }
+      }
+    });
+    document.addEventListener("paste", (e) => {
+      const t = e.target;
+      if (t === els.promptInput) return;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (document.querySelector(".modal-overlay.active")) return;
+      handlePasteImages(e);
     });
     els.setupBanner.addEventListener("click", () => openSettingsModal("connection"));
     els.closeSettingsBtn.addEventListener("click", () => closeModal(els.settingsModal));

@@ -16,19 +16,19 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=82">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=83">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=82">
-  <script src="theme-init.js?v=82"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=82">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=82">
-  <link rel="manifest" href="manifest.webmanifest?v=82">
-  <link rel="stylesheet" href="style.css?v=82">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=83">
+  <script src="theme-init.js?v=83"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=83">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=83">
+  <link rel="manifest" href="manifest.webmanifest?v=83">
+  <link rel="stylesheet" href="style.css?v=83">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -305,20 +305,20 @@
 
           <div class="composer-chips-bar" id="composerChipsBar">
             <div class="composer-active-chips" id="composerActiveChips">
-              <button type="button" class="composer-meta-chip" id="searchStatusChip" aria-pressed="false" title="Включить или выключить поиск в интернете">
-                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <button type="button" class="composer-meta-chip composer-icon-toggle" id="searchStatusChip" aria-pressed="false" aria-label="Поиск в интернете" title="Поиск в интернете">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="10"/>
                   <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
                   <path d="M2 12h20"/>
                 </svg>
-                <span id="searchStatusChipText">Поиск</span>
+                <span id="searchStatusChipText" class="sr-only">Поиск</span>
               </button>
-              <button type="button" class="composer-meta-chip" id="personaStatusChip" hidden title="Сменить персону">
-                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <button type="button" class="composer-meta-chip composer-icon-toggle" id="personaStatusChip" aria-pressed="false" aria-label="Персона ассистента" title="Сменить персону">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="8" r="4"/>
                   <path d="M5 20a7 7 0 0 1 14 0"/>
                 </svg>
-                <span id="personaStatusChipText"></span>
+                <span id="personaStatusChipText" class="sr-only"></span>
               </button>
             </div>
           </div>
@@ -344,6 +344,8 @@
                     <span class="tool-chip-label">Файл или фото</span>
                   </button>
 
+                  <div class="composer-menu-divider" id="composerMenuResponseDivider" role="separator"></div>
+
                   <button class="tool-chip composer-menu-item" id="webSearchToggleBtn" type="button" aria-pressed="false" title="Поиск в интернете">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="10"/>
@@ -353,7 +355,7 @@
                     <span class="tool-chip-label">Поиск в сети</span>
                     <span class="composer-menu-state" id="webSearchStateBadge">Выкл</span>
                   </button>
-                  <div class="composer-sources-row" role="group" aria-label="Количество источников поиска">
+                  <div class="composer-sources-row" id="composerSourcesRow" role="group" aria-label="Количество источников поиска">
                     <span class="composer-sources-label">Источники</span>
                     <div class="composer-source-stepper">
                       <button type="button" class="source-step-btn" id="searchCountDecBtn" aria-label="Меньше источников">−</button>
@@ -385,6 +387,8 @@
                     </svg>
                     <span class="tool-chip-label" id="reasoningBtnLabel">Авто</span>
                   </button>
+
+                  <div class="composer-menu-divider" id="composerMenuToolsDivider" role="separator"></div>
 
                   <button class="tool-chip composer-menu-item" id="compactChatBtn" type="button" title="Сжать старую часть диалога (/compact)">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1147,10 +1151,10 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="config.js?v=82"></script>
-  <script src="markdown.js?v=82"></script>
-  <script src="preview.js?v=82"></script>
-  <script src="providers.js?v=82"></script>
-  <script src="app.js?v=82"></script>
+  <script src="config.js?v=83"></script>
+  <script src="markdown.js?v=83"></script>
+  <script src="preview.js?v=83"></script>
+  <script src="providers.js?v=83"></script>
+  <script src="app.js?v=83"></script>
 </body>
 </html>

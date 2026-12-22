@@ -4754,6 +4754,8 @@
     if (mcpChip) {
       if (mcpActive) {
         mcpChip.hidden = false;
+        mcpChip.dataset.active = "true";
+        mcpChip.setAttribute("aria-label", `MCP: ${connectedMcp.length}`);
         const labelEl = mcpChip.querySelector(".desktop-mcp-chip-label");
         if (labelEl) {
           labelEl.textContent =
@@ -4766,12 +4768,29 @@
           .join("\n");
       } else {
         mcpChip.hidden = true;
+        mcpChip.dataset.active = "false";
       }
     }
 
+    // Folder icon toggle is always visible inside the agent app so user can tap it directly
+    folderChip.hidden = false;
+    if (workspace) {
+      folderChip.dataset.active = "true";
+      folderChipName.textContent = workspace.name;
+      folderChip.title = `Папка: ${workspace.path} — нажми, чтобы сменить`;
+      folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", `Папка: ${workspace.name}`);
+    } else {
+      folderChip.dataset.active = "false";
+      folderChipName.textContent = "";
+      folderChip.title = "Выбрать рабочую папку";
+      folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", "Выбрать рабочую папку");
+    }
+
     if (!active) {
-      folderChip.hidden = true;
-      if (githubChip) githubChip.hidden = true;
+      if (githubChip) {
+        githubChip.hidden = true;
+        githubChip.dataset.active = "false";
+      }
       if (folderMenuClearBtn) folderMenuClearBtn.hidden = true;
       if (githubMenuRow) githubMenuRow.hidden = true;
       trustBtn.hidden = true;
@@ -4793,16 +4812,12 @@
     }
 
     if (workspace) {
-      folderChip.hidden = false;
-      folderChipName.textContent = workspace.name;
-      folderChip.title = workspace.path;
       if (folderMenuClearBtn) folderMenuClearBtn.hidden = false;
       if (rulesBtn) rulesBtn.hidden = false;
       if (rulesMenuBtn) rulesMenuBtn.hidden = false;
       if (skillsBtn) skillsBtn.hidden = false;
       if (skillsMenuBtn) skillsMenuBtn.hidden = false;
     } else {
-      folderChip.hidden = true;
       if (folderMenuClearBtn) folderMenuClearBtn.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
       if (rulesMenuBtn) rulesMenuBtn.hidden = true;
@@ -4815,10 +4830,13 @@
       if (ghActive && !workspace) {
         const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
         githubChip.hidden = false;
+        githubChip.dataset.active = "true";
         if (githubChipName) githubChipName.textContent = shortRepo;
         githubChip.title = `GitHub: ${githubStatus.activeRepo}`;
+        githubChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", `GitHub: ${shortRepo}`);
       } else {
         githubChip.hidden = true;
+        githubChip.dataset.active = "false";
       }
     }
     if (githubMenuRow) {
@@ -4862,6 +4880,8 @@
     const mode = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
     trustBtn.innerHTML = `${getTrustIconSvg(mode.id)}<span>${escHtml(mode.label)}</span>`;
     trustBtn.dataset.mode = mode.id;
+    trustBtn.title = `Разрешения: ${mode.label} — нажми, чтобы сменить`;
+    trustBtn.setAttribute("aria-label", `Разрешения: ${mode.label}`);
 
     if (composerBox) composerBox.classList.add("is-agent-mode");
     document.getElementById("composerMetaRow")?.classList.add("is-agent-mode");
@@ -7103,7 +7123,21 @@
         if (skillsPopover) openSkillsPopover(false);
       });
 
-      menu.append(menuAgentDivider, modeMenuRow, rulesMenuBtn, skillsMenuBtn);
+      const toolsDivider = document.getElementById("composerMenuToolsDivider");
+      const compactBtn = document.getElementById("compactChatBtn");
+      if (toolsDivider) {
+        menu.insertBefore(menuAgentDivider, toolsDivider);
+        menu.insertBefore(modeMenuRow, toolsDivider);
+        menu.insertBefore(rulesMenuBtn, toolsDivider);
+        menu.insertBefore(skillsMenuBtn, toolsDivider);
+      } else if (compactBtn) {
+        menu.insertBefore(menuAgentDivider, compactBtn);
+        menu.insertBefore(modeMenuRow, compactBtn);
+        menu.insertBefore(rulesMenuBtn, compactBtn);
+        menu.insertBefore(skillsMenuBtn, compactBtn);
+      } else {
+        menu.append(menuAgentDivider, modeMenuRow, rulesMenuBtn, skillsMenuBtn);
+      }
     }
 
     // 2. Add compact folder / GitHub chips + trust mode pill + skills button inside .composer-active-chips
@@ -7209,6 +7243,8 @@
       mcpChip.className = "desktop-mcp-chip";
       mcpChip.hidden = true;
       mcpChip.innerHTML =
+        `<svg class="desktop-mcp-chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>` +
         `<span class="desktop-mcp-chip-dot" aria-hidden="true"></span>` +
         `<span class="desktop-mcp-chip-label">MCP</span>`;
       mcpChip.addEventListener("click", (e) => {

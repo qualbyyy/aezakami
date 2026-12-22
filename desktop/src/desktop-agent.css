@@ -50,115 +50,129 @@ body,
 }
 
 .desktop-folder-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: var(--meta-pill-h, 28px);
-  padding: 0 5px 0 10px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--shape-pill);
-  background: var(--md-primary-container);
-  color: var(--md-on-primary-container);
+  border-radius: 50%;
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface-variant);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  max-width: 170px;
-  min-width: 0;
-  flex-shrink: 1;
+  flex: 0 0 34px;
   transition:
     background-color 160ms var(--ease-standard),
+    color 160ms var(--ease-standard),
     border-radius 220ms var(--spring-fast-spatial, var(--spring-spatial)),
     filter 140ms var(--ease-standard),
     transform 220ms var(--spring-fast-spatial, var(--spring-spatial));
 }
 
+.desktop-folder-chip[data-active="true"] {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.desktop-folder-chip[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px var(--md-primary-container);
+}
+
+.desktop-folder-chip:hover {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.desktop-folder-chip[data-active="true"]:hover {
+  filter: brightness(0.95);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
 .desktop-folder-chip:active {
-  transform: scale(0.95);
-  border-radius: 10px;
+  transform: scale(0.92);
 }
 
 .desktop-folder-chip-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  min-width: 0;
-  padding: 0;
-}
-
-.desktop-folder-chip-btn:focus-visible {
-  text-decoration: underline;
-}
-
-.desktop-folder-chip-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.desktop-folder-chip-clear {
-  width: 18px;
-  height: 18px;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   border: none;
   outline: none;
   border-radius: 50%;
   background: transparent;
   color: inherit;
-  opacity: 0.72;
+  font: inherit;
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0;
+}
+
+.desktop-folder-chip-btn > svg {
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 
-.desktop-folder-chip-clear:hover {
-  opacity: 1;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.desktop-folder-chip-clear:focus-visible {
+.desktop-folder-chip-btn:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary) 55%, transparent);
 }
 
+.desktop-folder-chip-name {
+  display: none;
+}
+
+.desktop-folder-chip-clear {
+  display: none !important;
+}
+
 .desktop-trust-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: var(--meta-pill-h, 28px);
-  padding: 0 11px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
   outline: none;
-  border-radius: var(--shape-pill);
-  background: var(--md-surface-container);
+  border-radius: 50%;
+  background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 34px;
   cursor: pointer;
   transition:
     background-color 160ms var(--ease-standard),
     color 160ms var(--ease-standard),
     border-color 160ms var(--ease-standard),
-    border-radius 220ms var(--spring-fast-spatial, var(--spring-spatial)),
     transform 220ms var(--spring-fast-spatial, var(--spring-spatial)),
     box-shadow 140ms var(--ease-standard);
 }
 
 .desktop-trust-btn > svg {
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 
+.desktop-trust-btn > span {
+  display: none;
+}
+
 .desktop-trust-btn:active {
-  transform: scale(0.94);
-  border-radius: 10px;
+  transform: scale(0.92);
 }
 
 .desktop-trust-btn:focus-visible {
@@ -166,7 +180,7 @@ body,
 }
 
 .desktop-trust-btn:hover {
-  background: var(--md-surface-container-high);
+  background: var(--md-surface-container-highest);
   color: var(--md-on-surface);
 }
 
@@ -174,14 +188,25 @@ body,
   background: var(--md-tertiary-container);
   color: var(--md-on-tertiary-container);
   border-color: transparent;
-  font-weight: 600;
 }
 
 .desktop-trust-btn[data-mode="auto_all"] {
   background: var(--md-warning-container);
   color: var(--md-on-warning-container);
   border-color: transparent;
-  font-weight: 600;
+}
+
+.desktop-trust-btn[data-mode="auto_edit"]::after,
+.desktop-trust-btn[data-mode="auto_all"]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px var(--md-surface);
 }
 
 .desktop-trust-popover {
@@ -1215,24 +1240,44 @@ details[open] > summary .agent-steps-chevron {
   cursor: pointer;
 }
 
-/* Composer MCP pill */
+/* Composer MCP circular toggle */
 .desktop-mcp-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: var(--meta-pill-h, 28px);
-  padding: 0 11px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--shape-pill);
+  border-radius: 50%;
   background: var(--md-tertiary-container);
   color: var(--md-on-tertiary-container);
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
+  flex: 0 0 34px;
   cursor: pointer;
   transition: filter 140ms var(--ease-standard), transform 220ms var(--spring-fast-spatial, var(--spring-spatial));
+}
+
+.desktop-mcp-chip-label {
+  display: none;
+}
+
+.desktop-mcp-chip-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.desktop-mcp-chip-dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 1.5px var(--md-tertiary-container);
 }
 
 .desktop-mcp-chip[hidden] {
@@ -2201,8 +2246,11 @@ body.is-android-app .modal-inner {
 
   .desktop-folder-chip,
   .desktop-mcp-chip {
-    flex: 0 1 auto !important;
-    min-width: 0;
+    flex: 0 0 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
     white-space: nowrap;
   }
 
@@ -2214,28 +2262,11 @@ body.is-android-app .modal-inner {
     white-space: nowrap;
   }
 
-  .desktop-folder-chip {
-    height: var(--meta-pill-h, 30px);
-    max-width: 170px;
-    padding: 0 5px 0 10px;
-    gap: 5px;
-    font-size: 12px;
-  }
-
-  .desktop-folder-chip-btn {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-  }
-
-  .desktop-folder-chip-btn svg {
-    flex-shrink: 0;
-  }
-
-  .desktop-folder-chip-clear {
-    width: 20px;
-    height: 20px;
-    flex: 0 0 20px;
+  .desktop-trust-btn {
+    width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    border-radius: 50% !important;
   }
 
   .desktop-mode-seg {
@@ -2252,9 +2283,7 @@ body.is-android-app .modal-inner {
     white-space: nowrap;
   }
 
-  .desktop-trust-btn,
-  .desktop-skills-btn,
-  .desktop-mcp-chip {
+  .desktop-skills-btn {
     height: var(--meta-pill-h, 30px);
     padding: 0 11px;
     font-size: 12px;

@@ -325,6 +325,41 @@ class AndroidAgentBridge(private val activity: MainActivity) {
   }
 
   @JavascriptInterface
+  fun openHtmlPreview(html: String, filename: String): Boolean {
+    return try {
+      if (html.length > 8 * 1024 * 1024) return false
+      val safeName = filename
+        .replace(Regex("[^a-zA-Z0-9._-]"), "-")
+        .ifBlank { "preview.html" }
+      val finalName = if (safeName.endsWith(".html", true) || safeName.endsWith(".htm", true)) {
+        "aezakami-$safeName"
+      } else {
+        "aezakami-$safeName.html"
+      }
+      val file = File(activity.cacheDir, finalName)
+      file.writeText(html, Charsets.UTF_8)
+      val uri = FileProvider.getUriForFile(
+        activity,
+        "${activity.packageName}.fileprovider",
+        file
+      )
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "text/html")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      val chooser = Intent.createChooser(intent, "Открыть в браузере").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.runOnUiThread {
+        activity.startActivity(chooser)
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @JavascriptInterface
   fun openExternalUrl(url: String): Boolean {
     val clean = url.trim()
     val lower = clean.lowercase()
