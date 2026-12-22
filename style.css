@@ -4722,16 +4722,26 @@ input[type="search"]::-webkit-search-results-decoration {
   bottom: calc(100% + 6px);
   width: min(320px, calc(100% - 20px));
   max-height: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   background: var(--md-surface-container-high);
   border-radius: var(--shape-xl);
   box-shadow: var(--md-elev-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 60;
+}
+
+.persona-popover-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  z-index: 60;
 }
 
 .persona-option {
@@ -5639,18 +5649,14 @@ button.badge {
 }
 
 .persona-popover-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding-top: 6px;
-  margin-top: 4px;
+  padding: 8px;
   border-top: 1px solid var(--md-outline-variant);
-  position: sticky;
-  bottom: -8px;
-  padding-bottom: 4px;
   background: var(--md-surface-container-high);
-  z-index: 1;
 }
 
 .persona-modal-actions {

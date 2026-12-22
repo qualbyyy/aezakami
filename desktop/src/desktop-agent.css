@@ -826,16 +826,27 @@ details[open] > summary .agent-steps-chevron {
   width: 316px;
   max-width: calc(100vw - 20px);
   max-height: min(70dvh, 460px);
-  overflow-y: auto;
-  padding: 8px;
+  overflow: hidden;
+  padding: 0;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container-high);
   border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
   box-shadow: var(--md-elev-3);
   display: flex;
   flex-direction: column;
-  gap: 4px;
   z-index: 82;
+}
+
+.desktop-skills-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .desktop-skills-popover[hidden] {
@@ -965,13 +976,14 @@ details[open] > summary .agent-steps-chevron {
 }
 
 .desktop-skills-footer {
-  margin-top: 4px;
-  padding-top: 6px;
+  flex-shrink: 0;
+  padding: 8px;
   border-top: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  background: var(--md-surface-container-high);
 }
 
 .desktop-skills-footer-btn {

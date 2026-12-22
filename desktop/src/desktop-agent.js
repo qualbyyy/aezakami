@@ -5055,6 +5055,8 @@
   function openSkillsPopover(showAddForm = false) {
     if (!skillsPopover || !skillsBtn) return;
     skillsPopover.innerHTML = "";
+    const listWrap = document.createElement("div");
+    listWrap.className = "desktop-skills-list";
     const prefs = loadSkillPrefs();
     const disabledSet = new Set(prefs.disabledBuiltins);
 
@@ -5063,7 +5065,7 @@
       const sec = document.createElement("div");
       sec.className = "desktop-skills-section";
       sec.textContent = heading;
-      skillsPopover.appendChild(sec);
+      listWrap.appendChild(sec);
 
       for (const item of items) {
         const row = document.createElement("div");
@@ -5110,7 +5112,7 @@
           });
           row.appendChild(del);
         }
-        skillsPopover.appendChild(row);
+        listWrap.appendChild(row);
       }
     };
 
@@ -5118,6 +5120,7 @@
     const enabledBuiltins = BUILTIN_SKILLS.filter((s) => !disabledSet.has(s.id));
     renderGroup("Мои навыки", custom, true);
     renderGroup("Встроенные навыки", enabledBuiltins, false);
+    skillsPopover.appendChild(listWrap);
 
     if (showAddForm) {
       const form = document.createElement("div");
@@ -5162,7 +5165,7 @@
 
       formActions.append(cancelBtn, saveBtn);
       form.append(titleInput, promptArea, formActions);
-      skillsPopover.appendChild(form);
+      listWrap.appendChild(form);
       setTimeout(() => focusInputDesktopOnly(titleInput), 0);
     } else {
       const footer = document.createElement("div");

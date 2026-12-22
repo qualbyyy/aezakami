@@ -1440,6 +1440,8 @@
   function renderReasoningPopover() {
     els.reasoningPopover.innerHTML = "";
     if (!canUseReasoningLevels()) return;
+    const listWrap = document.createElement("div");
+    listWrap.className = "persona-popover-list";
     const current = settings.reasoningEffort || "auto";
     for (const lvl of REASONING_LEVELS) {
       const btn = document.createElement("button");
@@ -1455,8 +1457,9 @@
         els.reasoningPopover.hidden = true;
         els.reasoningBtn.setAttribute("aria-expanded", "false");
       });
-      els.reasoningPopover.appendChild(btn);
+      listWrap.appendChild(btn);
     }
+    els.reasoningPopover.appendChild(listWrap);
   }
 
   function updatePersonaUI() {
@@ -1494,6 +1497,8 @@
 
   function renderPersonaPopover() {
     els.personaPopover.innerHTML = "";
+    const listWrap = document.createElement("div");
+    listWrap.className = "persona-popover-list";
     const list = getAvailablePersonas();
     const active = getPersona(settings.personaId);
 
@@ -1529,7 +1534,7 @@
       });
 
       row.append(btn, editBtn);
-      els.personaPopover.appendChild(row);
+      listWrap.appendChild(row);
     }
 
     const footer = document.createElement("div");
@@ -1571,7 +1576,7 @@
     });
 
     footer.append(addBtn, resetBtn);
-    els.personaPopover.appendChild(footer);
+    els.personaPopover.append(listWrap, footer);
   }
 
   function getMimeTypeForLang(lang) {
