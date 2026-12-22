@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+const sync = app.slice(app.indexOf('  const cloudSyncTimers'), app.indexOf('  let webStatusRequestSeq'));
+
+function client(chats, remote, storage = new Map()) {
+  let online = false;
+  const env = vm.createContext({
+    chats, webStatus: { telegramId: 1 }, STORAGE_KEYS: { cloudChatDeletes: 'pending' },
+    localStorage: { getItem: (key) => storage.get(key) },
+    safeParse: (value, fallback) => value ? JSON.parse(value) : fallback,
+    safeStorageSet: (_, key, value) => storage.set(key, value),
+    isCloudAccountLinked: () => true, getRuntimeSettings: () => ({ webApiUrl: 'worker' }),
+    fetchWebChats: async () => remote.slice(),
+    deleteWebChat: async () => {
+      if (!online) throw new Error('offline');
+      remote.length = 0;
+    },
+    getActiveChat: () => null, activeChatId: null, isChatRunning: () => false,
+    saveChats() {}, renderChatList() {}, renderMessages() {},
+  });
+  vm.runInContext(sync, env);
+  return { env, goOnline: () => { online = true; } };
+}
+
+test('a newer clipped cloud snapshot keeps the older local prefix', async () => {
+  const messages = Array.from({ length: 61 }, (_, id) => ({ id: String(id), content: 'message' }));
+  const local = { id: 'chat', updatedAt: 1, messages };
+  const { env } = client([local], [{ ...local, updatedAt: 2, messages: messages.slice(1) }]);
+  await env.pullAndMergeCloudChats();
+  assert.equal(local.messages.length, 61);
+  assert.equal(local.messages[0].id, '0');
+});
+
+test('failed deletion stays hidden after restart and retries on the next sync', async () => {
+  const remote = [{ id: 'chat', updatedAt: 2, messages: [{ id: '1', content: 'message' }] }];
+  const storage = new Map();
+  const first = client([], remote, storage);
+  await first.env.deleteChatFromCloud('chat');
+  const restarted = client([], remote, storage);
+  await restarted.env.pullAndMergeCloudChats();
+  assert.equal(restarted.env.chats.length, 0);
+  assert.equal(remote.length, 1);
+  restarted.goOnline();
+  await restarted.env.pullAndMergeCloudChats();
+  assert.equal(remote.length, 0);
+  assert.equal(restarted.env.chats.length, 0);
+});
+
+test('a pull already in flight cannot resurrect a concurrently deleted chat', async () => {
+  const deleted = { id: 'chat', updatedAt: 2, messages: [{ id: '1', content: 'message' }] };
+  const remote = [deleted];
+  const { env, goOnline } = client([], remote);
+  goOnline();
+  let completeFetch;
+  env.fetchWebChats = () => new Promise((resolve) => { completeFetch = resolve; });
+  const pull = env.pullAndMergeCloudChats();
+  await Promise.resolve();
+  await env.deleteChatFromCloud('chat');
+  completeFetch([deleted]);
+  await pull;
+  assert.equal(env.chats.length, 0);
+});

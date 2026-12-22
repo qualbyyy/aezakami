@@ -60,6 +60,7 @@
   const STORAGE_KEYS = {
     settings: "qchat_settings_v1",
     chats: "qchat_chats_v1",
+    cloudChatDeletes: "qchat_cloud_chat_deletes_v1",
     activeChat: "qchat_active_chat_v1",
     sessionKeyPrefix: "qchat_session_key_v1",
     sessionTavilyKey: "qchat_session_tavily_v1",
@@ -3249,7 +3250,39 @@
   }
 
   const cloudSyncTimers = new Map();
+  const cloudSaves = new Map();
+  const cloudDeleteRequests = new Map();
+  const savedCloudDeletes = safeParse(localStorage.getItem(STORAGE_KEYS.cloudChatDeletes), []);
+  const pendingCloudDeletes = new Map(Array.isArray(savedCloudDeletes)
+    ? savedCloudDeletes.filter((entry) => Array.isArray(entry) && Array.isArray(entry[1]))
+    : []);
+  const deletedDuringCloudPull = new Set();
   let cloudPullInFlight = false;
+
+  function cloudChatAccount(runtime) {
+    return JSON.stringify([runtime.webApiUrl, webStatus?.telegramId]);
+  }
+
+  function persistCloudDeletes() {
+    safeStorageSet(localStorage, STORAGE_KEYS.cloudChatDeletes, JSON.stringify([...pendingCloudDeletes]));
+  }
+
+  function flushCloudDelete(runtime, account, chatId) {
+    const key = JSON.stringify([account, chatId]);
+    if (cloudDeleteRequests.has(key)) return cloudDeleteRequests.get(key);
+    const request = Promise.resolve(cloudSaves.get(key))
+      .then(() => deleteWebChat(runtime, chatId))
+      .then(() => {
+        const remaining = (pendingCloudDeletes.get(account) || []).filter((id) => id !== chatId);
+        if (remaining.length > 0) pendingCloudDeletes.set(account, remaining);
+        else pendingCloudDeletes.delete(account);
+        persistCloudDeletes();
+      })
+      .catch(() => {})
+      .finally(() => cloudDeleteRequests.delete(key));
+    cloudDeleteRequests.set(key, request);
+    return request;
+  }
 
   function scheduleCloudChatSync(chat) {
     if (!chat?.id || !isCloudAccountLinked() || !Array.isArray(chat.messages) || chat.messages.length === 0) return;
@@ -3258,7 +3291,13 @@
     const timer = setTimeout(() => {
       cloudSyncTimers.delete(chat.id);
       if (!isCloudAccountLinked()) return;
-      saveWebChat(getRuntimeSettings(), chat).catch(() => {});
+      const runtime = getRuntimeSettings();
+      const account = cloudChatAccount(runtime);
+      if ((pendingCloudDeletes.get(account) || []).includes(chat.id)) return;
+      const key = JSON.stringify([account, chat.id]);
+      const save = Promise.all([cloudSaves.get(key), saveWebChat(runtime, chat).catch(() => {})])
+        .finally(() => { if (cloudSaves.get(key) === save) cloudSaves.delete(key); });
+      cloudSaves.set(key, save);
     }, 900);
     cloudSyncTimers.set(chat.id, timer);
   }
@@ -3270,20 +3309,35 @@
       clearTimeout(prev);
       cloudSyncTimers.delete(chatId);
     }
-    deleteWebChat(getRuntimeSettings(), chatId).catch(() => {});
+    const runtime = getRuntimeSettings();
+    const account = cloudChatAccount(runtime);
+    const pending = pendingCloudDeletes.get(account) || [];
+    if (cloudPullInFlight) deletedDuringCloudPull.add(JSON.stringify([account, chatId]));
+    if (!pending.includes(chatId)) {
+      pendingCloudDeletes.set(account, [...pending, chatId]);
+      persistCloudDeletes();
+    }
+    return flushCloudDelete(runtime, account, chatId);
   }
 
   async function pullAndMergeCloudChats() {
     if (cloudPullInFlight || !isCloudAccountLinked()) return;
     cloudPullInFlight = true;
     try {
-      const remoteChats = await fetchWebChats(getRuntimeSettings());
+      const runtime = getRuntimeSettings();
+      const account = cloudChatAccount(runtime);
+      const pending = pendingCloudDeletes.get(account) || [];
+      await Promise.all(pending.map((id) => flushCloudDelete(runtime, account, id)));
+      const remoteChats = await fetchWebChats(runtime);
+      if (!isCloudAccountLinked() || cloudChatAccount(getRuntimeSettings()) !== account) return;
       if (!Array.isArray(remoteChats) || remoteChats.length === 0) return;
       let changed = false;
       const byId = new Map(chats.map((c) => [c.id, c]));
-      const activeChatNow = getActiveChat();
       for (const rc of remoteChats) {
         if (!rc?.id || !Array.isArray(rc.messages) || rc.messages.length === 0) continue;
+        if (pending.includes(rc.id)
+          || (pendingCloudDeletes.get(account) || []).includes(rc.id)
+          || deletedDuringCloudPull.has(JSON.stringify([account, rc.id]))) continue;
         const local = byId.get(rc.id);
         const rUpdated = Number(rc.updatedAt) || 0;
         if (!local) {
@@ -3311,7 +3365,12 @@
           });
           local.title = String(rc.title || local.title || "Новый чат").slice(0, 80);
           local.pinned = Boolean(rc.pinned);
-          local.messages = mergedMessages;
+          const firstRemoteIndex = local.messages.findIndex((message) => message.id === rc.messages[0].id);
+          const remoteIds = new Set(rc.messages.map((message) => message.id));
+          const localPrefix = firstRemoteIndex > 0
+            ? local.messages.slice(0, firstRemoteIndex).filter((message) => !remoteIds.has(message.id))
+            : [];
+          local.messages = [...localPrefix, ...mergedMessages];
           local.updatedAt = rUpdated;
           changed = true;
         }
@@ -3325,6 +3384,7 @@
       // не мешаем работе офлайн
     } finally {
       cloudPullInFlight = false;
+      deletedDuringCloudPull.clear();
     }
   }
 
@@ -6248,6 +6308,10 @@
 
   // ===== СОБЫТИЯ =====
   function bindEvents() {
+    window.addEventListener("online", () => {
+      if (isCloudAccountLinked()) pullAndMergeCloudChats();
+    });
+
     els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
     els.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
     els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
