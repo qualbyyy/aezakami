@@ -1880,7 +1880,34 @@ input[type="number"] {
   padding: 6px 18px max(10px, env(safe-area-inset-bottom));
   flex-shrink: 0;
   position: relative;
+  z-index: 4;
   background: var(--md-surface);
+}
+
+.chat-stage:not(.is-empty) .messages-scroll {
+  margin-bottom: -47px;
+  padding-bottom: 66px;
+}
+
+.chat-stage:not(.is-empty) .composer-wrap {
+  background: linear-gradient(to top, var(--md-surface) calc(100% - 47px), transparent calc(100% - 12px));
+  pointer-events: none;
+}
+
+.chat-stage:not(.is-empty) .composer-wrap > * {
+  pointer-events: auto;
+}
+
+.chat-stage:not(.is-empty) .composer-wrap > .composer-chips-bar {
+  pointer-events: none;
+}
+
+.chat-stage:not(.is-empty) .composer-chips-bar .composer-active-chips > * {
+  pointer-events: auto;
+}
+
+.chat-stage:not(.is-empty) .composer-wrap::before {
+  display: none;
 }
 
 .composer-wrap::before {
@@ -5451,6 +5478,10 @@ button.badge {
     font-size: 24px;
   }
 
+  .chat-stage:not(.is-empty) .messages-scroll {
+    padding-bottom: 62px;
+  }
+
   .messages-scroll {
     padding: 8px 12px 18px;
   }
@@ -6874,8 +6905,20 @@ button.badge {
   padding: 0 !important;
   gap: 0 !important;
   border-radius: 50% !important;
+  overflow: visible !important;
   justify-content: center !important;
   flex: 0 0 34px !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), 0 0 0 1px color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+}
+
+:root[data-theme="dark"] .composer-icon-toggle {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .composer-icon-toggle {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
 }
 
 .composer-icon-toggle > svg {
@@ -6888,13 +6931,14 @@ button.badge {
 .composer-icon-toggle[data-active="true"]::after {
   content: "";
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 6px;
-  height: 6px;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 1.5px var(--md-primary-container);
+  box-shadow: 0 0 0 2px var(--md-surface);
+  pointer-events: none;
 }
 
 .composer-meta-chip {

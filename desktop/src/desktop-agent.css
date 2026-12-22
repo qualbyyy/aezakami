@@ -59,10 +59,12 @@ body,
   padding: 0;
   border: 1px solid transparent;
   border-radius: 50%;
+  overflow: visible;
   background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
   font-family: inherit;
   flex: 0 0 34px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), 0 0 0 1px color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
   transition:
     background-color 160ms var(--ease-standard),
     color 160ms var(--ease-standard),
@@ -79,13 +81,14 @@ body,
 .desktop-folder-chip[data-active="true"]::after {
   content: "";
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 6px;
-  height: 6px;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 1.5px var(--md-primary-container);
+  box-shadow: 0 0 0 2px var(--md-surface);
+  pointer-events: none;
 }
 
 .desktop-folder-chip:hover {
@@ -200,13 +203,14 @@ body,
 .desktop-trust-btn[data-mode="auto_all"]::after {
   content: "";
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 6px;
-  height: 6px;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 1.5px var(--md-surface);
+  box-shadow: 0 0 0 2px var(--md-surface);
+  pointer-events: none;
 }
 
 .desktop-trust-popover {
@@ -1263,11 +1267,13 @@ details[open] > summary .agent-steps-chevron {
   padding: 0;
   border: 1px solid transparent;
   border-radius: 50%;
+  overflow: visible;
   background: var(--md-tertiary-container);
   color: var(--md-on-tertiary-container);
   font-family: inherit;
   flex: 0 0 34px;
   cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), 0 0 0 1px color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
   transition: filter 140ms var(--ease-standard), transform 220ms var(--spring-fast-spatial, var(--spring-spatial));
 }
 
@@ -1283,13 +1289,14 @@ details[open] > summary .agent-steps-chevron {
 
 .desktop-mcp-chip-dot {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 6px;
-  height: 6px;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 0 1.5px var(--md-tertiary-container);
+  box-shadow: 0 0 0 2px var(--md-surface);
+  pointer-events: none;
 }
 
 .desktop-mcp-chip[hidden] {
