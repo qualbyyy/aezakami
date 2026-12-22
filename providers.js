@@ -1316,9 +1316,19 @@
     return fetchWebJson(settings, "/revoke", { method: "POST", body: "{}" }, true);
   }
 
-  async function fetchWebChats(settings) {
-    const data = await fetchWebJson(settings, "/chats", { method: "GET" }, false);
-    return Array.isArray(data?.chats) ? data.chats : [];
+  async function fetchWebChats(settings, knownIds) {
+    const chats = [];
+    const deletedChatIds = [];
+    for (let offset = 0; offset === 0 || offset < knownIds.length; offset += 40) {
+      const query = new URLSearchParams();
+      for (const id of knownIds.slice(offset, offset + 40)) query.append("known", id);
+      if (offset > 0) query.set("deletionsOnly", "1");
+      const path = query.size ? `/chats?${query}` : "/chats";
+      const data = await fetchWebJson(settings, path, { method: "GET" }, false);
+      if (offset === 0 && Array.isArray(data?.chats)) chats.push(...data.chats);
+      if (Array.isArray(data?.deletedChatIds)) deletedChatIds.push(...data.deletedChatIds);
+    }
+    return { chats, deletedChatIds };
   }
 
   async function saveWebChat(settings, chat) {
@@ -1338,6 +1348,7 @@
                 id: m.id,
                 role: m.role,
                 content: m.content,
+                contentTruncated: m.contentTruncated,
                 sources: m.sources,
                 searchQuery: m.searchQuery,
                 model: m.model,

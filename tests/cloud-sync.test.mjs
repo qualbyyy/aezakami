@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const sync = app.slice(app.indexOf('  const cloudSyncTimers'), app.indexOf('  let webStatusRequestSeq'));
 
-function client(chats, remote, storage = new Map()) {
+function client(chats, remote, storage = new Map(), fetchChats) {
   let online = false;
   const env = vm.createContext({
     chats, webStatus: { telegramId: 1 }, STORAGE_KEYS: { cloudChatDeletes: 'pending' },
@@ -14,7 +14,8 @@ function client(chats, remote, storage = new Map()) {
     safeParse: (value, fallback) => value ? JSON.parse(value) : fallback,
     safeStorageSet: (_, key, value) => storage.set(key, value),
     isCloudAccountLinked: () => true, getRuntimeSettings: () => ({ webApiUrl: 'worker' }),
-    fetchWebChats: async () => remote.slice(),
+    fetchWebChats: fetchChats || (async () => ({ chats: remote.slice(), deletedChatIds: [] })),
+    readyChats: new Set(), clearTimeout,
     deleteWebChat: async () => {
       if (!online) throw new Error('offline');
       remote.length = 0;
@@ -60,7 +61,28 @@ test('a pull already in flight cannot resurrect a concurrently deleted chat', as
   const pull = env.pullAndMergeCloudChats();
   await Promise.resolve();
   await env.deleteChatFromCloud('chat');
-  completeFetch([deleted]);
+  completeFetch({ chats: [deleted], deletedChatIds: [] });
   await pull;
   assert.equal(env.chats.length, 0);
+});
+
+test('a newer clipped cloud message keeps the complete local text', async () => {
+  const content = 'x'.repeat(17000);
+  const local = { id: 'chat', updatedAt: 1, messages: [{ id: '1', content }] };
+  const { env } = client([local], [], new Map(), async () => ({
+    chats: [{ ...local, updatedAt: 2, messages: [{ id: '1', content: content.slice(0, 16000), contentTruncated: true }] }],
+    deletedChatIds: [],
+  }));
+  await env.pullAndMergeCloudChats();
+  assert.equal(local.updatedAt, 2);
+  assert.equal(local.messages[0].content, content);
+});
+
+test('explicit cloud deletions remove local copies without removing other chats', async () => {
+  const { env } = client([
+    { id: 'deleted', messages: [{ id: '1' }] },
+    { id: 'retained', messages: [{ id: '2' }] },
+  ], [], new Map(), async () => ({ chats: [], deletedChatIds: ['deleted'] }));
+  await env.pullAndMergeCloudChats();
+  assert.deepEqual(Array.from(env.chats, (chat) => chat.id), ['retained']);
 });

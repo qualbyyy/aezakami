@@ -3328,14 +3328,31 @@
       const account = cloudChatAccount(runtime);
       const pending = pendingCloudDeletes.get(account) || [];
       await Promise.all(pending.map((id) => flushCloudDelete(runtime, account, id)));
-      const remoteChats = await fetchWebChats(runtime);
+      const { chats: remoteChats, deletedChatIds } = await fetchWebChats(runtime, chats.map((chat) => chat.id));
       if (!isCloudAccountLinked() || cloudChatAccount(getRuntimeSettings()) !== account) return;
-      if (!Array.isArray(remoteChats) || remoteChats.length === 0) return;
+      const deleted = new Set(deletedChatIds);
       let changed = false;
+      for (const chat of chats) {
+        if (!deleted.has(chat.id)) continue;
+        if (isChatRunning(chat.id)) stopChatRun(chat.id, { byUser: true });
+        clearTimeout(cloudSyncTimers.get(chat.id));
+        cloudSyncTimers.delete(chat.id);
+        readyChats.delete(chat.id);
+        changed = true;
+      }
+      if (changed) {
+        chats = chats.filter((chat) => !deleted.has(chat.id));
+        if (deleted.has(activeChatId)) {
+          editingMsgId = null;
+          setActiveChatId(chats[0]?.id || null);
+          setStreamingUI(isChatRunning(activeChatId));
+          updateComposerState();
+        }
+      }
       const byId = new Map(chats.map((c) => [c.id, c]));
       for (const rc of remoteChats) {
         if (!rc?.id || !Array.isArray(rc.messages) || rc.messages.length === 0) continue;
-        if (pending.includes(rc.id)
+        if (deleted.has(rc.id) || pending.includes(rc.id)
           || (pendingCloudDeletes.get(account) || []).includes(rc.id)
           || deletedDuringCloudPull.has(JSON.stringify([account, rc.id]))) continue;
         const local = byId.get(rc.id);
@@ -3358,10 +3375,19 @@
           );
           const mergedMessages = rc.messages.map((rm) => {
             const lm = rm?.id ? localById.get(rm.id) : null;
-            if (lm && Array.isArray(lm.attachments) && lm.attachments.length > 0 && !rm.attachments) {
-              return { ...rm, attachments: lm.attachments };
+            if (!lm) return rm;
+            const merged = { ...rm };
+            if (Array.isArray(lm.attachments) && lm.attachments.length > 0 && !rm.attachments) {
+              merged.attachments = lm.attachments;
             }
-            return rm;
+            const clipped = rm.contentTruncated === true
+              || (rm.contentTruncated === undefined && rm.content?.length === 16000);
+            if (clipped && typeof lm.content === "string" && typeof rm.content === "string"
+              && lm.content.length > rm.content.length && lm.content.startsWith(rm.content)) {
+              merged.content = lm.content;
+              merged.contentTruncated = lm.contentTruncated;
+            }
+            return merged;
           });
           local.title = String(rc.title || local.title || "Новый чат").slice(0, 80);
           local.pinned = Boolean(rc.pinned);
@@ -6308,9 +6334,8 @@
 
   // ===== СОБЫТИЯ =====
   function bindEvents() {
-    window.addEventListener("online", () => {
-      if (isCloudAccountLinked()) pullAndMergeCloudChats();
-    });
+    window.addEventListener("online", pullAndMergeCloudChats);
+    window.addEventListener("focus", pullAndMergeCloudChats);
 
     els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
     els.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
