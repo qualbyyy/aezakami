@@ -6802,7 +6802,7 @@
         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--android-inset-top")) ||
         0;
       const avail = Math.max(160, Math.floor(btnRect.top - safeTop - 22));
-      els.composerSecondaryTools.style.maxHeight = `${Math.min(460, avail)}px`;
+      els.composerSecondaryTools.style.maxHeight = `${Math.min(640, avail)}px`;
     };
 
     els.mobileToolsBtn.addEventListener("click", (e) => {

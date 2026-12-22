@@ -1767,6 +1767,11 @@
         ? [
             "- Чтобы понять содержимое папки, сначала вызови inspect_folder (экономит шаги и лимиты).",
             "- Для PDF, DOCX, PPTX, XLSX/ODS и CSV используй read_document, для изображений — read_image, для .zip/.locus — inspect_archive.",
+            ...(hasActiveGitHubRepo() && caps.github
+              ? [
+                  "- Для файлов подключённого GitHub-репозитория используй github_list_dir / github_read_file / github_search_code / github_write_file (не локальные list_dir / read_file, если файла нет в рабочей папке).",
+                ]
+              : []),
             ...(caps.scripts
               ? ["- Для автоматизаций, обработки таблиц, графиков, конвертации или массовой обработки используй run_script (Python/Node/Shell) — пользователь сразу увидит созданные файлы и сможет их открыть."]
               : []),
@@ -1896,6 +1901,33 @@
     return null;
   }
 
+  const TOOL_WRAPPER_NAMES = new Set(["tool_call", "function_call", "tool_use", "call_tool", "invoke"]);
+
+  function unwrapToolCall(rawName, rawArgs) {
+    let name = String(rawName || "").trim();
+    let args = rawArgs;
+    for (let depth = 0; depth < 3; depth++) {
+      if (!TOOL_WRAPPER_NAMES.has(name.toLowerCase())) break;
+      const inner = typeof args === "string" ? parseJsonToolObject(args) : args;
+      if (!inner || typeof inner !== "object" || Array.isArray(inner)) break;
+      const nextName = String(inner.name || inner.tool || inner.function?.name || "").trim();
+      if (!nextName) break;
+      let nextArgs = inner.arguments ?? inner.args ?? inner.parameters ?? inner.function?.arguments;
+      if (typeof nextArgs === "string") {
+        nextArgs = parseJsonToolObject(nextArgs) || {};
+      } else if (!nextArgs || typeof nextArgs !== "object" || Array.isArray(nextArgs)) {
+        nextArgs = {};
+        for (const [k, v] of Object.entries(inner)) {
+          if (k === "name" || k === "tool" || k === "function" || k === "type" || k === "id") continue;
+          nextArgs[k] = v;
+        }
+      }
+      name = nextName;
+      args = nextArgs;
+    }
+    return { name, args: normalizeToolArgs(name, args) };
+  }
+
   function normalizeToolArgs(fnName, rawArgs) {
     const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? { ...rawArgs } : {};
     if (fnName === "run_command") {
@@ -1975,10 +2007,11 @@
           args[paramName] = rawVal;
         }
       }
+      const unwrapped = unwrapToolCall(fnName, args);
       calls.push({
         id: `xml_${Date.now()}_${startIdx + calls.length}`,
-        name: fnName,
-        args: normalizeToolArgs(fnName, args),
+        name: unwrapped.name,
+        args: unwrapped.args,
       });
     }
     return calls;
@@ -2010,10 +2043,11 @@
             argsObj[k] = v;
           }
         }
+        const unwrapped = unwrapToolCall(fnName, argsObj);
         calls.push({
           id: `xml_${Date.now()}_${calls.length}`,
-          name: fnName,
-          args: normalizeToolArgs(fnName, argsObj),
+          name: unwrapped.name,
+          args: unwrapped.args,
         });
       }
     }
@@ -2455,8 +2489,10 @@
     return text;
   }
 
-  async function executeTool(name, rawArgs, steps, signal, opts = {}) {
-    const args = normalizeToolArgs(name, rawArgs);
+  async function executeTool(rawName, rawArgs, steps, signal, opts = {}) {
+    const unwrappedCall = unwrapToolCall(rawName, rawArgs);
+    const name = unwrappedCall.name;
+    const args = unwrappedCall.args;
     const isExtended = Boolean(opts.isExtended);
     const maxTimeoutSecs = isExtended ? CMD_TIMEOUT_EXTENDED : CMD_TIMEOUT_STANDARD;
     try {
@@ -3250,12 +3286,13 @@
         const message = String(args?.message || "chore: update via AezakamiAI Agent").trim();
         const content = String(args?.content ?? "");
         const repoName = args?.repo ? String(args.repo) : githubStatus.activeRepo || "GitHub";
-        const ok = await requestApproval({
+        const ok = await requestActionApproval("github_write_file", trustMode === "ask", {
           title: "Коммит в GitHub?",
           subtitle: `${repoName} · ${path}`,
-          preview: `${message}\n\n${content.slice(0, 600)}`,
-          action: "github_write_file",
-          kind: "edit",
+          riskLabel: "Коммит",
+          riskLevel: "normal",
+          previewHtml: `${message}\n\n${content.slice(0, 600)}`,
+          detailsLabel: "содержимое коммита",
           signal,
         });
         if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил коммит в GitHub." });
@@ -3275,12 +3312,13 @@
 
       if (name === "github_create_branch") {
         const branch = String(args?.branch || "").trim();
-        const ok = await requestApproval({
+        const ok = await requestActionApproval("github_create_branch", trustMode === "ask", {
           title: "Создать ветку GitHub?",
           subtitle: `${args?.repo || githubStatus.activeRepo || "GitHub"} · ${branch}`,
-          preview: `Новая ветка: ${branch}`,
-          action: "github_create_branch",
-          kind: "edit",
+          riskLabel: "Ветка",
+          riskLevel: "normal",
+          previewHtml: `Новая ветка: ${branch}`,
+          detailsLabel: "детали",
           signal,
         });
         if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил создание ветки." });
@@ -3298,12 +3336,13 @@
       if (name === "github_create_pr") {
         const title = String(args?.title || "").trim();
         const head = String(args?.head || "").trim();
-        const ok = await requestApproval({
+        const ok = await requestActionApproval("github_create_pr", trustMode !== "auto_all", {
           title: "Открыть Pull Request?",
           subtitle: `${args?.repo || githubStatus.activeRepo || "GitHub"} · ${head}`,
-          preview: `${title}\n\n${String(args?.body || "").slice(0, 600)}`,
-          action: "github_create_pr",
-          kind: "exec",
+          riskLabel: "Pull Request",
+          riskLevel: "high",
+          previewHtml: `${title}\n\n${String(args?.body || "").slice(0, 600)}`,
+          detailsLabel: "описание PR",
           signal,
         });
         if (!ok.approved) return JSON.stringify({ error: "Пользователь отклонил создание PR." });
