@@ -1353,16 +1353,56 @@
   }
 
   function cycleTheme() {
-    if (settings.theme === "auto") {
-      const explicit = document.documentElement.dataset.theme;
-      const isDarkNow =
-        explicit === "dark" ||
-        (explicit !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
-      applyTheme(isDarkNow ? "light" : "dark");
-    } else {
-      applyTheme(settings.theme === "dark" ? "light" : "dark");
+    const next =
+      settings.theme === "auto"
+        ? (() => {
+            const explicit = document.documentElement.dataset.theme;
+            const isDarkNow =
+              explicit === "dark" ||
+              (explicit !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+            return isDarkNow ? "light" : "dark";
+          })()
+        : settings.theme === "dark"
+          ? "light"
+          : "dark";
+
+    const commitTheme = () => {
+      applyTheme(next);
+      saveSettingsToStorage();
+    };
+
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    if (typeof document.startViewTransition !== "function" || reduceMotion) {
+      commitTheme();
+      return;
     }
-    saveSettingsToStorage();
+
+    const rect = els.themeToggleBtn?.getBoundingClientRect();
+    const x = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const y = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+
+    const transition = document.startViewTransition(commitTheme);
+    transition.ready
+      .then(() => {
+        document.documentElement.animate(
+          {
+            clipPath: [
+              `circle(0px at ${x}px ${y}px)`,
+              `circle(${endRadius}px at ${x}px ${y}px)`,
+            ],
+          },
+          {
+            duration: 380,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          }
+        );
+      })
+      .catch(() => {});
   }
 
   const REASONING_LEVELS = [

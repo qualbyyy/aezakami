@@ -472,6 +472,8 @@ body {
   flex-direction: column;
   gap: 2px;
   padding-right: 2px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 14px, #000 calc(100% - 18px), transparent 100%);
 }
 
 .chat-empty-note {
@@ -1926,6 +1928,8 @@ input[type="number"] {
 .chat-stage:not(.is-empty) .messages-scroll {
   margin-bottom: -47px;
   padding-bottom: 66px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 28px);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 28px);
 }
 
 .chat-stage:not(.is-empty) .composer-wrap {
@@ -3873,6 +3877,37 @@ input[type="search"]::-webkit-search-results-decoration {
 .code-icon-btn.is-copied {
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
+  animation: codeCopiedPop 240ms var(--spring-spatial);
+}
+
+@keyframes codeCopiedPop {
+  0% { transform: scale(0.84); }
+  100% { transform: scale(1); }
+}
+
+::selection {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-icon-btn.is-copied {
+    animation: none;
+  }
 }
 
 .code-preview-btn {
