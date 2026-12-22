@@ -3031,7 +3031,14 @@
     }
 
     if (els.chatActionsGroup) {
-      els.chatActionsGroup.hidden = !hasMessages;
+      els.chatActionsGroup.hidden = false;
+      els.chatActionsGroup.classList.toggle("is-single", !hasMessages);
+    }
+    if (els.topCompactChatBtn) {
+      els.topCompactChatBtn.hidden = !hasMessages;
+    }
+    if (els.exportBtn) {
+      els.exportBtn.hidden = !hasMessages;
     }
 
     const isPremSelected = isPremiumProviderMode() || (isPremium && builtin);

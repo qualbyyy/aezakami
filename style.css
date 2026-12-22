@@ -1239,9 +1239,46 @@ input[type="number"] {
   filter: brightness(0.93);
 }
 
+.chat-header-group {
+  background: var(--md-surface-container-high);
+  border-radius: var(--shape-pill);
+  padding: 3px;
+  gap: 2px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
 .chat-header-group .m3-group-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--shape-pill);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  padding: 0;
+}
+
+.chat-header-group .m3-group-btn:hover {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.chat-header-group .m3-group-btn[hidden] {
+  display: none;
+}
+
+.chat-header-group.is-single {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.chat-header-group.is-single .m3-group-btn {
   width: 40px;
   height: 40px;
+  background: var(--md-surface-container-high);
+}
+
+.chat-header-group.is-single .m3-group-btn:hover {
+  background: var(--md-surface-container-highest);
 }
 
 @media (max-width: 520px) {
@@ -1250,14 +1287,16 @@ input[type="number"] {
   }
 
   .chat-header-group {
-    gap: 2px;
+    padding: 2px;
+    gap: 1px;
   }
 
   .chat-header-group .m3-group-btn {
-    width: 35px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
   }
 
+  .chat-header-group.is-single .m3-group-btn,
   .top-new-chat-btn {
     width: 36px;
     height: 36px;
@@ -4850,7 +4889,18 @@ input[type="search"]::-webkit-search-results-decoration {
 @keyframes popoverIn {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translateY(14px) scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popoverSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -4883,8 +4933,22 @@ input[type="search"]::-webkit-search-results-decoration {
 
 .model-popover:not([hidden]),
 .persona-popover:not([hidden]) {
-  animation: popoverIn 220ms var(--spring-spatial);
-  transform-origin: bottom center;
+  animation: popoverIn 280ms var(--spring-spatial);
+  transform-origin: bottom left;
+}
+
+.usage-popover:not([hidden]) {
+  animation: popoverIn 280ms var(--spring-spatial);
+  transform-origin: bottom right;
+}
+
+@media (max-width: 640px) {
+  .model-popover:not([hidden]),
+  .persona-popover:not([hidden]),
+  .usage-popover:not([hidden]) {
+    animation: popoverSheetIn 300ms var(--spring-spatial);
+    transform-origin: bottom center;
+  }
 }
 
 .sources-capsule-wrap[open] .sources-drawer {
@@ -6672,7 +6736,7 @@ button.badge {
   right: auto;
   bottom: calc(100% + 10px);
   width: min(264px, calc(100vw - 24px));
-  max-height: min(62dvh, 460px);
+  max-height: min(78dvh, 640px);
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -6698,7 +6762,8 @@ button.badge {
 
 .composer-secondary-tools.is-open {
   display: flex;
-  animation: popoverIn 220ms var(--spring-fast-spatial);
+  transform-origin: bottom left;
+  animation: popoverIn 280ms var(--spring-spatial);
 }
 
 .composer-menu-row {
@@ -6706,6 +6771,7 @@ button.badge {
   align-items: center;
   gap: 4px;
   width: 100%;
+  flex-shrink: 0;
 }
 
 .composer-menu-row > .composer-menu-item {
@@ -6724,6 +6790,7 @@ button.badge {
   gap: 10px;
   font-size: 13.5px;
   font-weight: 500;
+  flex-shrink: 0;
 }
 
 .composer-menu-item .tool-chip-label {
@@ -6896,6 +6963,38 @@ button.badge {
   overflow: visible;
 }
 
+.composer-active-chips > #desktopFolderChip,
+.composer-active-chips > #desktopGithubChip {
+  order: 1;
+  flex: 0 0 34px;
+}
+
+.composer-active-chips > #searchStatusChip {
+  order: 2;
+  flex: 0 0 34px;
+}
+
+.composer-active-chips > #personaStatusChip {
+  order: 3;
+  flex: 0 0 34px;
+}
+
+.composer-active-chips > #desktopTrustBtn {
+  order: 4;
+  flex: 0 0 34px;
+}
+
+.composer-active-chips > #desktopMcpChip {
+  order: 5;
+  flex: 0 0 34px;
+}
+
+.composer-active-chips > #desktopModeSeg,
+.composer-active-chips > #desktopRulesBtn,
+.composer-active-chips > #desktopSkillsBtn {
+  display: none !important;
+}
+
 .composer-icon-toggle {
   position: relative;
   width: 34px !important;
@@ -7015,6 +7114,7 @@ button.badge {
   padding: 4px 12px 6px 39px;
   box-sizing: border-box;
   width: 100%;
+  flex-shrink: 0;
 }
 
 .composer-sources-label {
@@ -7712,38 +7812,6 @@ input[type="number"] {
     flex-wrap: nowrap;
     overflow: visible;
     min-width: 0;
-  }
-
-  .composer-active-chips > #desktopFolderChip,
-  .composer-active-chips > #desktopGithubChip {
-    order: 1;
-    flex: 0 0 34px;
-  }
-
-  .composer-active-chips > #searchStatusChip {
-    order: 2;
-    flex: 0 0 34px;
-  }
-
-  .composer-active-chips > #personaStatusChip {
-    order: 3;
-    flex: 0 0 34px;
-  }
-
-  .composer-active-chips > #desktopTrustBtn {
-    order: 4;
-    flex: 0 0 34px;
-  }
-
-  .composer-active-chips > #desktopMcpChip {
-    order: 5;
-    flex: 0 0 34px;
-  }
-
-  .composer-active-chips > #desktopModeSeg,
-  .composer-active-chips > #desktopRulesBtn,
-  .composer-active-chips > #desktopSkillsBtn {
-    display: none !important;
   }
 
   .composer-meta-chip {

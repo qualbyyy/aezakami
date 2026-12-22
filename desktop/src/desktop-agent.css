@@ -246,6 +246,11 @@ body,
   display: none !important;
 }
 
+.desktop-trust-popover:not([hidden]) {
+  transform-origin: bottom left;
+  animation: popoverIn 280ms var(--spring-spatial);
+}
+
 .desktop-trust-option {
   width: 100%;
   border: none;
@@ -855,6 +860,11 @@ details[open] > summary .agent-steps-chevron {
 
 .desktop-skills-popover[hidden] {
   display: none !important;
+}
+
+.desktop-skills-popover:not([hidden]) {
+  transform-origin: bottom left;
+  animation: popoverIn 280ms var(--spring-spatial);
 }
 
 .desktop-skills-section {
@@ -2212,9 +2222,13 @@ body.is-android-app .modal-inner {
   }
 }
 
-/* Secondary agent controls shown inside '+' menu on mobile */
-.desktop-menu-only-mobile {
+/* Secondary agent controls shown inside '+' menu on desktop and mobile */
+.desktop-menu-only-mobile[hidden] {
   display: none !important;
+}
+
+.desktop-menu-only-mobile:not([hidden]) {
+  display: flex !important;
 }
 
 .desktop-menu-mode-row {
@@ -2225,6 +2239,7 @@ body.is-android-app .modal-inner {
   padding: 5px 8px 5px 12px;
   box-sizing: border-box;
   width: 100%;
+  flex-shrink: 0;
 }
 
 .desktop-menu-mode-label {
@@ -2254,15 +2269,12 @@ body.is-android-app .modal-inner {
 
 .desktop-menu-divider {
   height: 1px;
-  margin: 4px 8px;
-  background: color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  flex-shrink: 0;
+  margin: 4px 10px;
+  background: color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
 }
 
 @media (max-width: 640px) {
-  .desktop-menu-only-mobile:not([hidden]) {
-    display: flex !important;
-  }
-
   .desktop-folder-chip,
   .desktop-mcp-chip {
     flex: 0 0 34px !important;
@@ -2306,6 +2318,12 @@ body.is-android-app .modal-inner {
     height: var(--meta-pill-h, 30px);
     padding: 0 11px;
     font-size: 12px;
+  }
+
+  .desktop-trust-popover:not([hidden]),
+  .desktop-skills-popover:not([hidden]) {
+    transform-origin: bottom center;
+    animation: popoverSheetIn 300ms var(--spring-spatial);
   }
 
   .desktop-trust-popover,

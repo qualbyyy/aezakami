@@ -4772,18 +4772,23 @@
       }
     }
 
-    // Folder icon toggle is always visible inside the agent app so user can tap it directly
-    folderChip.hidden = false;
-    if (workspace) {
-      folderChip.dataset.active = "true";
-      folderChipName.textContent = workspace.name;
-      folderChip.title = `Папка: ${workspace.path} — нажми, чтобы сменить`;
-      folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", `Папка: ${workspace.name}`);
-    } else {
+    // Show GitHub icon instead of Folder icon in the compact row when a repo is selected
+    if (ghActive) {
+      folderChip.hidden = true;
       folderChip.dataset.active = "false";
-      folderChipName.textContent = "";
-      folderChip.title = "Выбрать рабочую папку";
-      folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", "Выбрать рабочую папку");
+    } else {
+      folderChip.hidden = false;
+      if (workspace) {
+        folderChip.dataset.active = "true";
+        folderChipName.textContent = workspace.name;
+        folderChip.title = `Папка: ${workspace.path} — нажми, чтобы сменить`;
+        folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", `Папка: ${workspace.name}`);
+      } else {
+        folderChip.dataset.active = "false";
+        folderChipName.textContent = "";
+        folderChip.title = "Выбрать рабочую папку";
+        folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", "Выбрать рабочую папку");
+      }
     }
 
     if (!active) {
@@ -4827,7 +4832,7 @@
     }
 
     if (githubChip) {
-      if (ghActive && !workspace) {
+      if (ghActive) {
         const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
         githubChip.hidden = false;
         githubChip.dataset.active = "true";
@@ -7048,10 +7053,11 @@
       menu.prepend(githubMenuRow);
       menu.prepend(folderRow);
 
-      // Mobile '+' menu agent controls (Действие | План, Правила, Навыки)
+      // '+' menu agent controls on desktop and mobile (Действие | План, Правила, Навыки)
       menuAgentDivider = document.createElement("div");
       menuAgentDivider.id = "desktopMenuAgentDivider";
-      menuAgentDivider.className = "desktop-menu-divider desktop-menu-only-mobile";
+      menuAgentDivider.className = "composer-menu-divider desktop-menu-divider desktop-menu-only-mobile";
+      menuAgentDivider.setAttribute("role", "separator");
       menuAgentDivider.hidden = true;
 
       modeMenuRow = document.createElement("div");
