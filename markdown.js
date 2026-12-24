@@ -590,7 +590,7 @@
         const label = isThinking ? (thinkStalled ? stallText : livePhrase) : "Размышления";
         const tail = isThinking ? extractThinkTail(part.value) : "";
         const tailHtml = tail
-          ? `<div class="think-tail-preview" aria-hidden="true">${escapeHtml(tail)}</div>`
+          ? `<div class="think-tail-preview" aria-hidden="true"><span class="think-tail-text">${escapeHtml(tail)}</span></div>`
           : "";
         if (isThinking) ensureThinkingTicker();
         const timerHtml = isThinking
@@ -606,7 +606,7 @@
           `</span>` +
           tailHtml +
           `</summary>` +
-          `<div class="think-content">${escapeHtml(part.value)}</div>` +
+          `<div class="think-content-wrap"><div class="think-content">${escapeHtml(part.value)}</div></div>` +
           `</details>`;
       } else {
         html += renderBlocks(part.value, blockCtx);

@@ -195,6 +195,7 @@
     temperature: 0.7,
     maxTokens: "",
     stream: true,
+    thinkBlur: true,
     persistKey: true,
     webSearchDefault: false,
     searchProvider: "ddg",
@@ -368,6 +369,7 @@
     tokensDecBtn: $("tokensDecBtn"),
     tokensIncBtn: $("tokensIncBtn"),
     streamCheckbox: $("streamCheckbox"),
+    thinkBlurCheckbox: $("thinkBlurCheckbox"),
     resetAllBtn: $("resetAllBtn"),
     testConnectionBtn: $("testConnectionBtn"),
     saveSettingsBtn: $("saveSettingsBtn"),
@@ -1324,6 +1326,10 @@
         m.setAttribute("content", hex);
       }
     });
+  }
+
+  function applyThinkBlur(enabled) {
+    document.documentElement.dataset.thinkBlur = enabled === false ? "off" : "on";
   }
 
   function applyTheme(mode) {
@@ -5057,6 +5063,18 @@
     scrollToBottom(true);
   }
 
+  els.messagesList.addEventListener(
+    "scroll",
+    (e) => {
+      const target = e.target;
+      if (target && target.classList && target.classList.contains("think-content")) {
+        const wrap = target.closest(".think-content-wrap");
+        if (wrap) wrap.classList.toggle("has-scroll-top", target.scrollTop > 4);
+      }
+    },
+    true
+  );
+
   els.messagesList.addEventListener("click", (e) => {
     const imgEl = e.target.closest(".msg-image-preview");
     if (imgEl && imgEl.src) {
@@ -5713,6 +5731,9 @@
     closeAllM3Selects();
     modalEl.classList.remove("active");
     modalEl.setAttribute("aria-hidden", "true");
+    if (modalEl === els.settingsModal) {
+      applyThinkBlur(settings.thinkBlur !== false);
+    }
   }
 
   const PRICES_VENDOR_ORDER = [
@@ -6085,6 +6106,7 @@
     updateRangeFill(els.temperatureInput);
     els.maxTokensInput.value = settings.maxTokens ? String(settings.maxTokens) : "";
     els.streamCheckbox.checked = Boolean(settings.stream);
+    if (els.thinkBlurCheckbox) els.thinkBlurCheckbox.checked = settings.thinkBlur !== false;
     els.apiKeyInput.type = "password";
 
     switchSettingsTab(tab);
@@ -6133,6 +6155,7 @@
       temperature: Number(els.temperatureInput.value),
       maxTokens: els.maxTokensInput.value.trim(),
       stream: els.streamCheckbox.checked,
+      thinkBlur: els.thinkBlurCheckbox ? els.thinkBlurCheckbox.checked : settings.thinkBlur !== false,
     };
   }
 
@@ -6191,8 +6214,10 @@
       temperature: form.temperature,
       maxTokens: form.maxTokens,
       stream: form.stream,
+      thinkBlur: form.thinkBlur,
       keysByProvider: { ...draftKeys },
     };
+    applyThinkBlur(settings.thinkBlur !== false);
 
     const prevTavily = String(settings.tavilyKey || "").trim();
     const hadServerTavily = Boolean(webStatus?.tavilyConfigured);
@@ -7946,6 +7971,12 @@
     }
 
     applyTheme(settings.theme);
+    applyThinkBlur(settings.thinkBlur !== false);
+    if (els.thinkBlurCheckbox) {
+      els.thinkBlurCheckbox.addEventListener("change", () => {
+        applyThinkBlur(els.thinkBlurCheckbox.checked);
+      });
+    }
     initTelegramMiniApp();
     loadTelegramSdkIfNeeded();
     updatePersonaUI();

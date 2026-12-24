@@ -563,7 +563,6 @@ fn stdio_rpc_call(
 }
 
 fn parse_sse_jsonrpc(body: &str, rpc_id: Option<u64>) -> Option<Value> {
-    let mut last_valid = None;
     for line in body.lines() {
         let trimmed = line.trim();
         let Some(data) = trimmed.strip_prefix("data:") else {
@@ -574,15 +573,12 @@ fn parse_sse_jsonrpc(body: &str, rpc_id: Option<u64>) -> Option<Value> {
             continue;
         }
         if let Ok(v) = serde_json::from_str::<Value>(payload) {
-            if let Some(expected) = rpc_id {
-                if v.get("id").and_then(|x| x.as_u64()) == Some(expected) {
-                    return Some(v);
-                }
+            if v.get("id").and_then(Value::as_u64) == rpc_id {
+                return Some(v);
             }
-            last_valid = Some(v);
         }
     }
-    last_valid
+    None
 }
 
 async fn http_rpc_call(
@@ -634,7 +630,7 @@ async fn http_rpc_call(
         .body(serde_json::to_string(&payload).map_err(|e| e.to_string())?)
         .send()
         .await
-        .map_err(|e| format!("Ошибка сети MCP ({url}): {e}"))?;
+        .map_err(|e| format!("Ошибка сети MCP: {}", e.without_url()))?;
 
     if let Some(sid) = resp
         .headers()
@@ -653,34 +649,47 @@ async fn http_rpc_call(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_lowercase();
+    if !status.is_success() {
+        return Err(format!("HTTP MCP вернул {status}"));
+    }
+    if rpc_id.is_none() {
+        return Ok(Value::Null);
+    }
+    let is_sse = content_type.contains("text/event-stream");
+    let mut scanned = 0;
     let mut body_bytes = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Не удалось прочитать ответ MCP: {e}"))?;
+        let chunk = chunk.map_err(|e| format!("Не удалось прочитать ответ MCP: {}", e.without_url()))?;
         if body_bytes.len().saturating_add(chunk.len()) > MAX_MCP_HTTP_BODY_BYTES {
             return Err("Ответ HTTP MCP превысил допустимый лимит (4 МБ).".to_string());
         }
         body_bytes.extend_from_slice(&chunk);
+        if is_sse {
+            while let Some(end) = body_bytes[scanned..].iter().position(|b| *b == b'\n') {
+                let line = &body_bytes[scanned..scanned + end];
+                if let Some(msg) = parse_sse_jsonrpc(&String::from_utf8_lossy(line), rpc_id) {
+                    return rpc_response(msg, rpc_id, method);
+                }
+                scanned += end + 1;
+            }
+        }
     }
-    let text = String::from_utf8_lossy(&body_bytes).into_owned();
-
-    if !status.is_success() {
-        let preview: String = text.chars().take(300).collect();
-        return Err(format!("HTTP MCP вернул {status}: {preview}"));
-    }
-
-    if rpc_id.is_none() || text.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-
-    let msg = if content_type.contains("text/event-stream") || text.trim_start().starts_with("event:") || text.trim_start().starts_with("data:") {
+    let text = String::from_utf8_lossy(&body_bytes);
+    let msg = if is_sse || text.trim_start().starts_with("event:") || text.trim_start().starts_with("data:") {
         parse_sse_jsonrpc(&text, rpc_id)
-            .ok_or_else(|| "Не удалось разобрать SSE-ответ HTTP MCP-сервера".to_string())?
+            .ok_or_else(|| "Нет ответа на запрос в потоке MCP.".to_string())?
     } else {
         serde_json::from_str::<Value>(&text)
             .map_err(|e| format!("Некорректный JSON от HTTP MCP-сервера: {e}"))?
     };
+    rpc_response(msg, rpc_id, method)
+}
 
+fn rpc_response(msg: Value, rpc_id: Option<u64>, method: &str) -> Result<Value, String> {
+    if msg["id"].as_u64() != rpc_id {
+        return Err("Ответ MCP относится к другому запросу.".to_string());
+    }
     if let Some(err) = msg.get("error") {
         let emsg = err
             .get("message")
@@ -689,7 +698,7 @@ async fn http_rpc_call(
         return Err(format!("MCP ошибка ({method}): {emsg}"));
     }
 
-    Ok(msg.get("result").cloned().unwrap_or(Value::Null))
+    msg.get("result").cloned().ok_or_else(|| format!("MCP не вернул результат для {method}."))
 }
 
 fn parse_tools_list(server_id: &str, server_name: &str, result: &Value) -> (Vec<McpToolInfo>, Option<String>) {
@@ -1095,6 +1104,9 @@ fn parse_call_result(server_id: &str, tool: &str, result: &Value) -> McpCallResu
         }
     }
 
+    if text_parts.is_empty() && !result["structuredContent"].is_null() {
+        text_parts.push(result["structuredContent"].to_string());
+    }
     let joined = text_parts.join("\n\n");
     let (text, truncated) = crate::truncate_utf8(&joined, MAX_MCP_TEXT_BYTES);
     McpCallResult {
@@ -1293,6 +1305,10 @@ pub async fn mcp_import_json(
     let val: Value = serde_json::from_str(raw_json.trim())
         .map_err(|e| format!("Некорректный JSON: {e}"))?;
     let imported = parse_standard_mcp_json(&val)?;
+    #[cfg(target_os = "android")]
+    if imported.iter().any(|server| server.transport == "stdio") {
+        return Err("На Android доступны только MCP-серверы по HTTP. Убери локальные команды из JSON.".to_string());
+    }
 
     let saved_list = {
         let mut guard = state
@@ -1498,6 +1514,8 @@ pub async fn mcp_read_resource(
         for item in arr {
             if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
                 parts.push(t.to_string());
+            } else if item.get("blob").is_some() {
+                parts.push("[Двоичный ресурс. Текст недоступен.]".to_string());
             }
         }
     }

@@ -547,11 +547,16 @@ fn extract_spreadsheet(
         } else {
             format!("{}: {}", idx + 1, cells[..last_non_empty].join(" | "))
         };
-        if char_count + line.len() + 1 > max_chars && !lines.is_empty() {
+        let remaining = max_chars.saturating_sub(char_count + usize::from(!lines.is_empty()));
+        let length = line.chars().count();
+        if length > remaining {
             truncated = true;
+            if lines.is_empty() {
+                lines.push(line.chars().take(remaining).collect());
+            }
             break;
         }
-        char_count += line.len() + 1;
+        char_count += length + usize::from(!lines.is_empty());
         lines.push(line);
         rows_emitted += 1;
     }
@@ -598,16 +603,21 @@ fn extract_csv(
         if total_rows <= skip_rows {
             continue;
         }
-        if lines.len() >= max_rows {
+        if truncated || lines.len() >= max_rows {
             truncated = true;
             continue;
         }
         let formatted = format!("{total_rows}: {line}");
-        if char_count + formatted.len() + 1 > max_chars && !lines.is_empty() {
+        let remaining = max_chars.saturating_sub(char_count + usize::from(!lines.is_empty()));
+        let length = formatted.chars().count();
+        if length > remaining {
             truncated = true;
+            if lines.is_empty() {
+                lines.push(formatted.chars().take(remaining).collect());
+            }
             continue;
         }
-        char_count += formatted.len() + 1;
+        char_count += length + usize::from(!lines.is_empty());
         lines.push(formatted);
     }
 

@@ -1540,6 +1540,7 @@ async fn undo_snapshot(id: u64, state: tauri::State<'_, AppState>) -> Result<Und
 
 #[tauri::command]
 async fn read_project_rules(
+    for_editing: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<ProjectRulesResult>, String> {
     let root = get_workspace_root(&state)?;
@@ -1555,20 +1556,28 @@ async fn read_project_rules(
             if !canonical_candidate.starts_with(&canonical_root) || !canonical_candidate.is_file() {
                 continue;
             }
-            if let Ok(file) = fs::File::open(&canonical_candidate) {
-                let mut raw = Vec::new();
-                if file.take((MAX_RULES_BYTES * 2) as u64).read_to_end(&mut raw).is_ok() {
-                    if let Ok(text) = String::from_utf8(raw) {
-                        let trimmed = text.trim();
-                        if !trimmed.is_empty() {
-                            let (content, _) = truncate_utf8(trimmed, MAX_RULES_BYTES);
-                            return Ok(Some(ProjectRulesResult {
-                                filename: name.to_string(),
-                                content,
-                            }));
-                        }
+            let file = fs::File::open(&canonical_candidate)
+                .map_err(|e| format!("Не удалось открыть {name}: {e}"))?;
+            let editing = for_editing.unwrap_or(false);
+            let limit = if editing { MAX_EDIT_FILE_BYTES } else { MAX_RULES_BYTES as u64 };
+            let mut raw = Vec::new();
+            file.take(limit + 1).read_to_end(&mut raw)
+                .map_err(|e| format!("Не удалось прочитать {name}: {e}"))?;
+            if raw.len() as u64 > limit {
+                if editing {
+                    return Err(format!("{name} слишком большой для редактирования."));
+                }
+                raw.truncate(limit as usize);
+                if let Err(e) = std::str::from_utf8(&raw) {
+                    if e.error_len().is_none() {
+                        raw.truncate(e.valid_up_to());
                     }
                 }
+            }
+            let content = String::from_utf8(raw)
+                .map_err(|_| format!("Для {name} нужна кодировка UTF-8."))?;
+            if !content.trim().is_empty() {
+                return Ok(Some(ProjectRulesResult { filename: name.to_string(), content }));
             }
         }
         Ok(None)
@@ -2970,7 +2979,7 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
         .get(parsed_url)
         .send()
         .await
-        .map_err(|e| format!("Ошибка загрузки URL: {e}"))?;
+        .map_err(|e| format!("Ошибка загрузки URL: {}", e.without_url()))?;
 
     let status = resp.status().as_u16();
     let content_type = resp
@@ -3004,7 +3013,8 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
     } else {
         raw
     };
-    let (content, truncated) = truncate_utf8(&processed, limit);
+    let content: String = processed.chars().take(limit).collect();
+    let truncated = content.len() < processed.len();
     Ok(FetchUrlResult {
         url: trimmed,
         status,
@@ -3017,6 +3027,7 @@ async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResu
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentCapabilities {
+    version: String,
     platform: &'static str,
     files: bool,
     documents: bool,
@@ -3034,9 +3045,10 @@ struct AgentCapabilities {
 }
 
 #[tauri::command]
-fn get_agent_capabilities() -> AgentCapabilities {
+fn get_agent_capabilities(app: tauri::AppHandle) -> AgentCapabilities {
     let is_android = cfg!(target_os = "android");
     AgentCapabilities {
+        version: app.package_info().version.to_string(),
         platform: if is_android { "android" } else { "desktop" },
         files: true,
         documents: true,
@@ -3116,6 +3128,8 @@ pub fn run() {
             github::github_list_dir,
             github::github_read_file,
             github::github_search_code,
+            github::github_list_releases,
+            github::github_find_files,
             github::github_write_file,
             github::github_create_branch,
             github::github_create_pr,

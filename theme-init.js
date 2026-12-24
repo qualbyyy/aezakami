@@ -5,6 +5,7 @@
     var raw = localStorage.getItem("qchat_settings_v1");
     var parsed = raw ? JSON.parse(raw) : null;
     var mode = parsed && (parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "auto") ? parsed.theme : "dark";
+    root.dataset.thinkBlur = parsed && parsed.thinkBlur === false ? "off" : "on";
     if (mode === "auto") {
       var tgScheme = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.colorScheme;
       if (tgScheme === "light" || tgScheme === "dark") {

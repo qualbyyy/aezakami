@@ -341,7 +341,7 @@ pub async fn http_proxy_stream(
             if e.is_timeout() {
                 "Сервер модели не ответил вовремя (таймаут).".to_string()
             } else {
-                format!("Ошибка соединения с провайдером: {e}")
+                format!("Ошибка соединения с провайдером: {}", e.without_url())
             }
         })?,
         _ = &mut cancel_rx => {
@@ -408,7 +408,7 @@ pub async fn http_proxy_stream(
                             }
                         }
                         Some(Err(e)) => {
-                            error_msg = Some(format!("Ошибка чтения потока: {e}"));
+                            error_msg = Some(format!("Ошибка чтения потока: {}", e.without_url()));
                             break;
                         }
                         None => break,

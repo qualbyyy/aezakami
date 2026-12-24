@@ -217,7 +217,7 @@ fn persist_auth(app: &AppHandle, auth: Option<&StoredGitHubAuth>) -> Result<(), 
         }
         None => {
             if path.exists() {
-                let _ = fs::remove_file(&path);
+                fs::remove_file(&path).map_err(|e| format!("Не удалось выйти из GitHub: {e}"))?;
             }
             Ok(())
         }
@@ -232,7 +232,7 @@ fn get_stored_auth(app: &AppHandle, state: &GitHubState) -> Result<StoredGitHubA
         .map_err(|_| "Не удалось получить состояние GitHub".to_string())?;
     guard
         .clone()
-        .ok_or_else(|| "GitHub не подключён. Подключи аккаунт в «Настройки → Навыки и агент → GitHub».".to_string())
+        .ok_or_else(|| "Подключи GitHub в настройках агента, в разделе \"Подключения\".".to_string())
 }
 
 fn build_client() -> Result<Client, String> {
@@ -257,7 +257,7 @@ fn map_github_error(status: u16, body: &str) -> String {
                 format!("Нет доступа к репозиторию или действию GitHub ({detail}). Проверь права токена.")
             }
         }
-        404 => "Репозиторий, ветка или файл не найдены на GitHub.".to_string(),
+        404 => "GitHub не нашёл объект. Проверь путь, ветку, тег и доступ к приватному репозиторию.".to_string(),
         409 => format!("Конфликт версии файла на GitHub ({detail}). Прочитай файл заново."),
         422 => format!("GitHub отклонил запрос: {detail}"),
         _ => {
@@ -271,6 +271,10 @@ fn map_github_error(status: u16, body: &str) -> String {
 }
 
 async fn gh_get_json(client: &Client, token: &str, url: &str) -> Result<Value, String> {
+    gh_get_optional(client, token, url).await?.ok_or_else(|| map_github_error(404, ""))
+}
+
+async fn gh_get_optional(client: &Client, token: &str, url: &str) -> Result<Option<Value>, String> {
     let resp = client
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -280,6 +284,9 @@ async fn gh_get_json(client: &Client, token: &str, url: &str) -> Result<Value, S
         .await
         .map_err(|e| format!("Ошибка сети при обращении к GitHub: {e}"))?;
     let status = resp.status().as_u16();
+    if status == 404 {
+        return Ok(None);
+    }
     let text = resp
         .text()
         .await
@@ -287,7 +294,7 @@ async fn gh_get_json(client: &Client, token: &str, url: &str) -> Result<Value, S
     if status >= 400 {
         return Err(map_github_error(status, &text));
     }
-    serde_json::from_str(&text).map_err(|e| format!("Некорректный JSON от GitHub: {e}"))
+    serde_json::from_str(&text).map(Some).map_err(|e| format!("Некорректный JSON от GitHub: {e}"))
 }
 
 async fn gh_send_json(
@@ -880,8 +887,13 @@ pub async fn github_read_file(
         .get("content")
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Файл слишком большой или недоступен для текстового чтения через GitHub API.".to_string())?;
+    if val["encoding"] != "base64" || (size > 0 && b64.is_empty()) {
+        return Err("GitHub не вернул содержимое файла. Проверь его размер через github_find_files.".into());
+    }
     let bytes = base64_decode(b64)?;
-    let raw_text = String::from_utf8_lossy(&bytes).into_owned();
+    let raw_text = String::from_utf8(bytes)
+        .ok().filter(|text| !text.contains('\0'))
+        .ok_or("Файл не является текстом UTF-8. Для установщиков проверь github_list_releases.")?;
     let (content, truncated) = crate::truncate_utf8(&raw_text, MAX_FILE_READ_CHARS);
     Ok(GitHubFileContent {
         repo: full_repo,
@@ -894,13 +906,116 @@ pub async fn github_read_file(
     })
 }
 
+fn release_summary(release: &Value) -> Value {
+    let assets: Vec<_> = release["assets"].as_array().into_iter().flatten().map(|asset| {
+        json!({
+            "name": asset["name"],
+            "size": asset["size"],
+            "content_type": asset["content_type"],
+            "browser_download_url": asset["browser_download_url"],
+            "download_count": asset["download_count"],
+        })
+    }).collect();
+    json!({
+        "tag": release["tag_name"],
+        "name": release["name"],
+        "draft": release["draft"],
+        "prerelease": release["prerelease"],
+        "published_at": release["published_at"],
+        "notes": release["body"].as_str().unwrap_or_default().chars().take(320).collect::<String>(),
+        "assets": assets,
+    })
+}
+
+#[tauri::command]
+pub async fn github_list_releases(
+    repo: Option<String>,
+    tag: Option<String>,
+    limit: Option<usize>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Vec<Value>, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let url = format!("{GITHUB_API_BASE}/repos/{repo}/releases");
+    if let Some(tag) = tag.as_deref().map(str::trim).filter(|tag| !tag.is_empty()) {
+        let url = format!("{url}/tags/{}", encode_uri_segment(tag));
+        let release = gh_get_json(&client, &auth.token, &url).await?;
+        return Ok(vec![release_summary(&release)]);
+    }
+    let limit = limit.unwrap_or(3).clamp(1, 20);
+    let data = gh_get_json(&client, &auth.token, &format!("{url}?per_page={limit}")).await?;
+    let releases = data.as_array().ok_or("GitHub не вернул список релизов.")?;
+    Ok(releases.iter().map(release_summary).collect())
+}
+
+fn matching_files(data: &Value, pattern: &str, limit: usize) -> Result<Value, String> {
+    let tree = data["tree"].as_array().ok_or("GitHub не вернул дерево файлов.")?;
+    let mut files = Vec::new();
+    let mut total = 0;
+    for entry in tree {
+        if entry["type"] != "blob" {
+            continue;
+        }
+        let Some(path) = entry["path"].as_str() else { continue };
+        let lower = path.to_lowercase();
+        let matches = if pattern.starts_with('.') && !pattern.contains(['/', '*', '?']) {
+            lower.ends_with(pattern)
+        } else {
+            crate::wildcard_match(pattern, &lower)
+                || pattern.strip_prefix("**/").is_some_and(|p| crate::wildcard_match(p, &lower))
+        };
+        if matches {
+            total += 1;
+            if files.len() < limit {
+                files.push(json!({ "path": path, "size": entry["size"] }));
+            }
+        }
+    }
+    Ok(json!({
+        "tree_truncated": data["truncated"].as_bool().unwrap_or(false),
+        "matched": total,
+        "has_more": total > files.len(),
+        "files": files,
+    }))
+}
+
+#[tauri::command]
+pub async fn github_find_files(
+    pattern: String,
+    repo: Option<String>,
+    branch: Option<String>,
+    limit: Option<usize>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let pattern = pattern.trim().replace('\\', "/").trim_start_matches('/').to_lowercase();
+    if pattern.is_empty() {
+        return Err("Укажи часть пути, расширение или маску файла.".to_string());
+    }
+    let auth = get_stored_auth(&app, &state)?;
+    let (repo, branch) = resolve_repo_and_branch(&auth, repo, branch)?;
+    let client = build_client()?;
+    let branch = match branch {
+        Some(branch) => branch,
+        None => fetch_default_branch(&client, &auth.token, &repo).await?,
+    };
+    let url = format!("{GITHUB_API_BASE}/repos/{repo}/git/trees/{}?recursive=1", encode_uri_segment(&branch));
+    let data = gh_get_json(&client, &auth.token, &url).await?;
+    let mut result = matching_files(&data, &pattern, limit.unwrap_or(60).clamp(1, 200))?;
+    result["branch"] = json!(branch);
+    result["repo"] = json!(repo);
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn github_search_code(
     query: String,
     repo: Option<String>,
     app: AppHandle,
     state: tauri::State<'_, GitHubState>,
-) -> Result<Vec<GitHubSearchMatch>, String> {
+) -> Result<Value, String> {
     let auth = get_stored_auth(&app, &state)?;
     let q = query.trim();
     if q.is_empty() {
@@ -920,7 +1035,7 @@ pub async fn github_search_code(
         .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
         .send()
         .await
-        .map_err(|e| format!("Ошибка сети при поиске на GitHub: {e}"))?;
+        .map_err(|e| format!("Ошибка сети при поиске на GitHub: {}", e.without_url()))?;
     let status = resp.status().as_u16();
     let text = resp
         .text()
@@ -961,7 +1076,11 @@ pub async fn github_search_code(
             });
         }
     }
-    Ok(matches)
+    Ok(json!({
+        "matches": matches,
+        "incomplete": val["incomplete_results"],
+        "total": val["total_count"],
+    }))
 }
 
 #[tauri::command]
@@ -1006,9 +1125,9 @@ pub async fn github_write_file(
                 "{GITHUB_API_BASE}/repos/{full_repo}/contents/{enc_path}?ref={}",
                 encode_uri_segment(&active_branch)
             );
-            match gh_get_json(&client, &auth.token, &check_url).await {
-                Ok(v) => v.get("sha").and_then(|s| s.as_str()).map(String::from),
-                Err(_) => None,
+            match gh_get_optional(&client, &auth.token, &check_url).await? {
+                Some(v) => Some(v["sha"].as_str().ok_or("Путь не указывает на файл GitHub.")?.to_owned()),
+                None => None,
             }
         }
     };
@@ -1123,7 +1242,8 @@ pub async fn github_create_pr(
         approval_token.as_deref(),
     )?;
     let auth = get_stored_auth(&app, &state)?;
-    let (full_repo, base_opt) = resolve_repo_and_branch(&auth, repo, base)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let base_opt = base.map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
     let clean_title = title.trim();
     let clean_head = head.trim();
     if clean_title.is_empty() || clean_head.is_empty() {
