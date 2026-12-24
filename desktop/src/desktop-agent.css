@@ -2399,6 +2399,8 @@ body.is-android-app .modal-inner {
 .agent-settings-header {
   font-size: 12px;
   color: var(--md-on-surface-variant);
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 .agent-connection-state {
   display: inline-flex;
@@ -2416,8 +2418,65 @@ body.is-android-app .modal-inner {
 .agent-connection-state.is-active::before {
   background: var(--md-primary);
 }
+.agent-version-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .agent-version {
   font-variant-numeric: tabular-nums;
+}
+.agent-update-btn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  border-radius: var(--shape-pill);
+  border: 0;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+  transition: background-color 160ms var(--ease-standard), transform 140ms var(--ease-standard);
+}
+.agent-update-btn:hover {
+  background: var(--md-secondary-container-hover);
+}
+.agent-update-btn:active {
+  transform: scale(0.97);
+}
+.agent-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container);
+  color: var(--md-on-surface-variant);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.agent-update-banner.is-available {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+.agent-update-banner.is-error {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+.agent-update-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-update-dl-btn {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: var(--shape-pill);
+  border: 0;
+  background: var(--md-primary);
+  color: var(--md-on-primary);
 }
 .agent-settings-panel:not([hidden]) {
   display: flex;

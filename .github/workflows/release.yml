@@ -208,6 +208,38 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.android/build-cache
+          key: gradle-${{ runner.os }}-${{ hashFiles('desktop/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'desktop/src-tauri/gen/android/**/*.gradle*', 'desktop/src-tauri/gen/android/gradle.properties', 'desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+                  }
+              }
+              repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+              }
+          }
+          EOF
+          cat > "$HOME/.gradle/gradle.properties" <<'EOF'
+          org.gradle.workers.max=2
+          systemProp.org.gradle.internal.http.connectionTimeout=120000
+          systemProp.org.gradle.internal.http.socketTimeout=120000
+          EOF
+
       - name: Setup Android SDK & NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -292,9 +324,29 @@ jobs:
           ANDROID_HOME: ${{ env.ANDROID_HOME }}
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
           NDK_HOME: ${{ env.NDK_HOME }}
+          GRADLE_OPTS: "-Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000"
         run: |
           chmod +x src-tauri/gen/android/gradlew
-          npx --yes @tauri-apps/cli@2 android build --apk --target aarch64
+          LOG_FILE="$RUNNER_TEMP/android-build.log"
+          DELAYS=(25 60)
+          for ATTEMPT in 1 2 3; do
+            echo "::group::Android build attempt $ATTEMPT/3"
+            set +e
+            npx --yes @tauri-apps/cli@2 android build --apk --target aarch64 2>&1 | tee "$LOG_FILE"
+            EXIT_CODE=${PIPESTATUS[0]}
+            set -e
+            echo "::endgroup::"
+            if [ "$EXIT_CODE" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$ATTEMPT" -lt 3 ] && grep -qiE "429|Too Many Requests|502|503|504|Could not GET|Could not HEAD|Read timed out|SocketTimeoutException|Connection reset|UnknownHostException|Temporary failure in name resolution" "$LOG_FILE"; then
+              WAIT="${DELAYS[$((ATTEMPT - 1))]}"
+              echo "::warning::Transient Gradle/Maven error on attempt $ATTEMPT/3; retrying in ${WAIT}s..."
+              sleep "$WAIT"
+              continue
+            fi
+            exit "$EXIT_CODE"
+          done
 
       - name: Prepare APK artifact
         run: |

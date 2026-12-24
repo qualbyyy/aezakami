@@ -1202,6 +1202,7 @@
   let editingMcpServer = null;
   let agentSettingsSection = "connections";
   let agentErrorToast = null;
+  let appUpdateState = null; // null | { kind: "latest" | "available" | "error", text: string, url?: string, assetName?: string }
 
   function showAgentError(err) {
     agentErrorToast?.remove();
@@ -5399,12 +5400,79 @@
     const version = document.createElement("span");
     version.className = "agent-version";
     version.textContent = agentCapabilities.version ? `aezakami ${agentCapabilities.version}` : "aezakami";
-    header.append(stateLabel, version);
+    const updateBtn = document.createElement("button");
+    updateBtn.type = "button";
+    updateBtn.className = "desktop-mcp-mini-btn agent-update-btn";
+    updateBtn.textContent = "Обновления";
+    updateBtn.setAttribute("aria-label", "Проверить обновления");
+    const versionWrap = document.createElement("span");
+    versionWrap.className = "agent-version-wrap";
+    versionWrap.append(version, updateBtn);
+    header.append(stateLabel, versionWrap);
+
+    const updateBanner = document.createElement("div");
+    updateBanner.className = "agent-update-banner";
+    const syncUpdateBanner = () => {
+      updateBanner.innerHTML = "";
+      updateBanner.classList.remove("is-available", "is-error");
+      if (!appUpdateState) {
+        updateBanner.hidden = true;
+        return;
+      }
+      updateBanner.hidden = false;
+      if (appUpdateState.kind === "available") updateBanner.classList.add("is-available");
+      if (appUpdateState.kind === "error") updateBanner.classList.add("is-error");
+      const msg = document.createElement("span");
+      msg.className = "agent-update-text";
+      msg.textContent = appUpdateState.text;
+      updateBanner.appendChild(msg);
+      if (appUpdateState.kind === "available" && appUpdateState.url) {
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "desktop-mcp-mini-btn agent-update-dl-btn";
+        dlBtn.textContent = "Скачать";
+        if (appUpdateState.assetName) dlBtn.title = appUpdateState.assetName;
+        dlBtn.addEventListener("click", () => {
+          const targetUrl = appUpdateState.url;
+          if (androidBridge) androidBridge.openExternalUrl(targetUrl);
+          else invoke("open_external_url", { url: targetUrl }).catch(showAgentError);
+        });
+        updateBanner.appendChild(dlBtn);
+      }
+    };
+    syncUpdateBanner();
+
+    onBusyClick(updateBtn, async () => {
+      try {
+        const res = await invoke("check_app_update");
+        if (res && res.updateAvailable) {
+          appUpdateState = {
+            kind: "available",
+            text: `Доступна версия ${res.latestVersion} (у тебя ${res.currentVersion}).`,
+            url: res.downloadUrl || res.releaseUrl || "https://github.com/qualbyyy/aezakami/releases/latest",
+            assetName: res.assetName || "",
+          };
+        } else {
+          const cur = res?.latestVersion || res?.currentVersion || agentCapabilities.version || "";
+          appUpdateState = {
+            kind: "latest",
+            text: cur ? `Установлена последняя версия ${cur}.` : "Установлена последняя версия.",
+          };
+        }
+      } catch (err) {
+        appUpdateState = {
+          kind: "error",
+          text: String(err || "Не удалось проверить обновления."),
+        };
+      }
+      syncUpdateBanner();
+    });
+
     const nav = document.createElement("div");
     nav.className = "m3-segmented-tabs agent-settings-nav";
     nav.setAttribute("role", "group");
     nav.setAttribute("aria-label", "Разделы агента");
-    settingsSkillsPane.append(header, nav);
+    settingsSkillsPane.append(header, updateBanner, nav);
     const sections = {};
     const selectSection = (id) => {
       agentSettingsSection = id;

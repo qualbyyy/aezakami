@@ -1286,3 +1286,127 @@ pub async fn github_create_pr(
             .to_string(),
     })
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub download_url: String,
+    pub asset_name: Option<String>,
+    pub published_at: Option<String>,
+}
+
+fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn pick_update_asset(assets: &[Value]) -> Option<(String, String)> {
+    let match_name = |predicate: &dyn Fn(&str) -> bool| -> Option<(String, String)> {
+        for item in assets {
+            let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let url = item
+                .get("browser_download_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !name.is_empty() && !url.is_empty() && predicate(&name.to_lowercase()) {
+                return Some((name.to_string(), url.to_string()));
+            }
+        }
+        None
+    };
+
+    if cfg!(target_os = "android") {
+        return match_name(&|n| n.ends_with(".apk"));
+    }
+    if cfg!(target_os = "windows") {
+        return match_name(&|n| n.ends_with("-setup.exe"))
+            .or_else(|| match_name(&|n| n.ends_with(".exe")))
+            .or_else(|| match_name(&|n| n.ends_with(".msi")));
+    }
+    match_name(&|n| n.ends_with(".appimage"))
+        .or_else(|| match_name(&|n| n.ends_with(".deb")))
+        .or_else(|| match_name(&|n| n.ends_with(".rpm")))
+}
+
+#[tauri::command]
+pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    let current = app.package_info().version.to_string();
+    let client = build_client()?;
+    let resp = client
+        .get(format!("{GITHUB_API_BASE}/repos/qualbyyy/aezakami/releases/latest"))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", format!("aezakami-agent/{current}"))
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось связаться с GitHub: {e}"))?;
+
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Ошибка чтения ответа GitHub: {e}"))?;
+
+    if status.as_u16() == 404 {
+        return Err("Опубликованных релизов пока нет.".to_string());
+    }
+    if status.as_u16() == 403 || status.as_u16() == 429 {
+        return Err("GitHub временно ограничил запросы. Попробуй позже.".to_string());
+    }
+    if !status.is_success() {
+        return Err(map_github_error(status.as_u16(), &text));
+    }
+
+    let val: Value = serde_json::from_str(&text)
+        .map_err(|_| "Не удалось разобрать ответ о последнем релизе.".to_string())?;
+    let tag = val
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if tag.is_empty() {
+        return Err("В последнем релизе не указана версия.".to_string());
+    }
+    let latest_clean = tag.trim_start_matches('v').trim_start_matches('V').to_string();
+    let release_url = val
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/qualbyyy/aezakami/releases/latest")
+        .to_string();
+    let assets = val
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let (asset_name, download_url) = match pick_update_asset(assets) {
+        Some((name, url)) => (Some(name), url),
+        None => (None, release_url.clone()),
+    };
+
+    let update_available = match (parse_semver_tuple(&current), parse_semver_tuple(&latest_clean)) {
+        (Some(cur), Some(lat)) => lat > cur,
+        _ => latest_clean != current,
+    };
+
+    Ok(AppUpdateInfo {
+        current_version: current,
+        latest_version: latest_clean,
+        update_available,
+        release_url,
+        download_url,
+        asset_name,
+        published_at: val
+            .get("published_at")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+    })
+}

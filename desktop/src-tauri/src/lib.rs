@@ -3133,6 +3133,7 @@ pub fn run() {
             github::github_write_file,
             github::github_create_branch,
             github::github_create_pr,
+            github::check_app_update,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
