@@ -1378,13 +1378,20 @@
           : "dark";
 
     const commitTheme = () => {
+      document.documentElement.classList.add("is-theme-switching");
       applyTheme(next);
       saveSettingsToStorage();
+      void document.documentElement.offsetHeight;
+    };
+
+    const releaseThemeLock = () => {
+      document.documentElement.classList.remove("is-theme-switching");
     };
 
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     if (typeof document.startViewTransition !== "function" || reduceMotion) {
       commitTheme();
+      requestAnimationFrame(() => requestAnimationFrame(releaseThemeLock));
       return;
     }
 
@@ -1397,6 +1404,7 @@
     );
 
     const transition = document.startViewTransition(commitTheme);
+    transition.finished.then(releaseThemeLock, releaseThemeLock);
     transition.ready
       .then(() => {
         document.documentElement.animate(
@@ -1413,7 +1421,7 @@
           }
         );
       })
-      .catch(() => {});
+      .catch(releaseThemeLock);
   }
 
   const REASONING_LEVELS = [
@@ -4448,6 +4456,7 @@
       els.promptInput.style.height = `${baseH}px`;
       els.promptInput.style.overflowY = "hidden";
       updateComposerState();
+      if (typeof window.__aezSyncPromptBackdrop === "function") window.__aezSyncPromptBackdrop();
       return;
     }
     els.promptInput.style.height = "auto";
@@ -4456,6 +4465,7 @@
     els.promptInput.style.height = `${next}px`;
     els.promptInput.style.overflowY = scrollH > 180 ? "auto" : "hidden";
     updateComposerState();
+    if (typeof window.__aezSyncPromptBackdrop === "function") window.__aezSyncPromptBackdrop();
   }
 
   function isMobile() {

@@ -53,6 +53,7 @@
       // ignore
     }
   }
+  let lastAndroidBarsDark = null;
   function syncAndroidSystemBarsTheme() {
     if (!androidBridge || typeof androidBridge.setSystemBarsTheme !== "function") return;
     try {
@@ -61,7 +62,9 @@
         explicit === "dark" ||
         (explicit !== "light" &&
           Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches));
+      if (lastAndroidBarsDark === isDark) return;
       androidBridge.setSystemBarsTheme(isDark);
+      lastAndroidBarsDark = isDark;
     } catch {
       // ignore
     }
@@ -2219,51 +2222,87 @@
     return args;
   }
 
-  // Matches DeepSeek DSML invoke blocks (`<｜DSML｜invoke name="...">...</｜DSML｜invoke>`, ASCII `|`, fullwidth `｜`, `¦`, `∣`)
-  // and Anthropic-style `<invoke name="...">...</invoke>` blocks.
+  // Matches DeepSeek DSML invoke blocks (`<｜DSML｜invoke name="...">...</｜DSML｜invoke>`, ASCII `|`, fullwidth `｜`, `¦`, `∣`, optional spaces/double pipes)
+  // and Anthropic-style `<invoke name="...">...</invoke>` blocks, including unclosed trailing invokes.
   const DSML_PREFIX = "(?:[｜|¦∣\\s]*DSML[｜|¦∣\\s]*)";
   const INVOKE_RE = new RegExp(
-    `<${DSML_PREFIX}?invoke\\s+name=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/${DSML_PREFIX}?invoke>`,
+    `<${DSML_PREFIX}?invoke\\s+name=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/${DSML_PREFIX}?invoke\\s*>`,
     "gi"
   );
+  const INVOKE_OPEN_RE = new RegExp(
+    `<${DSML_PREFIX}?invoke\\s+name=["']([^"']+)["'][^>]*>`,
+    "gi"
+  );
+  const INVOKE_END_RE = new RegExp(
+    `<\\/${DSML_PREFIX}?invoke\\s*>|<${DSML_PREFIX}?invoke\\b|<\\/${DSML_PREFIX}?(?:calls|function_calls|tool_calls)\\s*>`,
+    "gi"
+  );
+  const INVOKE_CLOSE_TAG_RE = new RegExp(`^<\\/${DSML_PREFIX}?invoke\\s*>$`, "i");
   const PARAM_RE = new RegExp(
-    `<${DSML_PREFIX}?parameter\\s+name=["']([^"']+)["']([^>]*)>([\\s\\S]*?)<\\/${DSML_PREFIX}?parameter>`,
+    `<${DSML_PREFIX}?parameter\\s+name=["']([^"']+)["']([^>]*)>([\\s\\S]*?)<\\/${DSML_PREFIX}?parameter\\s*>`,
     "gi"
   );
 
-  function parseInvokeBlocks(text, startIdx) {
-    const calls = [];
-    INVOKE_RE.lastIndex = 0;
-    let m;
-    while ((m = INVOKE_RE.exec(text)) !== null) {
-      const fnName = String(m[1] || "").trim();
-      const body = String(m[2] || "");
-      if (!fnName) continue;
-      const args = {};
-      PARAM_RE.lastIndex = 0;
-      let pm;
-      while ((pm = PARAM_RE.exec(body)) !== null) {
-        const paramName = String(pm[1] || "").trim();
-        const attrs = String(pm[2] || "");
-        const rawVal = decodeXmlEntities(pm[3]);
-        if (!paramName) continue;
-        const isExplicitNonString = /\bstring\s*=\s*["']false["']/i.test(attrs);
-        if (isExplicitNonString) {
-          try {
-            args[paramName] = JSON.parse(rawVal.trim());
-          } catch {
-            args[paramName] = rawVal;
-          }
-        } else {
+  function parseInvokeBody(fnName, body, id, isClosed = true) {
+    const args = {};
+    let hasParam = false;
+    PARAM_RE.lastIndex = 0;
+    let pm;
+    while ((pm = PARAM_RE.exec(body)) !== null) {
+      const paramName = String(pm[1] || "").trim();
+      const attrs = String(pm[2] || "");
+      const rawVal = decodeXmlEntities(pm[3]);
+      if (!paramName) continue;
+      hasParam = true;
+      const isExplicitNonString = /\bstring\s*=\s*["']false["']/i.test(attrs);
+      if (isExplicitNonString) {
+        try {
+          args[paramName] = JSON.parse(rawVal.trim());
+        } catch {
           args[paramName] = rawVal;
         }
+      } else {
+        args[paramName] = rawVal;
       }
-      const unwrapped = unwrapToolCall(fnName, args);
-      calls.push({
-        id: `xml_${Date.now()}_${startIdx + calls.length}`,
-        name: unwrapped.name,
-        args: unwrapped.args,
-      });
+    }
+    let rawPayload = args;
+    if (!hasParam) {
+      const jsonObj = parseJsonToolObject(body);
+      if (jsonObj && typeof jsonObj === "object" && !Array.isArray(jsonObj)) {
+        rawPayload = jsonObj;
+      } else if (!isClosed || TOOL_WRAPPER_NAMES.has(fnName.toLowerCase())) {
+        // For unclosed/truncated blocks or generic wrappers, require a complete JSON or parameter payload
+        return null;
+      }
+    }
+    const unwrapped = unwrapToolCall(fnName, rawPayload);
+    if (!unwrapped.name || TOOL_WRAPPER_NAMES.has(unwrapped.name.toLowerCase())) {
+      return null;
+    }
+    return {
+      id,
+      name: unwrapped.name,
+      args: unwrapped.args,
+    };
+  }
+
+  function parseInvokeBlocks(text, startIdx) {
+    const calls = [];
+    INVOKE_OPEN_RE.lastIndex = 0;
+    let m;
+    while ((m = INVOKE_OPEN_RE.exec(text)) !== null) {
+      const fnName = String(m[1] || "").trim();
+      const bodyStart = m.index + m[0].length;
+      INVOKE_END_RE.lastIndex = bodyStart;
+      const endMatch = INVOKE_END_RE.exec(text);
+      const bodyEnd = endMatch ? endMatch.index : text.length;
+      const isClosed = Boolean(endMatch && INVOKE_CLOSE_TAG_RE.test(endMatch[0]));
+      // Advance past closing </invoke>, or stop right before the next <invoke> so it is parsed cleanly
+      INVOKE_OPEN_RE.lastIndex = isClosed ? endMatch.index + endMatch[0].length : bodyEnd;
+      if (!fnName) continue;
+      const body = text.slice(bodyStart, bodyEnd);
+      const parsed = parseInvokeBody(fnName, body, `xml_${Date.now()}_${startIdx + calls.length}`, isClosed);
+      if (parsed) calls.push(parsed);
     }
     return calls;
   }
@@ -2303,6 +2342,38 @@
       }
     }
 
+    // 1b. Fallback for unclosed <tool_call> / <function_call> / <tool_use> with complete JSON payload
+    if (calls.length === 0) {
+      const unclosedJsonTagRe = /<(tool_call|function_call|tool_use)(?:\s[^>]*)?>\s*(\{[\s\S]*\})\s*$/i;
+      const um = unclosedJsonTagRe.exec(src);
+      if (um) {
+        const parsed = parseJsonToolObject(um[2]);
+        const fnName = String(parsed?.name || parsed?.tool || parsed?.function?.name || "").trim();
+        if (parsed && fnName) {
+          let rawArgs = parsed.arguments ?? parsed.args ?? parsed.parameters ?? parsed.function?.arguments;
+          let argsObj = {};
+          if (typeof rawArgs === "string") {
+            argsObj = parseJsonToolObject(rawArgs) || {};
+          } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+            argsObj = rawArgs;
+          } else {
+            for (const [k, v] of Object.entries(parsed)) {
+              if (k === "name" || k === "tool" || k === "function" || k === "type" || k === "id") continue;
+              argsObj[k] = v;
+            }
+          }
+          const unwrapped = unwrapToolCall(fnName, argsObj);
+          if (unwrapped.name && !TOOL_WRAPPER_NAMES.has(unwrapped.name.toLowerCase())) {
+            calls.push({
+              id: `xml_${Date.now()}_${calls.length}`,
+              name: unwrapped.name,
+              args: unwrapped.args,
+            });
+          }
+        }
+      }
+    }
+
     // 2. DeepSeek DSML (<｜DSML｜calls> / <｜DSML｜invoke>) & Anthropic XML (<function_calls> / <invoke>)
     if (calls.length === 0) {
       calls.push(...parseInvokeBlocks(src, calls.length));
@@ -2327,10 +2398,10 @@
     out = out.replace(/<function_calls(?:\s[^>]*)?>\s*[\s\S]*?<\/function_calls\s*>/gi, "");
     // Individual invoke blocks (DSML / Anthropic)
     out = out.replace(INVOKE_RE, "");
-    // Truncated/unclosed trailing DSML markup (very distinctive tags)
+    // Truncated/unclosed trailing DSML markup (including spaced/double-pipe `< | | DSML | | calls>`)
     out = out.replace(
       new RegExp(
-        `<(?:[｜|¦∣]\\s*)?DSML(?:[｜|¦∣]\\s*)?(?:calls|function_calls|tool_calls|function_call|tool_call|invoke|parameter)\\b[\\s\\S]*$`,
+        `<${DSML_PREFIX}(?:calls|function_calls|tool_calls|function_call|tool_call|invoke|parameter)\\b[\\s\\S]*$`,
         "gi"
       ),
       ""
@@ -4515,7 +4586,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && hadRealToolCall && round < maxRounds - 1) {
+      if (!cleanedAnswer && (hadRealToolCall || assistantContent.trim() !== "") && round < maxRounds - 1) {
         // Tool tag was truncated/malformed; ask for a clean answer without tool calls
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
@@ -4721,7 +4792,7 @@
       }
 
       const cleanedAnswer = stripToolCallMarkup(assistantContent);
-      if (!cleanedAnswer && hadRealToolCall && round < maxRounds - 1) {
+      if (!cleanedAnswer && (hadRealToolCall || assistantContent.trim() !== "") && round < maxRounds - 1) {
         if (assistantContent.trim()) {
           apiMessages.push({ role: "assistant", content: assistantContent.slice(0, 2000) });
         }
@@ -4937,22 +5008,26 @@
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
     window.QChatProviders.sendChat = async function (params) {
-      if (isInternalUtilityChatCall(params) || !isAgentActive()) {
-        return origSendChat(params);
+      const expandedMessages = expandSkillTokensInMessages(params?.messages);
+      const effectiveParams =
+        expandedMessages === params?.messages ? params : { ...params, messages: expandedMessages };
+      syncSkillTokenBackdrop(document.getElementById("promptInput"));
+      if (isInternalUtilityChatCall(effectiveParams) || !isAgentActive()) {
+        return origSendChat(effectiveParams);
       }
-      if (!canUseDesktopAgent(params?.settings)) {
+      if (!canUseDesktopAgent(effectiveParams?.settings)) {
         promptRequireRegistration();
         throw new Error(
           "Чтобы запустить агента, добавь свой API-ключ в «Настройки → Подключение» или привяжи Telegram-аккаунт в «Настройки → Тариф»."
         );
       }
-      const preset = window.QChatProviders.getPreset(params.settings.providerId);
+      const preset = window.QChatProviders.getPreset(effectiveParams.settings.providerId);
       const localAbort = new AbortController();
       activeAgentAbortController = localAbort;
       const onOuterAbort = () => localAbort.abort();
-      if (params.signal) {
-        if (params.signal.aborted) localAbort.abort();
-        else params.signal.addEventListener("abort", onOuterAbort, { once: true });
+      if (effectiveParams.signal) {
+        if (effectiveParams.signal.aborted) localAbort.abort();
+        else effectiveParams.signal.addEventListener("abort", onOuterAbort, { once: true });
       }
       if (androidBridge) {
         try {
@@ -4964,13 +5039,13 @@
         }
       }
       try {
-        const nextParams = { ...params, signal: localAbort.signal };
+        const nextParams = { ...effectiveParams, signal: localAbort.signal };
         if (preset.type === "anthropic") {
           return await runAnthropicAgentLoop({ ...nextParams, origSendChat });
         }
         return await runOpenAIAgentLoop(nextParams);
       } finally {
-        if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
+        if (effectiveParams.signal) effectiveParams.signal.removeEventListener("abort", onOuterAbort);
         if (activeAgentAbortController === localAbort) {
           activeAgentAbortController = null;
           const todo = todosByMsgId.get(activeAgentMsgId);
@@ -5260,13 +5335,13 @@
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_SKILL_PREFS) || "{}");
       return {
-        autoRun: raw?.autoRun !== false,
+        autoRun: raw?.autoRun === true,
         disabledBuiltins: Array.isArray(raw?.disabledBuiltins)
           ? raw.disabledBuiltins.filter((x) => typeof x === "string")
           : [],
       };
     } catch {
-      return { autoRun: true, disabledBuiltins: [] };
+      return { autoRun: false, disabledBuiltins: [] };
     }
   }
 
@@ -5275,7 +5350,7 @@
       localStorage.setItem(
         STORAGE_SKILL_PREFS,
         JSON.stringify({
-          autoRun: prefs.autoRun !== false,
+          autoRun: Boolean(prefs.autoRun),
           disabledBuiltins: Array.isArray(prefs.disabledBuiltins) ? prefs.disabledBuiltins : [],
         })
       );
@@ -5320,18 +5395,174 @@
     }
   }
 
-  function runSkill(skill, forceFillOnly = false) {
+  function getAllAvailableSkills() {
+    const prefs = loadSkillPrefs();
+    const disabledSet = new Set(prefs.disabledBuiltins);
+    const custom = loadCustomSkills();
+    const enabledBuiltins = BUILTIN_SKILLS.filter((s) => !disabledSet.has(s.id));
+    return [...custom, ...enabledBuiltins];
+  }
+
+  function getSkillTokenText(skill) {
+    const title = String(skill?.title || "").trim();
+    return title ? `/${title}` : "";
+  }
+
+  function findSkillTokenRanges(text, skillsList = null) {
+    const src = String(text || "");
+    if (!src || !src.includes("/")) return [];
+    const skills = (skillsList || getAllAvailableSkills())
+      .map((skill) => ({ skill, token: getSkillTokenText(skill) }))
+      .filter((item) => item.token.length > 1)
+      .sort((a, b) => b.token.length - a.token.length);
+    if (skills.length === 0) return [];
+
+    const ranges = [];
+    let i = 0;
+    while (i < src.length) {
+      if (src[i] === "/" && (i === 0 || /\s/.test(src[i - 1]))) {
+        let matched = null;
+        for (const candidate of skills) {
+          const end = i + candidate.token.length;
+          if (src.slice(i, end).toLowerCase() === candidate.token.toLowerCase()) {
+            const nextCh = src[end];
+            if (nextCh === undefined || /[\s.,!?;:)\]}]/.test(nextCh)) {
+              matched = {
+                start: i,
+                end,
+                token: src.slice(i, end),
+                skill: candidate.skill,
+              };
+              break;
+            }
+          }
+        }
+        if (matched) {
+          ranges.push(matched);
+          i = matched.end;
+          continue;
+        }
+      }
+      i += 1;
+    }
+    return ranges;
+  }
+
+  function expandSkillTokensInText(text, skillsList = null) {
+    const src = String(text || "");
+    const ranges = findSkillTokenRanges(src, skillsList);
+    if (ranges.length === 0) return src;
+    let out = "";
+    let cursor = 0;
+    for (const r of ranges) {
+      out += src.slice(cursor, r.start);
+      const prompt = String(r.skill?.prompt || "").trim();
+      out += prompt || r.token;
+      cursor = r.end;
+    }
+    out += src.slice(cursor);
+    return out.trim();
+  }
+
+  function expandSkillTokensInMessages(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return messages;
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === "user") {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx < 0) return messages;
+    const msg = messages[lastUserIdx];
+    if (typeof msg?.content === "string") {
+      const expanded = expandSkillTokensInText(msg.content);
+      if (expanded === msg.content) return messages;
+      const copy = messages.slice();
+      copy[lastUserIdx] = { ...msg, content: expanded };
+      return copy;
+    }
+    if (Array.isArray(msg?.content)) {
+      let changed = false;
+      const nextParts = msg.content.map((part) => {
+        if (part && part.type === "text" && typeof part.text === "string") {
+          const expanded = expandSkillTokensInText(part.text);
+          if (expanded !== part.text) {
+            changed = true;
+            return { ...part, text: expanded };
+          }
+        }
+        return part;
+      });
+      if (!changed) return messages;
+      const copy = messages.slice();
+      copy[lastUserIdx] = { ...msg, content: nextParts };
+      return copy;
+    }
+    return messages;
+  }
+
+  let promptTokenBackdrop = null;
+
+  function syncSkillTokenBackdrop(promptInput) {
+    if (!promptInput || !promptTokenBackdrop) return;
+    const val = String(promptInput.value || "");
+    const ranges = findSkillTokenRanges(val);
+    const wrap = promptInput.parentElement;
+    if (wrap && wrap.classList.contains("prompt-input-wrap")) {
+      wrap.classList.toggle("has-skill-tokens", ranges.length > 0);
+    }
+    if (ranges.length === 0) {
+      promptTokenBackdrop.innerHTML = "";
+      promptTokenBackdrop.scrollTop = promptInput.scrollTop;
+      return;
+    }
+    let html = "";
+    let cursor = 0;
+    for (const r of ranges) {
+      html += escHtml(val.slice(cursor, r.start));
+      html += `<mark class="prompt-skill-token">${escHtml(val.slice(r.start, r.end))}</mark>`;
+      cursor = r.end;
+    }
+    html += escHtml(val.slice(cursor));
+    if (val.endsWith("\n")) html += "\n";
+    promptTokenBackdrop.innerHTML = html;
+    promptTokenBackdrop.scrollTop = promptInput.scrollTop;
+  }
+
+  function insertSkillToken(skill, replaceStart = -1, replaceEnd = -1) {
+    const input = document.getElementById("promptInput");
+    if (!input || !skill) return;
+    const token = getSkillTokenText(skill);
+    if (!token) return;
+    const val = String(input.value || "");
+    const start = replaceStart >= 0 ? replaceStart : input.selectionStart ?? val.length;
+    const end = replaceEnd >= 0 ? replaceEnd : input.selectionEnd ?? start;
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    const needLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    const needTrailingSpace = after.length === 0 || !/^\s/.test(after);
+    const inserted = `${needLeadingSpace ? " " : ""}${token}${needTrailingSpace ? " " : ""}`;
+    input.value = `${before}${inserted}${after}`;
+    const nextPos = before.length + inserted.length;
+    try {
+      input.setSelectionRange(nextPos, nextPos);
+    } catch {
+      // ignore selection range errors
+    }
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    syncSkillTokenBackdrop(input);
+    input.focus();
+  }
+
+  function runSkill(skill, insertRawPrompt = false) {
     if (skillsPopover) skillsPopover.hidden = true;
     const input = document.getElementById("promptInput");
-    const sendBtn = document.getElementById("sendBtn");
-    if (!input) return;
-    const prefs = loadSkillPrefs();
-    const shouldFillOnly = forceFillOnly || Boolean(skill.fillOnly) || !prefs.autoRun;
-    input.value = skill.prompt;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    if (!shouldFillOnly && sendBtn && !sendBtn.disabled) {
-      sendBtn.click();
-    } else {
+    if (!input || !skill) return;
+    if (insertRawPrompt) {
+      input.value = skill.prompt;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      syncSkillTokenBackdrop(input);
       if (!isTouchDevice()) {
         input.focus();
         try {
@@ -5340,7 +5571,9 @@
           // ignore selection range errors
         }
       }
+      return;
     }
+    insertSkillToken(skill);
   }
 
   function openSettingsSkillsTab(section = "connections") {
@@ -7143,26 +7376,58 @@
   let mentionItems = [];
   let mentionIndex = 0;
   let mentionStartPos = -1;
+  let mentionMode = "";
   let mentionTimer = null;
+  let mentionRequestId = 0;
 
   function closeMentionPopover() {
+    mentionRequestId += 1;
+    clearTimeout(mentionTimer);
     if (mentionPopover) mentionPopover.hidden = true;
     mentionItems = [];
     mentionIndex = 0;
     mentionStartPos = -1;
+    mentionMode = "";
   }
 
   function applyMentionSelection(promptInput, item) {
     if (!promptInput || !item || mentionStartPos < 0) return;
     const val = promptInput.value;
     const caret = promptInput.selectionStart ?? val.length;
+    if (item.kind === "skill") {
+      insertSkillToken(item.skill, mentionStartPos, caret);
+      closeMentionPopover();
+      return;
+    }
+    if (item.kind === "command") {
+      const before = val.slice(0, mentionStartPos);
+      const after = val.slice(caret);
+      const inserted = `${item.command} `;
+      promptInput.value = `${before}${inserted}${after}`;
+      const nextPos = before.length + inserted.length;
+      try {
+        promptInput.setSelectionRange(nextPos, nextPos);
+      } catch {
+        // ignore
+      }
+      promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+      syncSkillTokenBackdrop(promptInput);
+      closeMentionPopover();
+      promptInput.focus();
+      return;
+    }
     const before = val.slice(0, mentionStartPos);
     const after = val.slice(caret);
     const inserted = `@${item.path} `;
     promptInput.value = `${before}${inserted}${after}`;
     const nextPos = before.length + inserted.length;
-    promptInput.setSelectionRange(nextPos, nextPos);
+    try {
+      promptInput.setSelectionRange(nextPos, nextPos);
+    } catch {
+      // ignore
+    }
     promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+    syncSkillTokenBackdrop(promptInput);
     closeMentionPopover();
     focusInputDesktopOnly(promptInput);
   }
@@ -7183,28 +7448,116 @@
     mentionPopover.innerHTML = "";
     const head = document.createElement("div");
     head.className = "desktop-mention-head";
-    head.textContent = `Файлы в ${workspace?.name || "папке"} · Tab или Enter`;
+    head.textContent =
+      mentionMode === "skill"
+        ? "Навыки и команды · выбери или Tab / Enter"
+        : `Файлы в ${workspace?.name || "папке"} · Tab или Enter`;
     mentionPopover.appendChild(head);
 
     mentionItems.forEach((item, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `desktop-mention-item${idx === mentionIndex ? " is-active" : ""}`;
-      const icon = item.isDir
-        ? `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`
-        : `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`;
-      const pathSpan = document.createElement("span");
-      pathSpan.className = "desktop-mention-path";
-      pathSpan.textContent = item.path;
-      btn.innerHTML = icon;
-      btn.appendChild(pathSpan);
-      btn.addEventListener("mousedown", (e) => {
+      btn.className = `desktop-mention-item${idx === mentionIndex ? " is-active" : ""}${
+        item.kind === "skill" || item.kind === "command" ? " is-skill" : ""
+      }`;
+      if (item.kind === "skill" || item.kind === "command") {
+        const title = item.kind === "command" ? item.command : `/${item.skill.title}`;
+        const tag = item.kind === "command" ? "Команда" : item.skill.tag || "";
+        const desc = item.kind === "command" ? item.desc : item.skill.prompt;
+        btn.innerHTML =
+          `<span class="desktop-mention-skill-main">` +
+          `<span class="desktop-mention-skill-top">` +
+          `<span class="desktop-mention-skill-title">${escHtml(title)}</span>` +
+          (tag ? `<span class="desktop-skill-tag">${escHtml(tag)}</span>` : "") +
+          `</span>` +
+          `<span class="desktop-mention-skill-desc">${escHtml(desc)}</span>` +
+          `</span>`;
+      } else {
+        const icon = item.isDir
+          ? `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`
+          : `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+        const pathSpan = document.createElement("span");
+        pathSpan.className = "desktop-mention-path";
+        pathSpan.textContent = item.path;
+        btn.innerHTML = icon;
+        btn.appendChild(pathSpan);
+      }
+      let handled = false;
+      const pick = (e) => {
+        if (handled) return;
+        handled = true;
         e.preventDefault();
+        e.stopPropagation();
         applyMentionSelection(promptInput, item);
-      });
+      };
+      btn.addEventListener("mousedown", pick);
+      btn.addEventListener("click", pick);
       mentionPopover.appendChild(btn);
     });
     mentionPopover.hidden = false;
+  }
+
+  function tryDeleteAtomicSkillToken(promptInput, direction) {
+    if (!promptInput) return false;
+    const start = promptInput.selectionStart;
+    const end = promptInput.selectionEnd;
+    if (start == null || end == null || start !== end) return false;
+    const val = String(promptInput.value || "");
+    const ranges = findSkillTokenRanges(val);
+    if (ranges.length === 0) return false;
+    for (const r of ranges) {
+      if (direction === "backward") {
+        const atTokenOrTrailingSpace =
+          (start > r.start && start <= r.end) ||
+          (start === r.end + 1 && val[r.end] === " ");
+        if (atTokenOrTrailingSpace) {
+          const delEnd = val[r.end] === " " ? r.end + 1 : r.end;
+          promptInput.value = val.slice(0, r.start) + val.slice(delEnd);
+          try {
+            promptInput.setSelectionRange(r.start, r.start);
+          } catch {
+            // ignore
+          }
+          promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+          syncSkillTokenBackdrop(promptInput);
+          return true;
+        }
+      } else if (direction === "forward") {
+        if (start >= r.start && start < r.end) {
+          const delEnd = val[r.end] === " " ? r.end + 1 : r.end;
+          promptInput.value = val.slice(0, r.start) + val.slice(delEnd);
+          try {
+            promptInput.setSelectionRange(r.start, r.start);
+          } catch {
+            // ignore
+          }
+          promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+          syncSkillTokenBackdrop(promptInput);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function ensurePromptTokenBackdrop(promptInput) {
+    if (!promptInput || promptInput.parentElement?.classList.contains("prompt-input-wrap")) {
+      promptTokenBackdrop = promptInput?.parentElement?.querySelector(".prompt-token-backdrop") || promptTokenBackdrop;
+      return;
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "prompt-input-wrap";
+    const backdrop = document.createElement("div");
+    backdrop.className = "prompt-token-backdrop";
+    backdrop.setAttribute("aria-hidden", "true");
+    promptInput.parentNode.insertBefore(wrap, promptInput);
+    wrap.append(backdrop, promptInput);
+    promptTokenBackdrop = backdrop;
+    promptInput.addEventListener("scroll", () => {
+      if (promptTokenBackdrop) promptTokenBackdrop.scrollTop = promptInput.scrollTop;
+    });
+    window.__aezSyncPromptBackdrop = () => syncSkillTokenBackdrop(promptInput);
+    syncSkillTokenBackdrop(promptInput);
   }
 
   function initMentionAutocomplete() {
@@ -7212,40 +7565,107 @@
     if (!promptInput || promptInput.dataset.desktopMentionBound === "1") return;
     promptInput.dataset.desktopMentionBound = "1";
 
+    ensurePromptTokenBackdrop(promptInput);
+
     mentionPopover = document.createElement("div");
     mentionPopover.className = "desktop-mention-popover";
     mentionPopover.hidden = true;
     document.body.appendChild(mentionPopover);
 
+    promptInput.addEventListener("beforeinput", (e) => {
+      if (!e.cancelable) return;
+      if (e.inputType === "deleteContentBackward") {
+        if (tryDeleteAtomicSkillToken(promptInput, "backward")) {
+          e.preventDefault();
+        }
+      } else if (e.inputType === "deleteContentForward") {
+        if (tryDeleteAtomicSkillToken(promptInput, "forward")) {
+          e.preventDefault();
+        }
+      }
+    });
+
     promptInput.addEventListener("input", () => {
-      if (!workspace) return closeMentionPopover();
-      const caret = promptInput.selectionStart ?? promptInput.value.length;
-      const beforeCaret = promptInput.value.slice(0, caret);
-      const match = beforeCaret.match(/(?:^|\s)@([^\s@]{0,80})$/);
-      if (!match) return closeMentionPopover();
-      const query = match[1] || "";
-      mentionStartPos = caret - query.length - 1;
+      syncSkillTokenBackdrop(promptInput);
+      const val = promptInput.value;
+      const caret = promptInput.selectionStart ?? val.length;
+      const beforeCaret = val.slice(0, caret);
+
+      const slashMatch = beforeCaret.match(/(?:^|\s)\/([^\n/]{0,40})$/);
+      const slashStart = slashMatch ? caret - slashMatch[1].length - 1 : -1;
+      const atMatch = workspace ? beforeCaret.match(/(?:^|\s)@([^\s@]{0,80})$/) : null;
+      const atStart = atMatch ? caret - atMatch[1].length - 1 : -1;
+
+      const existingRanges = slashStart >= 0 ? findSkillTokenRanges(val) : [];
+      const slashInsideCompleted =
+        slashStart >= 0 && existingRanges.some((r) => r.start === slashStart && caret >= r.end);
+      const validSlashStart = slashStart >= 0 && !slashInsideCompleted ? slashStart : -1;
+
+      // Pick whichever trigger (`/` or `@`) appears last before caret
+      if (validSlashStart >= 0 && validSlashStart >= atStart) {
+        mentionRequestId += 1;
+        clearTimeout(mentionTimer);
+        const query = slashMatch[1].trim().toLowerCase();
+        const allSkills = getAllAvailableSkills();
+        const skillItems = allSkills
+          .filter((s) => {
+            if (!query) return true;
+            return (
+              s.title.toLowerCase().includes(query) ||
+              (s.tag || "").toLowerCase().includes(query) ||
+              s.prompt.toLowerCase().includes(query)
+            );
+          })
+          .slice(0, 12)
+          .map((skill) => ({ kind: "skill", skill }));
+        const compactMatches =
+          !query || "compact".includes(query) || "сжать контекст".includes(query);
+        const items = compactMatches
+          ? [
+              ...skillItems,
+              {
+                kind: "command",
+                command: "/compact",
+                desc: "Сжать старую часть диалога, чтобы освободить контекст",
+              },
+            ]
+          : skillItems;
+        mentionMode = "skill";
+        mentionStartPos = validSlashStart;
+        mentionItems = items;
+        mentionIndex = 0;
+        renderMentionPopover(promptInput);
+        return;
+      }
+
+      if (atStart < 0 || !workspace) return closeMentionPopover();
+      const query = atMatch[1] || "";
+      mentionMode = "file";
+      mentionStartPos = atStart;
+      const reqId = ++mentionRequestId;
       clearTimeout(mentionTimer);
       mentionTimer = setTimeout(async () => {
-        if (!workspace || mentionStartPos < 0) return;
+        if (!workspace || mentionStartPos !== atStart || mentionMode !== "file" || reqId !== mentionRequestId) return;
         try {
           let results = [];
           if (!query) {
             const entries = await invoke("list_dir", { path: "" });
             results = (Array.isArray(entries) ? entries : []).slice(0, 14).map((e) => ({
+              kind: "file",
               path: e.path || e.name,
               isDir: Boolean(e.is_dir),
             }));
           } else {
             const found = await invoke("find_files", { pattern: query, maxResults: 14 });
             const files = Array.isArray(found?.files) ? found.files : [];
-            results = files.map((f) => ({ path: String(f), isDir: false }));
+            results = files.map((f) => ({ kind: "file", path: String(f), isDir: false }));
           }
+          if (reqId !== mentionRequestId || mentionMode !== "file" || mentionStartPos !== atStart) return;
           mentionItems = results;
           mentionIndex = 0;
           renderMentionPopover(promptInput);
         } catch {
-          closeMentionPopover();
+          if (reqId === mentionRequestId) closeMentionPopover();
         }
       }, 110);
     });
@@ -7253,6 +7673,19 @@
     promptInput.addEventListener(
       "keydown",
       (e) => {
+        if (e.key === "Backspace") {
+          if (tryDeleteAtomicSkillToken(promptInput, "backward")) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        } else if (e.key === "Delete") {
+          if (tryDeleteAtomicSkillToken(promptInput, "forward")) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
         if (!mentionPopover || mentionPopover.hidden || mentionItems.length === 0) return;
         if (e.key === "ArrowDown") {
           e.preventDefault();
@@ -7276,6 +7709,13 @@
       },
       true
     );
+
+    const sendBtn = document.getElementById("sendBtn");
+    if (sendBtn) {
+      sendBtn.addEventListener("click", () => {
+        requestAnimationFrame(() => syncSkillTokenBackdrop(promptInput));
+      });
+    }
 
     document.addEventListener("click", (e) => {
       if (mentionPopover && !mentionPopover.hidden && !mentionPopover.contains(e.target) && e.target !== promptInput) {
@@ -7894,6 +8334,8 @@
     parseXmlToolCalls,
     stripToolCallMarkup,
     formatNormalizedToolCalls,
+    findSkillTokenRanges,
+    expandSkillTokensInText,
   };
 
   hookSendChat();

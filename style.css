@@ -3985,6 +3985,12 @@ input[type="search"]::-webkit-search-results-decoration {
   color: var(--md-on-primary-container);
 }
 
+:root.is-theme-switching *,
+:root.is-theme-switching *::before,
+:root.is-theme-switching *::after {
+  transition: none !important;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;

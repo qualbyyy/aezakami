@@ -1887,6 +1887,104 @@ details[open] > summary .agent-steps-chevron {
   color: var(--md-on-secondary-container);
 }
 
+.desktop-mention-item.is-skill {
+  align-items: flex-start;
+  padding: 8px 10px;
+}
+
+.desktop-mention-skill-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+
+.desktop-mention-skill-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.desktop-mention-skill-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-mention-item.is-active .desktop-mention-skill-title {
+  color: var(--md-on-secondary-container);
+}
+
+.desktop-mention-skill-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--md-on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.prompt-input-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  align-self: center;
+}
+
+.composer-card.is-recording .prompt-input-wrap {
+  display: none !important;
+}
+
+.prompt-token-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  padding: 8px 4px 8px 2px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  color: transparent;
+  user-select: none;
+}
+
+.prompt-input-wrap > .prompt-input {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  background: transparent !important;
+}
+
+.prompt-skill-token {
+  background: color-mix(in srgb, var(--md-primary-container) 82%, transparent);
+  color: transparent;
+  border-radius: 6px;
+  padding: 1px 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary-container) 82%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+@media (max-width: 640px) {
+  .prompt-token-backdrop {
+    font-size: 16px;
+    line-height: 22px;
+    padding: 7px 4px 7px 2px;
+  }
+}
+
 .desktop-mention-path {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2622,22 +2720,47 @@ button.agent-busy::after {
 .desktop-plan-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: var(--meta-pill-h, 30px);
-  padding: 0 10px;
-  border-radius: var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--md-primary) 42%, transparent);
-  background: color-mix(in srgb, var(--md-primary-container) 78%, transparent);
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  order: 6;
+  border-radius: var(--shape-pill, 999px);
+  border: none;
+  background: var(--md-primary-container);
   color: var(--md-on-primary-container);
-  font-size: 12px;
-  font-weight: 600;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
+  user-select: none;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  transition:
+    background-color 150ms var(--ease-standard),
+    filter 150ms var(--ease-standard),
+    transform 160ms var(--ease-standard);
+}
+.desktop-plan-badge > svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 .desktop-plan-badge:hover {
-  background: var(--md-primary-container);
+  filter: brightness(1.07);
+}
+.desktop-plan-badge:active {
+  transform: scale(0.97);
+}
+:root[data-theme="light"] .desktop-plan-badge {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+:root[data-theme="light"] .desktop-plan-badge:hover {
+  filter: none;
+  background: color-mix(in srgb, var(--md-primary-container) 88%, var(--md-primary));
 }
 
 @media (max-width: 640px) {

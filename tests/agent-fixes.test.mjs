@@ -201,3 +201,59 @@ test('updateDesktopUI shows План badge only when plan mode is active', () =>
   assert.equal(planBadge.hidden, true);
   assert.equal(emptyBtn.hidden, false);
 });
+
+test('DSML spaced double-pipe unclosed invoke with JSON body parses and strips cleanly', () => {
+  const h = createHarness({ withAndroid: false });
+  const tools = h.window.__AEZAKAMI_AGENT_TOOLS__;
+  const screenshotPayload = [
+    '< | | DSML | | calls>',
+    '< | | DSML | | invoke name="tool_call">',
+    '{"name":"inspect_folder","arguments":{"path":"","max_depth":3}}',
+  ].join('\n');
+
+  const calls = tools.parseXmlToolCalls(screenshotPayload);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'inspect_folder');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0].args)), { path: '', max_depth: 3 });
+
+  assert.equal(tools.stripToolCallMarkup(screenshotPayload), '');
+  assert.equal(tools.stripToolCallMarkup('Готово.\n' + screenshotPayload), 'Готово.');
+
+  const closedJsonInvoke =
+    '<｜DSML｜calls><｜DSML｜invoke name="inspect_folder">{"path":"docs","max_depth":2}</｜DSML｜invoke></｜DSML｜calls>';
+  const calls2 = tools.parseXmlToolCalls(closedJsonInvoke);
+  assert.equal(calls2.length, 1);
+  assert.equal(calls2[0].name, 'inspect_folder');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls2[0].args)), { path: 'docs', max_depth: 2 });
+  assert.equal(tools.stripToolCallMarkup(closedJsonInvoke), '');
+
+  const unclosedToolCall = '<tool_call>{"name":"read_file","arguments":{"path":"README.md"}}';
+  const calls3 = tools.parseXmlToolCalls(unclosedToolCall);
+  assert.equal(calls3.length, 1);
+  assert.equal(calls3[0].name, 'read_file');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls3[0].args)), { path: 'README.md' });
+
+  // Unclosed truncated invoke before a valid closed invoke must not swallow the second call or emit empty args
+  const truncatedThenValid =
+    '<｜DSML｜invoke name="read_file">{"path":"cut\n<｜DSML｜invoke name="inspect_folder">{"path":"src"}</｜DSML｜invoke>';
+  const calls4 = tools.parseXmlToolCalls(truncatedThenValid);
+  assert.equal(calls4.length, 1);
+  assert.equal(calls4[0].name, 'inspect_folder');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls4[0].args)), { path: 'src' });
+});
+
+test('skill slash tokens are detected and expanded cleanly without breaking indentation', () => {
+  const h = createHarness({ withAndroid: false });
+  const tools = h.window.__AEZAKAMI_AGENT_TOOLS__;
+
+  const text = '/Конспект и шпаргалка\n```py\ndef f():\n    return 1\n```';
+  const ranges = tools.findSkillTokenRanges(text);
+  assert.equal(ranges.length, 1);
+  assert.equal(ranges[0].start, 0);
+  assert.equal(ranges[0].token, '/Конспект и шпаргалка');
+
+  const expanded = tools.expandSkillTokensInText(text);
+  assert.match(expanded, /Конспект\.md/);
+  assert.ok(expanded.includes('    return 1'), 'must preserve 4-space indentation');
+  assert.ok(!expanded.includes('/Конспект и шпаргалка'));
+});
