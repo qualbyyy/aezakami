@@ -2455,8 +2455,160 @@ async fn open_external_url(url: String) -> Result<(), String> {
 }
 
 const MAX_IMAGE_BYTES: u64 = 1_500_000;
+const MAX_PDF_BASE64_BYTES: usize = 12 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRY_BYTES: usize = 32_000;
 const MAX_FETCH_CHARS: usize = 16_000;
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let trimmed = input.trim();
+    let payload = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+        match trimmed.find(',') {
+            Some(idx) => &trimmed[idx + 1..],
+            None => return Err("Некорректный data URL base64".to_string()),
+        }
+    } else {
+        trimmed
+    };
+    let clean: Vec<u8> = payload
+        .bytes()
+        .filter(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))
+        .collect();
+    if clean.is_empty() {
+        return Err("Пустые base64-данные".to_string());
+    }
+    if clean.len() % 4 != 0 {
+        return Err("Некорректная длина base64-строки".to_string());
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Некорректный символ base64".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Некорректный символ base64".to_string())?;
+        let c = if chunk[2] == b'=' {
+            None
+        } else {
+            Some(val(chunk[2]).ok_or_else(|| "Некорректный символ base64".to_string())?)
+        };
+        let d = if chunk[3] == b'=' {
+            None
+        } else {
+            Some(val(chunk[3]).ok_or_else(|| "Некорректный символ base64".to_string())?)
+        };
+        if c.is_none() && d.is_some() {
+            return Err("Некорректный padding base64".to_string());
+        }
+        out.push((a << 2) | (b >> 4));
+        if let Some(cv) = c {
+            out.push(((b & 0x0f) << 4) | (cv >> 2));
+            if let Some(dv) = d {
+                out.push(((cv & 0x03) << 6) | dv);
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn extract_pdf_base64(
+    base64_data: String,
+    max_chars: Option<usize>,
+) -> Result<String, String> {
+    if base64_data.len() > 17 * 1024 * 1024 {
+        return Err("PDF-файл слишком большой (лимит 12 МБ).".to_string());
+    }
+    let limit = max_chars.unwrap_or(60_000).clamp(1_000, 120_000);
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let bytes = decode_base64(&base64_data)?;
+        if bytes.is_empty() {
+            return Err("PDF-файл пуст.".to_string());
+        }
+        if bytes.len() > MAX_PDF_BASE64_BYTES {
+            return Err("PDF-файл слишком большой (лимит 12 МБ).".to_string());
+        }
+        let extracted = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes))
+            .map_err(|_| "Не удалось безопасно разобрать PDF-файл.".to_string())?
+            .map_err(|e| format!("Не удалось извлечь текст из PDF: {e}"))?;
+
+        let mut collapsed = String::with_capacity(extracted.len().min(limit + 64));
+        let mut blank_run = 0usize;
+        for line in extracted.lines() {
+            let trimmed = line.trim_end();
+            if trimmed.is_empty() {
+                blank_run += 1;
+                if blank_run <= 1 && !collapsed.is_empty() {
+                    collapsed.push('\n');
+                }
+            } else {
+                blank_run = 0;
+                collapsed.push_str(trimmed);
+                collapsed.push('\n');
+            }
+            if collapsed.chars().count() >= limit {
+                break;
+            }
+        }
+        let final_text: String = collapsed.trim().chars().take(limit).collect();
+        Ok(final_text)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn is_sensitive_dir_path(path: &Path) -> bool {
+    const BLOCKED_ROOTS: &[&str] = &[
+        "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/usr", "/bin", "/sbin", "/lib",
+        "/lib64",
+    ];
+    let s = path.to_string_lossy();
+    if BLOCKED_ROOTS
+        .iter()
+        .any(|root| s == *root || s.starts_with(&format!("{root}/")))
+    {
+        return true;
+    }
+    path.components().any(|c| {
+        matches!(
+            c.as_os_str().to_str(),
+            Some(".ssh") | Some(".gnupg")
+        )
+    })
+}
+
+fn parse_kde_theme_from_config(kde: &str) -> Option<&'static str> {
+    let mut in_general = false;
+    for raw_line in kde.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_general = line[1..line.len() - 1].trim().eq_ignore_ascii_case("General");
+            continue;
+        }
+        if !in_general {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            let key_lc = key.trim().to_ascii_lowercase();
+            if key_lc == "colorscheme" || key_lc == "lookandfeelpackage" {
+                let val_lc = value.trim().to_ascii_lowercase();
+                if val_lc.contains("dark") || val_lc.contains("vapor") {
+                    return Some("dark");
+                }
+            }
+        }
+    }
+    None
+}
 
 fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -2516,7 +2668,14 @@ async fn browse_directories(path: String) -> Result<BrowseDirResult, String> {
             return Err("Указанный путь не является папкой".to_string());
         }
         let s = canonical.to_string_lossy();
-        if s == "/proc" || s.starts_with("/proc/") || s == "/sys" || s.starts_with("/sys/") || s == "/dev" || s.starts_with("/dev/") {
+        if is_sensitive_dir_path(&canonical)
+            && (s == "/proc"
+                || s.starts_with("/proc/")
+                || s == "/sys"
+                || s.starts_with("/sys/")
+                || s == "/dev"
+                || s.starts_with("/dev/"))
+        {
             return Err("Системная папка недоступна".to_string());
         }
         let mut dirs = Vec::new();
@@ -2566,7 +2725,13 @@ async fn create_directory(parent: String, name: String) -> Result<BrowseDirEntry
         let parent_p = PathBuf::from(parent.trim())
             .canonicalize()
             .map_err(|e| format!("Родительская папка недоступна: {e}"))?;
+        if is_sensitive_dir_path(&parent_p) {
+            return Err("Нельзя создавать папки внутри системного каталога.".to_string());
+        }
         let target = parent_p.join(clean_name);
+        if is_sensitive_dir_path(&target) {
+            return Err("Нельзя создавать защищённую системную папку.".to_string());
+        }
         fs::create_dir_all(&target).map_err(|e| format!("Не удалось создать папку: {e}"))?;
         let canonical = target.canonicalize().unwrap_or(target);
         Ok(BrowseDirEntry {
@@ -2659,12 +2824,8 @@ fn get_system_theme(window: tauri::Window) -> String {
                 // WebKitGTK/Tauri on KDE/SteamOS sometimes reports Light even when Plasma is dark.
                 if let Ok(home) = std::env::var("HOME") {
                     if let Ok(kde) = fs::read_to_string(PathBuf::from(home).join(".config/kdeglobals")) {
-                        let lc = kde.to_lowercase();
-                        if lc.contains("colorscheme=breezedark")
-                            || lc.contains("colorscheme=vapor")
-                            || lc.contains("dark")
-                        {
-                            return "dark".to_string();
+                        if let Some(theme) = parse_kde_theme_from_config(&kde) {
+                            return theme.to_string();
                         }
                     }
                 }
@@ -2952,34 +3113,52 @@ fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, String> {
 #[tauri::command]
 async fn fetch_url(url: String, max_chars: Option<usize>) -> Result<FetchUrlResult, String> {
     let trimmed = url.trim().to_string();
-    let parsed_url = {
+    let mut current_url = {
         let candidate = trimmed.clone();
         tauri::async_runtime::spawn_blocking(move || validate_fetch_url(&candidate))
             .await
             .map_err(|e| format!("Ошибка проверки URL: {e}"))??
     };
     let limit = max_chars.unwrap_or(MAX_FETCH_CHARS).clamp(500, 32_000);
-    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 5 {
-            return attempt.error("Слишком много перенаправлений");
-        }
-        match validate_fetch_url(attempt.url().as_str()) {
-            Ok(_) => attempt.follow(),
-            Err(msg) => attempt.error(msg),
-        }
-    });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .redirect(redirect_policy)
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("AezakamiAI/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
 
-    let resp = client
-        .get(parsed_url)
-        .send()
-        .await
-        .map_err(|e| format!("Ошибка загрузки URL: {}", e.without_url()))?;
+    let mut resp = None;
+    for hop in 0..=5 {
+        let r = client
+            .get(current_url.clone())
+            .send()
+            .await
+            .map_err(|e| format!("Ошибка загрузки URL: {}", e.without_url()))?;
+        let status_code = r.status().as_u16();
+        if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+            if hop >= 5 {
+                return Err("Слишком много перенаправлений".to_string());
+            }
+            let location = r
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "Перенаправление без заголовка Location".to_string())?;
+            let next_url = current_url
+                .join(location.trim())
+                .map_err(|_| "Некорректный адрес перенаправления".to_string())?;
+            let next_candidate = next_url.to_string();
+            current_url = tauri::async_runtime::spawn_blocking(move || {
+                validate_fetch_url(&next_candidate)
+            })
+            .await
+            .map_err(|e| format!("Ошибка проверки перенаправления: {e}"))??;
+            continue;
+        }
+        resp = Some(r);
+        break;
+    }
+    let resp = resp.ok_or_else(|| "Слишком много перенаправлений".to_string())?;
 
     let status = resp.status().as_u16();
     let content_type = resp
@@ -3089,6 +3268,7 @@ pub fn run() {
             grant_action_approval,
             inspect_folder,
             read_document,
+            extract_pdf_base64,
             read_image,
             inspect_archive,
             fetch_url,
@@ -3139,4 +3319,56 @@ pub fn run() {
         .unwrap_or_else(|e| {
             eprintln!("Ошибка запуска AezakamiAI Agent: {e}");
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_kde_general_color_scheme_only() {
+        let light_with_dark_elsewhere = "\
+[Colors:View]
+BackgroundNormal=255,255,255
+Note=dark mode comment
+[General]
+ColorScheme=BreezeLight
+LookAndFeelPackage=org.kde.breeze.desktop
+";
+        assert_eq!(parse_kde_theme_from_config(light_with_dark_elsewhere), None);
+
+        let dark_scheme = "\
+[General]
+ColorScheme=BreezeDark
+";
+        assert_eq!(parse_kde_theme_from_config(dark_scheme), Some("dark"));
+
+        let vapor_laf = "\
+[General]
+LookAndFeelPackage=com.valve.vapor.desktop
+";
+        assert_eq!(parse_kde_theme_from_config(vapor_laf), Some("dark"));
+    }
+
+    #[test]
+    fn decodes_base64_and_rejects_invalid_input() {
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(
+            decode_base64("data:application/pdf;base64,SGVs\nbG8=").unwrap(),
+            b"Hello"
+        );
+        assert!(decode_base64("").is_err());
+        assert!(decode_base64("!!!").is_err());
+        assert!(decode_base64("SGVsb").is_err());
+    }
+
+    #[test]
+    fn rejects_sensitive_directory_paths() {
+        assert!(is_sensitive_dir_path(Path::new("/etc")));
+        assert!(is_sensitive_dir_path(Path::new("/etc/nginx")));
+        assert!(is_sensitive_dir_path(Path::new("/proc/self")));
+        assert!(is_sensitive_dir_path(Path::new("/home/user/.ssh")));
+        assert!(is_sensitive_dir_path(Path::new("/home/user/.gnupg/keys")));
+        assert!(!is_sensitive_dir_path(Path::new("/home/user/projects")));
+    }
 }

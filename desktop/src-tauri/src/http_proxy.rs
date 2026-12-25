@@ -3,6 +3,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -96,6 +97,31 @@ fn is_loopback_host(host: &str) -> bool {
     clean == "localhost" || clean == "127.0.0.1" || clean == "::1"
 }
 
+fn is_disallowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(IpAddr::V4(mapped));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
 fn is_metadata_or_link_local_host(host: &str) -> bool {
     let clean = host
         .trim()
@@ -106,17 +132,8 @@ fn is_metadata_or_link_local_host(host: &str) -> bool {
     if clean == "169.254.169.254" || clean == "metadata.google.internal" {
         return true;
     }
-    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified(),
-            std::net::IpAddr::V6(v6) => {
-                if let Some(mapped) = v6.to_ipv4_mapped() {
-                    mapped.is_link_local() || mapped.is_unspecified()
-                } else {
-                    (v6.segments()[0] & 0xffc0) == 0xfe80 || v6.is_unspecified()
-                }
-            }
-        };
+    if let Ok(ip) = clean.parse::<IpAddr>() {
+        return is_disallowed_ip(ip);
     }
     false
 }
@@ -156,12 +173,28 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
     let host = parsed
         .host_str()
         .ok_or_else(|| "В URL отсутствует хост.".to_string())?;
-    if is_metadata_or_link_local_host(host) {
+    let host_unbracketed = host
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let is_local_http = parsed.scheme() == "http" && is_loopback_host(&host_unbracketed);
+    if !is_local_http
+        && (is_loopback_host(&host_unbracketed)
+            || is_metadata_or_link_local_host(&host_unbracketed))
+    {
         return Err("Этот адрес заблокирован политикой безопасности.".to_string());
+    }
+    if let Ok(ip) = host_unbracketed.parse::<IpAddr>() {
+        let allowed_loopback = is_local_http && ip.is_loopback();
+        if !allowed_loopback && is_disallowed_ip(ip) {
+            return Err("Этот адрес заблокирован политикой безопасности.".to_string());
+        }
     }
     match parsed.scheme() {
         "https" => {}
-        "http" if is_loopback_host(host) => {}
+        "http" if is_loopback_host(&host_unbracketed) => {}
         _ => {
             return Err(
                 "Разрешены только HTTPS-адреса (или HTTP для localhost/127.0.0.1).".to_string(),
@@ -245,6 +278,37 @@ pub async fn http_proxy_abort(
     Ok(false)
 }
 
+fn resolve_and_validate_target_url(raw: &str) -> Result<Url, String> {
+    let parsed = validate_target_url(raw)?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "В URL отсутствует хост.".to_string())?;
+    let host_unbracketed = host
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    if parsed.scheme() == "http" && is_loopback_host(&host_unbracketed) {
+        return Ok(parsed);
+    }
+    if host_unbracketed.parse::<IpAddr>().is_ok() {
+        return Ok(parsed);
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    if let Ok(addrs) = (host_unbracketed.as_str(), port).to_socket_addrs() {
+        for addr in addrs {
+            if is_disallowed_ip(addr.ip()) {
+                return Err(
+                    "Адрес указывает на локальную или приватную сеть, запрос заблокирован."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(parsed)
+}
+
 #[tauri::command]
 pub async fn http_proxy_stream(
     req: HttpProxyRequest,
@@ -255,7 +319,12 @@ pub async fn http_proxy_stream(
     if req_id.is_empty() || req_id.len() > 80 {
         return Err("Некорректный идентификатор запроса.".to_string());
     }
-    let url = validate_target_url(&req.url)?;
+    let url = {
+        let candidate = req.url.clone();
+        tauri::async_runtime::spawn_blocking(move || resolve_and_validate_target_url(&candidate))
+            .await
+            .map_err(|e| format!("Ошибка проверки URL: {e}"))??
+    };
     let method = match req.method.trim().to_ascii_uppercase().as_str() {
         "GET" => Method::GET,
         "POST" => Method::POST,
@@ -276,7 +345,12 @@ pub async fn http_proxy_stream(
                 continue;
             }
             if key_lc == "x-proxy-target" {
-                validate_target_url(&v)?;
+                let target_candidate = v.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    resolve_and_validate_target_url(&target_candidate)
+                })
+                .await
+                .map_err(|e| format!("Ошибка проверки X-Proxy-Target: {e}"))??;
             }
             if let (Ok(name), Ok(val)) = (
                 HeaderName::from_bytes(key_lc.as_bytes()),
@@ -466,5 +540,19 @@ mod tests {
         assert!(validate_target_url("https://169.254.169.254/latest/meta-data/").is_err());
         assert!(validate_target_url("http://functions.yandexcloud.net/d4ejhdgq420dskr1gqff").is_err());
         assert!(validate_target_url("https://functions.yandexcloud.net/a/b").is_err());
+    }
+
+    #[test]
+    fn blocks_private_and_https_loopback_ips_while_allowing_local_http() {
+        assert!(validate_target_url("https://192.168.1.1/v1/models").is_err());
+        assert!(validate_target_url("https://10.0.0.1/v1/models").is_err());
+        assert!(validate_target_url("https://172.16.0.1/v1/models").is_err());
+        assert!(validate_target_url("https://100.64.0.1/v1/models").is_err());
+        assert!(validate_target_url("https://[fc00::1]/v1/models").is_err());
+        assert!(validate_target_url("https://[fe80::1]/v1/models").is_err());
+        assert!(validate_target_url("https://127.0.0.1/v1/models").is_err());
+        assert!(validate_target_url("https://localhost/v1/models").is_err());
+        assert!(validate_target_url("http://127.0.0.1:11434/v1/models").is_ok());
+        assert!(validate_target_url("http://localhost:1234/v1/chat/completions").is_ok());
     }
 }

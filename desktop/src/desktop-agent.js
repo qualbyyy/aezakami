@@ -66,6 +66,51 @@
       // ignore
     }
   }
+  function arrayBufferToBase64(buffer) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
+    const chunkSize = 0x8000;
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode.apply(null, slice);
+    }
+    return btoa(binary);
+  }
+  function blobToBase64(blob) {
+    if (typeof FileReader !== "undefined") {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || "");
+          const commaIdx = result.indexOf(",");
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error("FileReader failed"));
+        reader.readAsDataURL(blob);
+      });
+    }
+    return blob.arrayBuffer().then(arrayBufferToBase64);
+  }
+  function notifySavedToast(text) {
+    const toast = document.getElementById("toast");
+    const toastText = document.getElementById("toastText");
+    if (toast && toastText) {
+      toastText.textContent = text;
+      toast.classList.add("visible");
+      setTimeout(() => toast.classList.remove("visible"), 3200);
+      return;
+    }
+    try {
+      const el = document.createElement("div");
+      el.className = "toast visible agent-error-toast";
+      el.setAttribute("role", "status");
+      el.textContent = text;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    } catch {
+      // ignore
+    }
+  }
   if (typeof window !== "undefined") {
     window.__AEZAKAMI_ANDROID_INSETS_CHANGED__ = applyAndroidInsetsObj;
     window.__AEZAKAMI_ANDROID_STOP_AGENT__ = () => {
@@ -80,25 +125,85 @@
         // ignore
       }
     };
-    window.__AEZAKAMI_ANDROID_BACK__ = () => {
-      const androidSheet = document.querySelector(".android-sheet-overlay");
-      if (androidSheet) {
-        androidSheet.remove();
+    window.__aezSaveBlob = async function (blob, filename) {
+      if (!androidBridge || typeof androidBridge.saveBase64File !== "function") {
+        return false;
+      }
+      try {
+        const b64 = await blobToBase64(blob);
+        const safeName = String(filename || "download.bin");
+        const saved = androidBridge.saveBase64File(
+          b64,
+          safeName,
+          blob?.type || "application/octet-stream"
+        );
+        if (!saved) return false;
+        notifySavedToast(
+          String(saved).startsWith("shared:")
+            ? `Открыто меню "Поделиться": ${safeName}`
+            : `Сохранено в Загрузки: ${safeName}`
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    window.__aezExtractPdfText = async function (arrayBuffer) {
+      if (typeof invoke !== "function" || !arrayBuffer) return "";
+      try {
+        const b64 = arrayBufferToBase64(arrayBuffer);
+        const text = await invoke("extract_pdf_base64", { base64Data: b64 });
+        return typeof text === "string" ? text : "";
+      } catch {
+        return "";
+      }
+    };
+    window.__aezCloseTopOverlay = function () {
+      if (typeof activeConfirmCleanup === "function") {
+        activeConfirmCleanup(false);
         return true;
       }
-      const confirmOverlay = document.querySelector(".agent-confirm-overlay");
-      if (confirmOverlay) {
-        const deny = confirmOverlay.querySelector(".btn-secondary");
-        if (deny) deny.click();
-        else confirmOverlay.remove();
+      const overlays = document.querySelectorAll(".agent-confirm-overlay, .android-sheet-overlay");
+      if (overlays.length > 0) {
+        const top = overlays[overlays.length - 1];
+        const dismiss =
+          top.querySelector(".close-modal-btn") ||
+          top.querySelector(".btn-secondary");
+        if (dismiss && typeof dismiss.click === "function") dismiss.click();
+        else top.remove();
         return true;
       }
-      if (trustPopover && !trustPopover.hidden) {
+      if (typeof mentionPopover !== "undefined" && mentionPopover && !mentionPopover.hidden) {
+        closeMentionPopover();
+        return true;
+      }
+      if (typeof trustPopover !== "undefined" && trustPopover && !trustPopover.hidden) {
         trustPopover.hidden = true;
         return true;
       }
-      if (skillsPopover && !skillsPopover.hidden) {
+      if (typeof skillsPopover !== "undefined" && skillsPopover && !skillsPopover.hidden) {
         skillsPopover.hidden = true;
+        return true;
+      }
+      return false;
+    };
+    window.__AEZAKAMI_ANDROID_BACK__ = () => {
+      if (typeof window.__aezCloseTopOverlay === "function" && window.__aezCloseTopOverlay()) {
+        return true;
+      }
+      if (typeof window.__aezCloseTopWebLayer === "function" && window.__aezCloseTopWebLayer()) {
+        return true;
+      }
+      const secondaryTools = document.getElementById("composerSecondaryTools");
+      if (secondaryTools && secondaryTools.classList.contains("is-open")) {
+        secondaryTools.classList.remove("is-open");
+        const plusBtn = document.getElementById("mobileToolsBtn");
+        if (plusBtn) plusBtn.setAttribute("aria-expanded", "false");
+        return true;
+      }
+      const openSelect = document.querySelector(".m3-select.is-open");
+      if (openSelect) {
+        openSelect.classList.remove("is-open");
         return true;
       }
       const openPopovers = ["modelPopover", "personaPopover", "reasoningPopover", "usagePopover"];
@@ -109,10 +214,14 @@
           return true;
         }
       }
-      const openModal = document.querySelector(".modal-overlay.open, .modal-overlay[aria-hidden='false']");
+      const openModal = document.querySelector(
+        ".modal-overlay.active, .modal-overlay.open, .modal-overlay[aria-hidden='false']"
+      );
       if (openModal) {
-        const closeBtn = openModal.querySelector(".close-modal-btn");
-        if (closeBtn) closeBtn.click();
+        const closeBtn =
+          openModal.querySelector(".close-modal-btn") ||
+          document.getElementById("confirmCancelBtn");
+        if (closeBtn && typeof closeBtn.click === "function") closeBtn.click();
         return true;
       }
       const shell = document.getElementById("appShell");
@@ -1184,6 +1293,8 @@
   let modeSegWrap = null;
   let modeActBtn = null;
   let modePlanBtn = null;
+  let planModeBadge = null;
+  let emptyFolderBtn = null;
   let modeMenuRow = null;
   let modeMenuActBtn = null;
   let modeMenuPlanBtn = null;
@@ -1790,6 +1901,7 @@
       const onKey = (e) => {
         if (e.key === "Escape") {
           e.preventDefault();
+          e.stopImmediatePropagation();
           finish(false);
         }
       };
@@ -4782,7 +4894,11 @@
       overlay.remove();
     };
     const onKey = (e) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      }
     };
 
     closeBtn.addEventListener("click", close);
@@ -4967,6 +5083,10 @@
       }
     }
 
+    if (emptyFolderBtn) {
+      emptyFolderBtn.hidden = Boolean(workspace?.path || ghActive);
+    }
+
     if (!active) {
       if (githubChip) {
         githubChip.hidden = true;
@@ -4976,6 +5096,7 @@
       if (githubMenuRow) githubMenuRow.hidden = true;
       trustBtn.hidden = true;
       if (modeSegWrap) modeSegWrap.hidden = true;
+      if (planModeBadge) planModeBadge.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
       if (rulesMenuBtn) rulesMenuBtn.hidden = true;
       if (skillsBtn) skillsBtn.hidden = true;
@@ -5055,6 +5176,9 @@
         modePlanBtn.classList.toggle("is-active", agentMode === "plan");
         modePlanBtn.setAttribute("aria-pressed", String(agentMode === "plan"));
       }
+    }
+    if (planModeBadge) {
+      planModeBadge.hidden = agentMode !== "plan";
     }
 
     trustBtn.hidden = false;
@@ -6753,10 +6877,22 @@
     closeBtn.innerHTML =
       `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">` +
       `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
-    closeBtn.addEventListener("click", () => overlay.remove());
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      overlay.remove();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      }
+    };
+    closeBtn.addEventListener("click", close);
     overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) overlay.remove();
+      if (e.target === overlay) close();
     });
+    document.addEventListener("keydown", onKey);
     head.append(title, closeBtn);
 
     const rootsRow = document.createElement("div");
@@ -6783,7 +6919,7 @@
       recheckBtn.className = "btn-secondary";
       recheckBtn.textContent = "Обновить";
       recheckBtn.addEventListener("click", () => {
-        overlay.remove();
+        close();
         openAndroidFolderSheet();
       });
       pBtns.append(grantBtn, recheckBtn);
@@ -6833,7 +6969,7 @@
       if (dirData.current) {
         await selectWorkspacePath(dirData.current);
       }
-      overlay.remove();
+      close();
     });
     foot.appendChild(chooseBtn);
 
@@ -6890,9 +7026,6 @@
 
     sheet.append(handle, head, rootsRow, permCard, pathBar, listWrap, newDirRow, foot);
     overlay.appendChild(sheet);
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) overlay.remove();
-    });
     document.body.appendChild(overlay);
     await loadDir(currentDir);
   }
@@ -6968,7 +7101,11 @@
       overlay.remove();
     };
     const onKey = (e) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      }
     };
 
     closeBtn.addEventListener("click", close);
@@ -7133,7 +7270,7 @@
           applyMentionSelection(promptInput, mentionItems[mentionIndex]);
         } else if (e.key === "Escape") {
           e.preventDefault();
-          e.stopPropagation();
+          e.stopImmediatePropagation();
           closeMentionPopover();
         }
       },
@@ -7536,8 +7673,41 @@
       });
       githubChip.append(ghChipOpen, ghChipClear);
 
-      chips.append(folderChip, githubChip, mcpChip, modeSegWrap, trustBtn, rulesBtn, skillsBtn);
+      planModeBadge = document.createElement("button");
+      planModeBadge.type = "button";
+      planModeBadge.id = "desktopPlanBadge";
+      planModeBadge.className = "desktop-plan-badge";
+      planModeBadge.hidden = true;
+      planModeBadge.title = "Режим План: только анализ и шаги без правок";
+      planModeBadge.setAttribute("aria-label", "Режим План активен. Нажми, чтобы вернуться к Действию");
+      planModeBadge.innerHTML =
+        `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>` +
+        `<rect x="9" y="3" width="6" height="4" rx="1"/>` +
+        `<line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>` +
+        `<span>План</span>`;
+      planModeBadge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setAgentMode("act");
+      });
+
+      chips.append(folderChip, githubChip, mcpChip, modeSegWrap, planModeBadge, trustBtn, rulesBtn, skillsBtn);
       initMentionAutocomplete();
+
+      const emptyState = document.getElementById("emptyState");
+      if (emptyState && !document.getElementById("desktopEmptyFolderBtn")) {
+        emptyFolderBtn = document.createElement("button");
+        emptyFolderBtn.type = "button";
+        emptyFolderBtn.id = "desktopEmptyFolderBtn";
+        emptyFolderBtn.className = "desktop-empty-folder-btn";
+        emptyFolderBtn.hidden = Boolean(workspace?.path || hasActiveGitHubRepo());
+        emptyFolderBtn.innerHTML =
+          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>` +
+          `<span>Открыть папку</span>`;
+        onBusyClick(emptyFolderBtn, pickFolder);
+        emptyState.appendChild(emptyFolderBtn);
+      }
 
       trustPopover = document.createElement("div");
       trustPopover.className = "desktop-trust-popover";
@@ -7559,8 +7729,19 @@
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
-          if (trustPopover && !trustPopover.hidden) trustPopover.hidden = true;
-          if (skillsPopover && !skillsPopover.hidden) skillsPopover.hidden = true;
+          let closed = false;
+          if (trustPopover && !trustPopover.hidden) {
+            trustPopover.hidden = true;
+            closed = true;
+          }
+          if (skillsPopover && !skillsPopover.hidden) {
+            skillsPopover.hidden = true;
+            closed = true;
+          }
+          if (closed) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
         }
       });
     }

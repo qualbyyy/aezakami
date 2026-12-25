@@ -326,7 +326,7 @@
       }
       if (Array.isArray(m?.attachments)) {
         for (const a of m.attachments) {
-          if (a?.kind === "text" && a.text) chars += String(a.text).length;
+          if ((a?.kind === "text" || a?.kind === "pdf") && a.text) chars += String(a.text).length;
         }
       }
     }
@@ -1343,6 +1343,7 @@
           id: chat.id,
           title: chat.title,
           pinned: Boolean(chat.pinned),
+          projectId: String(chat.projectId || "").trim(),
           messages: Array.isArray(chat.messages)
             ? chat.messages.filter((m) => !m.error).slice(-60).map((m) => ({
                 id: m.id,
@@ -1824,7 +1825,7 @@
   function buildOpenAIMessageContent(m, { includeTextFiles = true, stripFileBlocks = false } = {}) {
     const attachments = Array.isArray(m.attachments) ? m.attachments : [];
     const textFiles = includeTextFiles
-      ? attachments.filter((a) => a.kind === "text" && a.text)
+      ? attachments.filter((a) => (a.kind === "text" || a.kind === "pdf") && a.text)
       : [];
     const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
 
@@ -1849,7 +1850,7 @@
 
   function buildAnthropicMessageContent(m) {
     const attachments = Array.isArray(m.attachments) ? m.attachments : [];
-    const textFiles = attachments.filter((a) => a.kind === "text" && a.text);
+    const textFiles = attachments.filter((a) => (a.kind === "text" || a.kind === "pdf") && a.text);
     const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
 
     let fullText = String(m.content || "");
@@ -1899,7 +1900,7 @@
     let hasTextFiles = false;
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser && Array.isArray(lastUser.attachments)) {
-      hasTextFiles = lastUser.attachments.some((a) => a.kind === "text" && a.text);
+      hasTextFiles = lastUser.attachments.some((a) => (a.kind === "text" || a.kind === "pdf") && a.text);
     }
     const isPro = settings.isPro === true || knownWebIsPro === true;
 

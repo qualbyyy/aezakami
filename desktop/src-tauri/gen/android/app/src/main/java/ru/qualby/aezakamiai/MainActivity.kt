@@ -3,6 +3,7 @@ package ru.qualby.aezakamiai
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -12,7 +13,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -295,6 +298,94 @@ class AndroidAgentBridge(private val activity: MainActivity) {
       }
     }
     return arr.toString()
+  }
+
+  @JavascriptInterface
+  fun saveBase64File(base64Data: String, filename: String, mimeType: String): String {
+    return try {
+      val maxBytes = 25 * 1024 * 1024
+      val trimmed = base64Data.trim()
+      val commaIdx = if (trimmed.startsWith("data:", ignoreCase = true)) trimmed.indexOf(',') else -1
+      val payload = if (commaIdx >= 0) trimmed.substring(commaIdx + 1) else trimmed
+      if (payload.isEmpty() || payload.length > 35 * 1024 * 1024) return ""
+
+      val bytes = Base64.decode(payload, Base64.DEFAULT)
+      if (bytes.isEmpty() || bytes.size > maxBytes) return ""
+
+      val cleanName = filename
+        .replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', '.')
+        .ifBlank { "download.bin" }
+      val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        try {
+          val resolver = activity.contentResolver
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+            put(MediaStore.Downloads.MIME_TYPE, safeMime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+          if (uri != null) {
+            try {
+              resolver.openOutputStream(uri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+              } ?: throw IllegalStateException("Cannot open output stream")
+              values.clear()
+              values.put(MediaStore.Downloads.IS_PENDING, 0)
+              resolver.update(uri, values, null, null)
+              return "Download/$cleanName"
+            } catch (e: Exception) {
+              try {
+                resolver.delete(uri, null, null)
+              } catch (_: Exception) {
+              }
+              throw e
+            }
+          }
+        } catch (_: Exception) {
+          // Fall through to legacy/share fallback
+        }
+      }
+
+      try {
+        @Suppress("DEPRECATION")
+        val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        if (dlDir != null && (dlDir.exists() || dlDir.mkdirs()) && dlDir.canWrite()) {
+          val dest = File(dlDir, cleanName)
+          dest.writeBytes(bytes)
+          return "Download/$cleanName"
+        }
+      } catch (_: Exception) {
+        // Fall through to share fallback
+      }
+
+      val cacheFile = File(activity.cacheDir, cleanName)
+      cacheFile.writeBytes(bytes)
+      val shareUri = FileProvider.getUriForFile(
+        activity,
+        "${activity.packageName}.fileprovider",
+        cacheFile
+      )
+      val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = safeMime
+        putExtra(Intent.EXTRA_STREAM, shareUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val chooser = Intent.createChooser(sendIntent, cleanName).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.runOnUiThread {
+        activity.startActivity(chooser)
+      }
+      "shared:$cleanName"
+    } catch (_: Exception) {
+      ""
+    }
   }
 
   @JavascriptInterface

@@ -86,3 +86,18 @@ test('explicit cloud deletions remove local copies without removing other chats'
   await env.pullAndMergeCloudChats();
   assert.deepEqual(Array.from(env.chats, (chat) => chat.id), ['retained']);
 });
+
+test('cloud pull preserves local projectId when remote omits it and applies explicit remote projectId', async () => {
+  const localKeep = { id: 'keep', projectId: 'proj-local', updatedAt: 1, messages: [{ id: '1', content: 'hi' }] };
+  const localUpdate = { id: 'upd', projectId: 'proj-old', updatedAt: 1, messages: [{ id: '2', content: 'hi' }] };
+  const { env } = client([localKeep, localUpdate], [
+    { id: 'keep', updatedAt: 2, messages: [{ id: '1', content: 'hi' }] },
+    { id: 'upd', projectId: 'proj-new', updatedAt: 2, messages: [{ id: '2', content: 'hi' }] },
+    { id: 'fresh', projectId: 'proj-fresh', updatedAt: 3, messages: [{ id: '3', content: 'yo' }] },
+  ]);
+  await env.pullAndMergeCloudChats();
+  assert.equal(localKeep.projectId, 'proj-local');
+  assert.equal(localUpdate.projectId, 'proj-new');
+  const fresh = env.chats.find((c) => c.id === 'fresh');
+  assert.equal(fresh?.projectId, 'proj-fresh');
+});

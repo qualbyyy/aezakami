@@ -491,6 +491,10 @@
   let searchProviderSelectCtrl = null;
   const openM3SelectClosers = new Set();
 
+  function isAnyM3SelectOpen() {
+    return openM3SelectClosers.size > 0;
+  }
+
   function closeAllM3Selects(exceptClose = null) {
     for (const fn of Array.from(openM3SelectClosers)) {
       if (fn !== exceptClose) fn();
@@ -1638,17 +1642,37 @@
     return "text/plain;charset=utf-8";
   }
 
+  function escapeHtmlAttr(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
   function triggerBlobDownload(blob, filename) {
     const safeName = String(filename || "file.txt").replace(/[\\/:*?"<>|]+/g, "-").trim() || "file.txt";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = safeName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(`Скачан файл ${safeName}`);
+    const fallbackAnchorDownload = () => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(`Скачан файл ${safeName}`);
+    };
+    if (typeof window.__aezSaveBlob === "function") {
+      Promise.resolve(window.__aezSaveBlob(blob, safeName))
+        .then((handled) => {
+          if (!handled) fallbackAnchorDownload();
+        })
+        .catch(() => fallbackAnchorDownload());
+      return;
+    }
+    fallbackAnchorDownload();
   }
 
   function downloadTextFile(filename, content, lang = "text") {
@@ -1769,7 +1793,9 @@
       return;
     }
 
-    const blob = new Blob([doc], { type: "text/html;charset=utf-8" });
+    const safeTitle = escapeHtml(activeArtifactMeta.title || "Превью");
+    const wrappedHtml = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;overflow:hidden;background:#0E1013}</style></head><body><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" referrerpolicy="no-referrer" style="width:100%;height:100%;border:0" srcdoc="${escapeHtmlAttr(doc)}"></iframe></body></html>`;
+    const blob = new Blob([wrappedHtml], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
     setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -2531,8 +2557,11 @@
     const chat = getActiveChat();
     if (chat) {
       chat.projectId = clean;
-      chat.updatedAt = Date.now();
-      saveChats();
+      if (Array.isArray(chat.messages) && chat.messages.length > 0) {
+        chat.updatedAt = Date.now();
+        saveChats();
+        scheduleCloudChatSync(chat);
+      }
     }
     settings.activeProjectId = clean;
     saveSettingsToStorage();
@@ -2809,19 +2838,249 @@
     return Boolean(getActiveApiKey(settings.providerId));
   }
 
+  /* ---------- Offload тяжёлых вложений в IndexedDB ---------- */
+  const MEDIA_DB_NAME = "aezakami_media_v1";
+  const MEDIA_STORE_NAME = "attachments";
+  const INLINE_ATTACHMENT_TEXT_LIMIT = 12_000;
+  let mediaDbPromise = null;
+  const persistedAttachmentIds = new Set();
+
+  function openMediaDb() {
+    if (mediaDbPromise) return mediaDbPromise;
+    if (typeof indexedDB === "undefined") {
+      mediaDbPromise = Promise.resolve(null);
+      return mediaDbPromise;
+    }
+    mediaDbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(MEDIA_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+            const store = db.createObjectStore(MEDIA_STORE_NAME, { keyPath: "id" });
+            store.createIndex("chatId", "chatId", { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return mediaDbPromise;
+  }
+
+  function putAttachmentRecord(record) {
+    if (!record?.id) return;
+    openMediaDb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+        tx.objectStore(MEDIA_STORE_NAME).put(record);
+      } catch {
+        // игнорируем
+      }
+    });
+  }
+
+  function getAttachmentRecordsByIds(ids) {
+    if (!ids.length) return Promise.resolve([]);
+    return openMediaDb().then((db) => {
+      if (!db) return [];
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(MEDIA_STORE_NAME, "readonly");
+          const store = tx.objectStore(MEDIA_STORE_NAME);
+          const out = [];
+          let remaining = ids.length;
+          for (const id of ids) {
+            const req = store.get(id);
+            req.onsuccess = () => {
+              if (req.result) out.push(req.result);
+              if (--remaining === 0) resolve(out);
+            };
+            req.onerror = () => {
+              if (--remaining === 0) resolve(out);
+            };
+          }
+        } catch {
+          resolve([]);
+        }
+      });
+    });
+  }
+
+  function deleteChatAttachmentsFromIdb(chatId) {
+    if (!chatId) return;
+    openMediaDb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+        const store = tx.objectStore(MEDIA_STORE_NAME);
+        if (store.indexNames.contains("chatId")) {
+          const idx = store.index("chatId");
+          const req = idx.getAllKeys(chatId);
+          req.onsuccess = () => {
+            for (const key of req.result || []) {
+              persistedAttachmentIds.delete(key);
+              store.delete(key);
+            }
+          };
+        }
+      } catch {
+        // игнорируем
+      }
+    });
+  }
+
+  function revokeAttachmentBlobUrl(att) {
+    if (att?.blobUrl && String(att.blobUrl).startsWith("blob:")) {
+      try { URL.revokeObjectURL(att.blobUrl); } catch {}
+      att.blobUrl = "";
+    }
+  }
+
+  function revokeChatBlobUrls(chat) {
+    if (!chat || !Array.isArray(chat.messages)) return;
+    for (const m of chat.messages) {
+      if (!Array.isArray(m?.attachments)) continue;
+      for (const att of m.attachments) {
+        revokeAttachmentBlobUrl(att);
+      }
+    }
+  }
+
+  function serializeChatsForStorage(chatList) {
+    return chatList.map((chat) => ({
+      ...chat,
+      messages: Array.isArray(chat.messages)
+        ? chat.messages.map((m) => {
+            if (!Array.isArray(m?.attachments) || m.attachments.length === 0) return m;
+            const lightAtts = m.attachments.map((att) => {
+              if (!att || typeof att !== "object") return att;
+              const attId = att.id || uid();
+              if (!att.id) att.id = attId;
+              const hasHeavy = Boolean(
+                att.dataUrl ||
+                att.previewData ||
+                att.pdfBytes ||
+                (typeof att.text === "string" && att.text.length > INLINE_ATTACHMENT_TEXT_LIMIT)
+              );
+              if (hasHeavy && !persistedAttachmentIds.has(attId)) {
+                persistedAttachmentIds.add(attId);
+                putAttachmentRecord({
+                  id: attId,
+                  chatId: chat.id,
+                  dataUrl: att.dataUrl || undefined,
+                  previewData: att.previewData || undefined,
+                  pdfBytes: att.pdfBytes || undefined,
+                  fullText: typeof att.text === "string" && att.text.length > INLINE_ATTACHMENT_TEXT_LIMIT
+                    ? att.text
+                    : undefined,
+                });
+              }
+              const light = {
+                id: attId,
+                kind: att.kind,
+                name: att.name,
+                size: att.size,
+                mime: att.mime,
+                previewKind: att.previewKind,
+              };
+              if (typeof att.text === "string" && att.text.length > 0) {
+                light.text = att.text.length > INLINE_ATTACHMENT_TEXT_LIMIT
+                  ? att.text.slice(0, INLINE_ATTACHMENT_TEXT_LIMIT)
+                  : att.text;
+              }
+              if (hasHeavy) light.offloaded = true;
+              return light;
+            });
+            return { ...m, attachments: lightAtts };
+          })
+        : [],
+    }));
+  }
+
+  async function hydrateChatAttachments(chatId) {
+    if (!chatId) return false;
+    const chat = chats.find((c) => c.id === chatId);
+    if (!chat || !Array.isArray(chat.messages)) return false;
+    const missingIds = [];
+    const byId = new Map();
+    for (const m of chat.messages) {
+      if (!Array.isArray(m?.attachments)) continue;
+      for (const att of m.attachments) {
+        if (!att?.id) continue;
+        const needsHydrate =
+          (att.offloaded || att.kind === "image" || att.kind === "pdf" || att.previewKind) &&
+          ((att.kind === "image" && !att.dataUrl) ||
+            (att.kind === "pdf" && !att.blobUrl) ||
+            (att.previewKind && att.previewKind !== "pdf" && !att.previewData) ||
+            (att.offloaded && (!att.text || att.text.length <= INLINE_ATTACHMENT_TEXT_LIMIT)));
+        if (needsHydrate) {
+          missingIds.push(att.id);
+          byId.set(att.id, att);
+        }
+      }
+    }
+    if (missingIds.length === 0) return false;
+    const records = await getAttachmentRecordsByIds(missingIds);
+    let updated = false;
+    for (const rec of records) {
+      const att = byId.get(rec.id);
+      if (!att) continue;
+      persistedAttachmentIds.add(rec.id);
+      if (rec.dataUrl && !att.dataUrl) {
+        att.dataUrl = rec.dataUrl;
+        updated = true;
+      }
+      if (rec.previewData && !att.previewData) {
+        att.previewData = rec.previewData;
+        updated = true;
+      }
+      if (rec.fullText && (!att.text || att.text.length < rec.fullText.length)) {
+        att.text = rec.fullText;
+        updated = true;
+      }
+      if (rec.pdfBytes && !att.blobUrl && typeof Blob !== "undefined" && typeof URL?.createObjectURL === "function") {
+        try {
+          att.pdfBytes = rec.pdfBytes;
+          const bytes = rec.pdfBytes instanceof Uint8Array ? rec.pdfBytes : new Uint8Array(rec.pdfBytes);
+          att.blobUrl = URL.createObjectURL(new Blob([bytes], { type: att.mime || "application/pdf" }));
+          updated = true;
+        } catch {
+          // игнорируем
+        }
+      }
+    }
+    if (updated && activeChatId === chatId && !isChatRunning(chatId)) {
+      renderMessages();
+    }
+    return updated;
+  }
+
   function loadChats() {
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.chats), []);
     if (!Array.isArray(saved)) return [];
+    let hasLegacyInline = false;
     const cleaned = saved
       .filter((c) => c && typeof c === "object" && c.id)
-      .map((c) => ({
-        ...c,
-        messages: Array.isArray(c.messages) ? c.messages : [],
-      }))
+      .map((c) => {
+        const msgs = Array.isArray(c.messages) ? c.messages : [];
+        for (const m of msgs) {
+          if (!Array.isArray(m?.attachments)) continue;
+          for (const att of m.attachments) {
+            if (att && (att.dataUrl || att.previewData || (typeof att.text === "string" && att.text.length > INLINE_ATTACHMENT_TEXT_LIMIT))) {
+              hasLegacyInline = true;
+            }
+          }
+        }
+        return { ...c, messages: msgs };
+      })
       .filter((c) => c.messages.length > 0);
-    if (cleaned.length !== saved.length) {
+    if (cleaned.length !== saved.length || hasLegacyInline) {
       try {
-        localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(cleaned));
+        localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(serializeChatsForStorage(cleaned)));
       } catch {
         // игнорируем
       }
@@ -2831,7 +3090,7 @@
 
   function saveChats() {
     try {
-      localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(chats));
+      localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(serializeChatsForStorage(chats)));
     } catch {
       showToast("Недостаточно места в браузере для сохранения истории", "error");
     }
@@ -2848,6 +3107,7 @@
     if (id) {
       readyChats.delete(id);
       safeStorageSet(localStorage, STORAGE_KEYS.activeChat, id);
+      hydrateChatAttachments(id);
     } else {
       try {
         localStorage.removeItem(STORAGE_KEYS.activeChat);
@@ -3250,8 +3510,7 @@
       }
     }
 
-    const webApiUrl = normalizeBaseUrl(settings.webApiUrl || DEFAULT_CFG.webApiUrl || "");
-    const botHref = webStatus?.botWebLink || (webApiUrl ? `${webApiUrl}/bot?start=web` : "https://t.me/qualbyy");
+    const botHref = webStatus?.botWebLink || "https://t.me/aezakamiaibot?start=web";
     els.openBotWebBtn.href = botHref;
   }
 
@@ -3368,6 +3627,7 @@
             id: rc.id,
             title: String(rc.title || "Новый чат").slice(0, 80),
             pinned: Boolean(rc.pinned),
+            projectId: typeof rc.projectId === "string" ? rc.projectId.trim() : "",
             messages: rc.messages,
             createdAt: Number(rc.createdAt) || rUpdated || Date.now(),
             updatedAt: rUpdated || Date.now(),
@@ -3397,6 +3657,9 @@
           });
           local.title = String(rc.title || local.title || "Новый чат").slice(0, 80);
           local.pinned = Boolean(rc.pinned);
+          if (Object.prototype.hasOwnProperty.call(rc, "projectId")) {
+            local.projectId = typeof rc.projectId === "string" ? rc.projectId.trim() : "";
+          }
           const firstRemoteIndex = local.messages.findIndex((message) => message.id === rc.messages[0].id);
           const remoteIds = new Set(rc.messages.map((message) => message.id));
           const localPrefix = firstRemoteIndex > 0
@@ -3734,6 +3997,7 @@
       removeBtn.title = "Убрать";
       removeBtn.setAttribute("aria-label", `Убрать ${att.name}`);
       removeBtn.addEventListener("click", () => {
+        revokeAttachmentBlobUrl(att);
         pendingAttachments = pendingAttachments.filter((a) => a.id !== att.id);
         renderAttachmentTray();
         updateComposerState();
@@ -3805,15 +4069,20 @@
               showToast(`Максимум ${MAX_ATTACHMENTS} вложений за раз`, "error");
               break;
             }
+            const extractedText = String(parsed.plainText || "");
+            if (parsed.previewKind === "pdf" && !extractedText.trim()) {
+              showToast("В этом PDF не найден текстовый слой (возможно, скан), модель увидит только имя файла", "warning");
+            }
             pendingAttachments.push({
               id: uid(),
               kind: parsed.previewKind === "pdf" ? "pdf" : "text",
               name: file.name || "document",
               size: file.size || 0,
               mime: file.type || "application/octet-stream",
-              text: String(parsed.plainText || "").slice(0, MAX_TEXT_FILE_BYTES),
+              text: extractedText.slice(0, MAX_TEXT_FILE_BYTES),
               previewKind: parsed.previewKind,
               previewData: parsed.previewData,
+              pdfBytes: parsed.pdfBytes || undefined,
               blobUrl: parsed.blobUrl || "",
             });
           } catch (err) {
@@ -4441,6 +4710,8 @@
       stopChatRun(chat.id, { byUser: true });
     }
     readyChats.delete(chat.id);
+    revokeChatBlobUrls(chat);
+    deleteChatAttachmentsFromIdb(chat.id);
     chats = chats.filter((c) => c.id !== chat.id);
     saveChats();
     deleteChatFromCloud(chat.id);
@@ -5283,7 +5554,7 @@
     // Клиентская проверка лимитов бесплатного тарифа, чтобы не тратить запрос впустую
     if (isBuiltinMode() && !webStatus?.isPro) {
       const freeMaxChars = Number(webStatus?.tiers?.free?.maxPromptChars || 500);
-      if (attachments.some((a) => a.kind === "text")) {
+      if (attachments.some((a) => (a.kind === "text" || a.kind === "pdf") && a.text)) {
         showToast("Текстовые файлы доступны в тарифе Plus или со своим API-ключом", "error");
         return;
       }
@@ -6407,6 +6678,10 @@
       for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
       cloudSyncTimers.clear();
       const idsToDelete = chats.map((c) => c.id);
+      for (const c of chats) {
+        revokeChatBlobUrls(c);
+        deleteChatAttachmentsFromIdb(c.id);
+      }
       chats = [];
       messageQueue = [];
       renderQueueTray();
@@ -6527,11 +6802,6 @@
         !els.usagePopover.contains(e.target) &&
         !els.quotaRingBtn?.contains(e.target)
       ) {
-        closeUsagePopover();
-      }
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && els.usagePopover && !els.usagePopover.hidden) {
         closeUsagePopover();
       }
     });
@@ -7536,39 +7806,96 @@
       });
     });
 
+    function closeTopWebLayer({ allowStopRun = false } = {}) {
+      if (isAnyM3SelectOpen()) {
+        closeAllM3Selects();
+        return true;
+      }
+      if (activeChatMenuState) {
+        closeChatItemMenu();
+        return true;
+      }
+      if (els.usagePopover && !els.usagePopover.hidden) {
+        closeUsagePopover();
+        return true;
+      }
+      if (els.personaPopover && !els.personaPopover.hidden) {
+        els.personaPopover.hidden = true;
+        els.personaBtn?.setAttribute("aria-expanded", "false");
+        return true;
+      }
+      if (els.reasoningPopover && !els.reasoningPopover.hidden) {
+        els.reasoningPopover.hidden = true;
+        els.reasoningBtn?.setAttribute("aria-expanded", "false");
+        return true;
+      }
+      if (els.composerSecondaryTools?.classList.contains("is-open")) {
+        closeMobileToolsDrawer();
+        return true;
+      }
+      if (els.lightboxModal?.classList.contains("active")) {
+        closeModal(els.lightboxModal);
+        return true;
+      }
+      if (els.artifactModal?.classList.contains("active")) {
+        closeArtifactPreview();
+        return true;
+      }
+      if (els.modelPopover && !els.modelPopover.hidden) {
+        closeModelPopover();
+        return true;
+      }
+      if (els.confirmModal?.classList.contains("active")) {
+        settleConfirm(false);
+        return true;
+      }
+      if (els.agentDownloadModal?.classList.contains("active")) {
+        closeModal(els.agentDownloadModal);
+        return true;
+      }
+      if (els.projectModal?.classList.contains("active")) {
+        viewingProjectId = null;
+        closeModal(els.projectModal);
+        return true;
+      }
+      if (els.personaModal?.classList.contains("active")) {
+        closeModal(els.personaModal);
+        return true;
+      }
+      if (els.settingsModal?.classList.contains("active")) {
+        closeModal(els.settingsModal);
+        return true;
+      }
+      if (els.exportModal?.classList.contains("active")) {
+        closeModal(els.exportModal);
+        return true;
+      }
+      if (els.appShell?.classList.contains("sidebar-open")) {
+        closeMobileSidebar();
+        return true;
+      }
+      if (allowStopRun && isChatRunning(activeChatId)) {
+        stopChatRun(activeChatId, { byUser: true });
+        return true;
+      }
+      return false;
+    }
+
+    window.__aezCloseTopWebLayer = () => closeTopWebLayer({ allowStopRun: false });
+
     // Глобальные горячие клавиши
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (activeChatMenuState) return closeChatItemMenu();
-        if (!els.personaPopover.hidden) {
-          els.personaPopover.hidden = true;
-          els.personaBtn.setAttribute("aria-expanded", "false");
+        if (typeof window.__aezCloseTopOverlay === "function" && window.__aezCloseTopOverlay()) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
           return;
         }
-        if (!els.reasoningPopover.hidden) {
-          els.reasoningPopover.hidden = true;
-          els.reasoningBtn.setAttribute("aria-expanded", "false");
+        if (closeTopWebLayer({ allowStopRun: true })) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
           return;
         }
-        if (els.composerSecondaryTools.classList.contains("is-open")) {
-          closeMobileToolsDrawer();
-          return;
-        }
-        if (els.lightboxModal.classList.contains("active")) return closeModal(els.lightboxModal);
-        if (els.artifactModal.classList.contains("active")) return closeArtifactPreview();
-        if (!els.modelPopover.hidden) return closeModelPopover();
-        if (els.confirmModal.classList.contains("active")) return settleConfirm(false);
-        if (els.projectModal.classList.contains("active")) {
-          viewingProjectId = null;
-          return closeModal(els.projectModal);
-        }
-        if (els.personaModal.classList.contains("active")) return closeModal(els.personaModal);
-        if (els.settingsModal.classList.contains("active")) return closeModal(els.settingsModal);
-        if (els.exportModal.classList.contains("active")) return closeModal(els.exportModal);
-        if (isChatRunning(activeChatId)) {
-          return stopChatRun(activeChatId, { byUser: true });
-        }
-        closeMobileSidebar();
         return;
       }
 
@@ -7994,6 +8321,7 @@
     renderProjectsUI();
     renderChatList();
     renderMessages();
+    if (activeChatId) hydrateChatAttachments(activeChatId);
     bindEvents();
 
     const statusPromise = Promise.resolve(refreshWebStatus({ silent: true })).catch(() => null);

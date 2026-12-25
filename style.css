@@ -2505,7 +2505,7 @@ input[type="number"] {
 }
 
 @media (prefers-color-scheme: dark) {
-  .m3-number-stepper {
+  :root:not([data-theme="light"]) .m3-number-stepper {
     background: var(--md-surface-container);
   }
 }
@@ -2787,15 +2787,15 @@ input[type="search"]::-webkit-search-results-decoration {
   color: var(--md-on-surface-variant);
 }
 
-.health-status.success { color: #2B6B38; }
+.health-status.success { color: #15803d; }
 .health-status.error { color: var(--md-error); }
 
 @media (prefers-color-scheme: dark) {
-  .health-status.success { color: #8DD899; }
+  :root:not([data-theme="light"]) .health-status.success { color: #8DD899; }
 }
 
 :root[data-theme="dark"] .health-status.success { color: #8DD899; }
-:root[data-theme="light"] .health-status.success { color: #2B6B38; }
+:root[data-theme="light"] .health-status.success { color: #15803d; }
 
 .danger-zone {
   margin-top: 14px;
@@ -3294,9 +3294,13 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 @media (prefers-color-scheme: dark) {
-  .msg-edit-textarea {
+  :root:not([data-theme="light"]) .msg-edit-textarea {
     background: var(--md-surface-container-low);
   }
+}
+
+:root[data-theme="dark"] .msg-edit-textarea {
+  background: var(--md-surface-container-low);
 }
 
 .msg-edit-textarea:focus {
@@ -3510,9 +3514,13 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 @media (prefers-color-scheme: dark) {
-  .model-popover-search {
+  :root:not([data-theme="light"]) .model-popover-search {
     background: var(--md-surface-container);
   }
+}
+
+:root[data-theme="dark"] .model-popover-search {
+  background: var(--md-surface-container);
 }
 
 .model-popover-search:focus {
@@ -7579,12 +7587,12 @@ input[type="number"] {
 }
 
 .usage-pop-tier.is-premium {
-  background: #fef3c7;
+  background: rgba(217, 119, 6, 0.14);
   color: #92400e;
 }
 
 @media (prefers-color-scheme: dark) {
-  .usage-pop-tier.is-premium {
+  :root:not([data-theme="light"]) .usage-pop-tier.is-premium {
     background: rgba(245, 158, 11, 0.2);
     color: #fcd34d;
   }
@@ -7596,7 +7604,7 @@ input[type="number"] {
 }
 
 :root[data-theme="light"] .usage-pop-tier.is-premium {
-  background: #fef3c7;
+  background: rgba(217, 119, 6, 0.14);
   color: #92400e;
 }
 
@@ -7974,10 +7982,16 @@ input[type="number"] {
 
   .quota-ring-btn {
     order: 3;
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
     flex-shrink: 0;
     margin-left: auto;
+  }
+
+  .chat-mini-btn,
+  .msg-user .msg-icon-btn {
+    min-width: 36px;
+    min-height: 36px;
   }
 }
 
