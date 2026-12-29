@@ -3224,6 +3224,7 @@
         skipDesktopAgent: true,
         messages: [{ role: "user", content: Array.from(topic).slice(0, 110).join("") }],
         signal: controller.signal,
+        onDelta: () => {},
       });
       if (cloudChatAccount(getRuntimeSettings()) !== account) return;
       if (result?.quotaUpdate) applyQuotaUpdate(result.quotaUpdate);

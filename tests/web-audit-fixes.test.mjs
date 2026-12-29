@@ -209,7 +209,12 @@ test('first title uses one cloud request without tools and preserves a manual re
     updateHeaderStatus() {}, saveChats() {}, scheduleCloudChatSync() {}, renderChatList() {},
     sendChat(options) {
       requests.push(options);
-      return new Promise((resolve) => { finishRequest = resolve; });
+      return new Promise((resolve) => {
+        finishRequest = (result) => {
+          options.onDelta(result.text);
+          resolve(result);
+        };
+      });
     },
   });
   vm.runInContext(appSrc.slice(start, end), ctx);
