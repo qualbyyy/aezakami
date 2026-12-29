@@ -276,6 +276,7 @@ test('desktop-agent.js discovers Ollama, LM Studio, and llama.cpp servers under 
 test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configured without bundling models', () => {
   const appGradle = readFileSync(new URL('../desktop/src-tauri/gen/android/app/build.gradle.kts', import.meta.url), 'utf8');
   const rootGradle = readFileSync(new URL('../desktop/src-tauri/gen/android/build.gradle.kts', import.meta.url), 'utf8');
+  const buildSrcGradle = readFileSync(new URL('../desktop/src-tauri/gen/android/buildSrc/build.gradle.kts', import.meta.url), 'utf8');
   const proguard = readFileSync(new URL('../desktop/src-tauri/gen/android/app/proguard-rules.pro', import.meta.url), 'utf8');
   const manifest = readFileSync(new URL('../desktop/src-tauri/gen/android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
   const netCfg = readFileSync(new URL('../desktop/src-tauri/gen/android/app/src/main/res/xml/network_security_config.xml', import.meta.url), 'utf8');
@@ -283,7 +284,13 @@ test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configu
   assert.match(appGradle, /com\.google\.ai\.edge\.litertlm:litertlm-android:0\.21\.0/);
   assert.match(appGradle, /com\.google\.ai\.edge\.litert:litert-npu-runtime-qualcomm:2\.5\.0/);
   assert.match(appGradle, /com\.qualcomm\.qti:qnn-runtime:2\.53\.0/);
-  assert.match(rootGradle, /kotlin-gradle-plugin:2\.4\.0/);
+  const rootKotlinVer = rootGradle.match(/org\.jetbrains\.kotlin:kotlin-gradle-plugin:([^")]+)/)?.[1];
+  const buildSrcKotlinVer = buildSrcGradle.match(/org\.jetbrains\.kotlin:kotlin-gradle-plugin:([^")]+)/)?.[1];
+  assert.equal(rootKotlinVer, '2.4.0');
+  assert.equal(buildSrcKotlinVer, rootKotlinVer, 'buildSrc/build.gradle.kts must pin the same kotlin-gradle-plugin version as build.gradle.kts');
+  const rootAgpVer = rootGradle.match(/com\.android\.tools\.build:gradle:([^")]+)/)?.[1];
+  const buildSrcAgpVer = buildSrcGradle.match(/com\.android\.tools\.build:gradle:([^")]+)/)?.[1];
+  assert.equal(buildSrcAgpVer, rootAgpVer, 'buildSrc/build.gradle.kts must pin the same AGP version as build.gradle.kts');
   assert.match(proguard, /-keep class com\.google\.ai\.edge\.litertlm\.\*\*/);
   assert.match(proguard, /-keep class ru\.qualby\.aezakamiai\.AndroidLocalLlmBridge/);
   assert.match(manifest, /android:networkSecurityConfig="@xml\/network_security_config"/);
