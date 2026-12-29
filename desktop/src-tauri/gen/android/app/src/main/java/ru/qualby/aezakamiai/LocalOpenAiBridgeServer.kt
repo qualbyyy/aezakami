@@ -201,6 +201,26 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
     val created = System.currentTimeMillis() / 1000L
     val cancelled = AtomicBoolean(false)
 
+    // Watch socket EOF on a lightweight reader so aborting non-streaming OR idle SSE cancels ONLY this request
+    val watchRunning = AtomicBoolean(true)
+    workers.execute {
+      try {
+        while (watchRunning.get() && !socket.isClosed && !cancelled.get()) {
+          val b = socket.getInputStream().read()
+          if (b == -1) {
+            cancelled.set(true)
+            LiteRtLocalEngine.cancelActiveGeneration(completionId)
+            break
+          }
+        }
+      } catch (_: Exception) {
+        if (watchRunning.get() && !cancelled.get()) {
+          cancelled.set(true)
+          LiteRtLocalEngine.cancelActiveGeneration(completionId)
+        }
+      }
+    }
+
     if (!stream) {
       try {
         val collectedCalls = mutableListOf<ToolCall>()
@@ -215,7 +235,9 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
               collectedCalls.addAll(toolCalls)
             }
           },
+          requestId = completionId,
         )
+        if (cancelled.get()) return
         val msgObj = JSONObject()
           .put("role", "assistant")
           .put("content", result.optString("content", ""))
@@ -226,6 +248,8 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
         if (collectedCalls.isNotEmpty()) {
           msgObj.put("tool_calls", buildToolCallsJson(collectedCalls))
         }
+        val pTok = result.optInt("promptTokens", 0)
+        val cTok = result.optInt("outputTokens", 0)
         val resp = JSONObject()
           .put("id", completionId)
           .put("object", "chat.completion")
@@ -240,6 +264,22 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
                 .put("finish_reason", result.optString("finishReason", "stop"))
             )
           )
+          .put(
+            "usage",
+            JSONObject()
+              .put("prompt_tokens", pTok)
+              .put("completion_tokens", cTok)
+              .put("total_tokens", pTok + cTok)
+          )
+          .put(
+            "aez_metrics",
+            JSONObject()
+              .put("tokens_per_sec", result.optDouble("tokensPerSec", 0.0))
+              .put("ttft_ms", result.optLong("ttftMs", 0L))
+              .put("duration_ms", result.optLong("durationMs", 0L))
+              .put("backend", result.optString("backend", "CPU"))
+              .put("context_limit", result.optInt("contextLimit", 4096))
+          )
         sendJson(output, 200, "OK", resp)
       } catch (e: Exception) {
         sendJson(
@@ -248,6 +288,8 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           "Internal Server Error",
           JSONObject().put("error", JSONObject().put("message", e.message ?: "Ошибка локальной модели")),
         )
+      } finally {
+        watchRunning.set(false)
       }
       return
     }
@@ -280,7 +322,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           output.flush()
         } catch (_: Exception) {
           cancelled.set(true)
-          LiteRtLocalEngine.cancelActiveGeneration()
+          LiteRtLocalEngine.cancelActiveGeneration(completionId)
         }
       }
     }
@@ -345,18 +387,36 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
             )
           }
         },
+        requestId = completionId,
       )
 
       if (!cancelled.get()) {
-        writeSseEvent(
-          buildSseChunk(
-            completionId,
-            created,
-            modelId,
-            JSONObject(),
-            result.optString("finishReason", "stop"),
-          )
+        val pTok = result.optInt("promptTokens", 0)
+        val cTok = result.optInt("outputTokens", 0)
+        val finalChunk = buildSseChunk(
+          completionId,
+          created,
+          modelId,
+          JSONObject(),
+          result.optString("finishReason", "stop"),
         )
+          .put(
+            "usage",
+            JSONObject()
+              .put("prompt_tokens", pTok)
+              .put("completion_tokens", cTok)
+              .put("total_tokens", pTok + cTok)
+          )
+          .put(
+            "aez_metrics",
+            JSONObject()
+              .put("tokens_per_sec", result.optDouble("tokensPerSec", 0.0))
+              .put("ttft_ms", result.optLong("ttftMs", 0L))
+              .put("duration_ms", result.optLong("durationMs", 0L))
+              .put("backend", result.optString("backend", "CPU"))
+              .put("context_limit", result.optInt("contextLimit", 4096))
+          )
+        writeSseEvent(finalChunk)
         synchronized(writeLock) {
           ensureSseHeaders()
           output.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
@@ -382,6 +442,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
         }
       }
     } finally {
+      watchRunning.set(false)
       try {
         if (!socket.isClosed) socket.shutdownOutput()
       } catch (_: Exception) {

@@ -84,6 +84,12 @@ class AndroidLocalLlmBridge(
   }
 
   @JavascriptInterface
+  fun setContextLimit(tokens: Int): Boolean {
+    LiteRtLocalEngine.setContextOverrideTokens(activity.applicationContext, tokens)
+    return true
+  }
+
+  @JavascriptInterface
   fun setHfToken(token: String): Boolean {
     downloader.setHfToken(token)
     return true

@@ -975,25 +975,33 @@
     const month = today.slice(0, 7);
     const saved = safeParse(localStorage.getItem(STORAGE_KEYS.spend), null);
     const base = saved && typeof saved === "object" ? saved : {};
-    const bucket = {
-      ...getEmptySpendBucket(),
-      ...(base.byok && typeof base.byok === "object" ? base.byok : {}),
+    const normalizeBucket = (raw) => {
+      const bucket = {
+        ...getEmptySpendBucket(),
+        ...(raw && typeof raw === "object" ? raw : {}),
+      };
+      if (base.month !== month) {
+        bucket.monthRub = 0;
+        bucket.monthRequests = 0;
+        bucket.monthPromptTokens = 0;
+        bucket.monthCompletionTokens = 0;
+        bucket.monthCacheReadTokens = 0;
+      }
+      if (base.today !== today) {
+        bucket.todayRub = 0;
+        bucket.todayRequests = 0;
+        bucket.todayPromptTokens = 0;
+        bucket.todayCompletionTokens = 0;
+        bucket.todayCacheReadTokens = 0;
+      }
+      return bucket;
     };
-    if (base.month !== month) {
-      bucket.monthRub = 0;
-      bucket.monthRequests = 0;
-      bucket.monthPromptTokens = 0;
-      bucket.monthCompletionTokens = 0;
-      bucket.monthCacheReadTokens = 0;
-    }
-    if (base.today !== today) {
-      bucket.todayRub = 0;
-      bucket.todayRequests = 0;
-      bucket.todayPromptTokens = 0;
-      bucket.todayCompletionTokens = 0;
-      bucket.todayCacheReadTokens = 0;
-    }
-    return { today, month, byok: bucket };
+    return {
+      today,
+      month,
+      byok: normalizeBucket(base.byok),
+      local: normalizeBucket(base.local),
+    };
   }
 
   let localSpend = loadLocalSpend();
@@ -1004,7 +1012,12 @@
 
   function resetLocalByokSpend() {
     const today = getUtcDayKey();
-    localSpend = { today, month: today.slice(0, 7), byok: getEmptySpendBucket() };
+    localSpend = {
+      today,
+      month: today.slice(0, 7),
+      byok: getEmptySpendBucket(),
+      local: localSpend?.local ? { ...getEmptySpendBucket(), ...localSpend.local } : getEmptySpendBucket(),
+    };
     saveLocalSpend();
     renderUsagePopover();
     showToast("Счётчик трат BYOK сброшен", "success");
@@ -1117,7 +1130,8 @@
     const cTok = Math.max(0, Math.floor(Number(usage.completionTokens) || 0));
     const kTok = Math.max(0, Math.floor(Number(usage.cacheReadTokens) || 0));
     let costRub = Math.max(0, Number(usage.costRub) || 0);
-    if (!isBuiltinMode(providerId) && !isSyncedProviderMode(providerId)) {
+    const isLocalReq = isAnyLocalMode(providerId);
+    if (!isBuiltinMode(providerId) && !isSyncedProviderMode(providerId) && !isLocalReq) {
       const customPrice = getByokPrice(providerId, modelId);
       if (customPrice) {
         const uncachedPrompt = Math.max(0, pTok - kTok);
@@ -1126,6 +1140,9 @@
           (uncachedPrompt * customPrice.input + kTok * cacheRate + cTok * customPrice.output) /
           1_000_000;
       }
+    }
+    if (isLocalReq) {
+      costRub = 0;
     }
     if (pTok === 0 && cTok === 0 && costRub === 0) return;
 
@@ -1212,7 +1229,7 @@
 
     if (!isBuiltinMode(providerId)) {
       localSpend = loadLocalSpend();
-      const b = localSpend.byok;
+      const b = isLocalReq ? localSpend.local : localSpend.byok;
       b.todayRub += costRub;
       b.monthRub += costRub;
       b.totalRub += costRub;
@@ -4277,8 +4294,12 @@
 
   function applyModelSelection(entry) {
     const prevProvider = settings.providerId;
+    const prevModel = settings.model;
     settings.providerId = entry.providerId;
     settings.model = entry.id;
+    if (prevProvider !== entry.providerId || prevModel !== entry.id) {
+      window.__aezLastLocalStats = null;
+    }
     if (entry.isBuiltin || String(entry.providerId).startsWith("tg:")) {
       settings.baseUrl = "";
     } else if (entry.providerId === "local_llm") {
@@ -4625,26 +4646,36 @@
   }
 
   let autoScrollPinned = true;
-  let lastProgrammaticScrollTs = 0;
+  let isProgrammaticScroll = false;
+  let isUserTouchingScroll = false;
+  let lastMessagesScrollTop = 0;
 
   function updateScrollBottomBtn() {
     const el = els.messagesScroll;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (performance.now() - lastProgrammaticScrollTs > 80) {
-      if (distance <= 48) autoScrollPinned = true;
-      else if (distance > 120) autoScrollPinned = false;
+    if (!isProgrammaticScroll) {
+      const movedUp = el.scrollTop < lastMessagesScrollTop - 4;
+      if (movedUp && distance > 24) {
+        autoScrollPinned = false;
+      } else if (distance <= 28 && !isUserTouchingScroll) {
+        autoScrollPinned = true;
+      }
     }
-    const show = !els.chatStage.classList.contains("is-empty") && distance > 180;
+    lastMessagesScrollTop = el.scrollTop;
+    const show = !els.chatStage.classList.contains("is-empty") && distance > 140;
     els.scrollBottomBtn.hidden = !show;
   }
 
   function scrollToBottom(force = false) {
     const el = els.messagesScroll;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (force) autoScrollPinned = true;
-    if (force || autoScrollPinned || distance < 160) {
-      lastProgrammaticScrollTs = performance.now();
+    if (force || (autoScrollPinned && !isUserTouchingScroll)) {
+      isProgrammaticScroll = true;
       el.scrollTop = el.scrollHeight;
+      lastMessagesScrollTop = el.scrollTop;
+      requestAnimationFrame(() => {
+        isProgrammaticScroll = false;
+      });
     }
     updateScrollBottomBtn();
   }
@@ -5105,6 +5136,104 @@
     return wrap;
   }
 
+  function normalizeSourceCompareText(str) {
+    return String(str || "")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/^\s*(?:[-*•·–—>]+|\d+[.)]|\[\d+\])\s*/g, "")
+      .replace(/[*_`~#]+/g, "")
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .replace(/[«»"'`„“”()\[\]{}<>|—–\-:;,.!?/\\]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function stripTrailingRawSources(text, sources) {
+    const raw = String(text || "");
+    if (!raw.trim() || !Array.isArray(sources) || sources.length === 0) return raw;
+
+    const titleVariants = [];
+    const urlNeedles = [];
+    for (const s of sources) {
+      if (!s || typeof s !== "object") continue;
+      const t = String(s.title || "").trim();
+      if (t) {
+        const fullNorm = normalizeSourceCompareText(t);
+        if (fullNorm.length >= 6) titleVariants.push(fullNorm);
+        const basePart = t.split(/\s+(?:\||—|–|-)\s+/)[0]?.trim() || "";
+        const baseNorm = normalizeSourceCompareText(basePart);
+        if (baseNorm.length >= 10 && baseNorm !== fullNorm) titleVariants.push(baseNorm);
+      }
+      const u = String(s.url || "").trim().toLowerCase();
+      if (u) urlNeedles.push(u.replace(/\/+$/, ""));
+    }
+    if (titleVariants.length === 0 && urlNeedles.length === 0) return raw;
+
+    const isRawSourceLine = (line) => {
+      const trimmed = String(line || "").trim();
+      if (!trimmed) return false;
+      const lower = trimmed.toLowerCase();
+      for (const u of urlNeedles) {
+        if (lower.includes(u) && trimmed.length <= u.length + 140) return true;
+      }
+      const norm = normalizeSourceCompareText(trimmed);
+      if (norm.length < 6) return false;
+      for (const tv of titleVariants) {
+        if (norm === tv) return true;
+        if (norm.length >= 12 && tv.length >= 12) {
+          if (tv.includes(norm) && norm.length >= tv.length * 0.6) return true;
+          if (norm.includes(tv) && norm.length <= tv.length + 45) return true;
+        }
+      }
+      return false;
+    };
+
+    const isSourcesHeadingLine = (line) => {
+      const clean = String(line || "")
+        .trim()
+        .replace(/^#+\s*/, "")
+        .replace(/[*_`]+/g, "")
+        .replace(/[:.\s]+$/, "")
+        .toLowerCase();
+      return /^(?:источники|ссылки|использованные источники|источники информации|sources|references|links)$/i.test(clean);
+    };
+
+    const lines = raw.split(/\r?\n/);
+    let end = lines.length - 1;
+    while (end >= 0 && !lines[end].trim()) end--;
+
+    let strippedCount = 0;
+    while (end >= 0) {
+      if (!lines[end].trim()) {
+        let peek = end - 1;
+        while (peek >= 0 && !lines[peek].trim()) peek--;
+        if (peek >= 0 && isRawSourceLine(lines[peek])) {
+          end = peek;
+          continue;
+        }
+        break;
+      }
+      if (isRawSourceLine(lines[end])) {
+        strippedCount++;
+        end--;
+      } else {
+        break;
+      }
+    }
+
+    if (strippedCount === 0) return raw;
+
+    while (end >= 0 && !lines[end].trim()) end--;
+    if (end >= 0 && isSourcesHeadingLine(lines[end])) {
+      end--;
+      while (end >= 0 && !lines[end].trim()) end--;
+    }
+
+    if (end < 0) return raw;
+    return lines.slice(0, end + 1).join("\n").trimEnd();
+  }
+
   function createMessageElement(msg, index, total, options = {}) {
     const { streaming = false, searching = false } = options;
     const isUser = msg.role === "user";
@@ -5242,7 +5371,10 @@
       bubble.textContent = msg.content || "";
       if (!msg.content) bubble.hidden = true;
     } else {
-      bubble.innerHTML = renderMarkdown(msg.content || "", { streaming });
+      const displayContent = !streaming && Array.isArray(msg.sources) && msg.sources.length > 0
+        ? stripTrailingRawSources(msg.content || "", msg.sources)
+        : (msg.content || "");
+      bubble.innerHTML = renderMarkdown(displayContent, { streaming });
     }
 
     wrap.appendChild(bubble);
@@ -5920,6 +6052,20 @@
 
       const displayText = target.slice(0, streamShownLen);
       syncOpenThinks(liveBubble);
+      // Сохраняем позицию скролла внутри открытых блоков размышлений при перерисовке
+      const savedThinkScroll = new Map();
+      liveBubble.querySelectorAll("details.think-block").forEach((det) => {
+        const idx = Number(det.dataset.thinkIdx);
+        const contentEl = det.querySelector(".think-content");
+        if (Number.isFinite(idx) && contentEl && det.open) {
+          const distFromBottom = contentEl.scrollHeight - contentEl.scrollTop - contentEl.clientHeight;
+          savedThinkScroll.set(idx, {
+            scrollTop: contentEl.scrollTop,
+            pinnedBottom: distFromBottom <= 24,
+          });
+        }
+      });
+      const prevMsgScrollTop = els.messagesScroll.scrollTop;
       lastStreamRenderAt = performance.now();
       const timing = getStreamTiming();
       liveBubble.innerHTML = renderMarkdown(displayText, {
@@ -5930,8 +6076,23 @@
         idleSec: timing.idleSec,
         elapsedSec: timing.elapsedSec,
       });
+      if (savedThinkScroll.size > 0) {
+        liveBubble.querySelectorAll("details.think-block").forEach((det) => {
+          const idx = Number(det.dataset.thinkIdx);
+          const rec = savedThinkScroll.get(idx);
+          const contentEl = det.querySelector(".think-content");
+          if (rec && contentEl) {
+            contentEl.scrollTop = rec.pinnedBottom ? contentEl.scrollHeight : rec.scrollTop;
+          }
+        });
+      }
       syncGeneratingAnimations(liveBubble);
-      scrollToBottom(false);
+      if (autoScrollPinned && !isUserTouchingScroll) {
+        scrollToBottom(false);
+      } else {
+        els.messagesScroll.scrollTop = prevMsgScrollTop;
+        updateScrollBottomBtn();
+      }
 
       if (!forceAll && streamShownLen < target.length && !abortController.signal.aborted) {
         scheduleStreamRender();
@@ -6057,9 +6218,12 @@
           throw attemptErr;
         }
       }
-      assistantMsg.content = closeUnclosedThink(result?.text || assistantMsg.content);
       assistantMsg.sources = Array.isArray(result?.sources) ? result.sources : [];
       assistantMsg.searchQuery = result?.searchQuery || "";
+      assistantMsg.content = stripTrailingRawSources(
+        closeUnclosedThink(result?.text || assistantMsg.content),
+        assistantMsg.sources
+      );
       if (result?.quotaUpdate) {
         applyQuotaUpdate(result.quotaUpdate);
       }
@@ -6887,6 +7051,47 @@
     });
 
     els.messagesScroll.addEventListener("scroll", updateScrollBottomBtn, { passive: true });
+    els.messagesScroll.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.deltaY < 0) {
+          autoScrollPinned = false;
+          updateScrollBottomBtn();
+        }
+      },
+      { passive: true }
+    );
+    let touchScrollStartY = 0;
+    els.messagesScroll.addEventListener(
+      "touchstart",
+      (e) => {
+        isUserTouchingScroll = true;
+        if (e.touches && e.touches[0]) {
+          touchScrollStartY = e.touches[0].clientY;
+        }
+      },
+      { passive: true }
+    );
+    els.messagesScroll.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches && e.touches[0]) {
+          const dy = e.touches[0].clientY - touchScrollStartY;
+          if (dy > 8) {
+            // Палец движется вниз -> пользователь листает историю вверх
+            autoScrollPinned = false;
+            updateScrollBottomBtn();
+          }
+        }
+      },
+      { passive: true }
+    );
+    const onTouchScrollEnd = () => {
+      isUserTouchingScroll = false;
+      updateScrollBottomBtn();
+    };
+    els.messagesScroll.addEventListener("touchend", onTouchScrollEnd, { passive: true });
+    els.messagesScroll.addEventListener("touchcancel", onTouchScrollEnd, { passive: true });
     els.scrollBottomBtn.addEventListener("click", () => scrollToBottom(true));
     if (els.messagesList && typeof ResizeObserver !== "undefined") {
       let lastMessagesListHeight = 0;
@@ -8240,7 +8445,142 @@
 
     const isPremiumMode = isPremiumProviderMode() || (isPremiumUser() && isBuiltinMode());
     const isSyncedByokMode = isSyncedProviderMode() && !isPremiumProviderMode();
-    const isLocalByokMode = !isBuiltinMode() && !isSyncedProviderMode();
+    const isLocalAiMode = isAnyLocalMode();
+    const isLocalByokMode = !isBuiltinMode() && !isSyncedProviderMode() && !isLocalAiMode;
+
+    if (isLocalAiMode) {
+      localSpend = loadLocalSpend();
+      const loc = localSpend.local;
+      const bridgeStats =
+        typeof window.QChatLocalBridge?.getRuntimeStats === "function"
+          ? window.QChatLocalBridge.getRuntimeStats()
+          : null;
+      const rawLastStats = window.__aezLastLocalStats || null;
+      const lastStats =
+        rawLastStats && (!rawLastStats.model || rawLastStats.model === settings.model)
+          ? rawLastStats
+          : null;
+      const bridgeLoaded = Boolean(bridgeStats?.loadedModelId);
+
+      const tps = Number((bridgeLoaded ? bridgeStats?.lastTokensPerSec : 0) || lastStats?.tokensPerSec || 0);
+      const ttftMs = Number((bridgeLoaded ? bridgeStats?.lastTtftMs : 0) || lastStats?.ttftMs || 0);
+      const lastInTok = Number((bridgeLoaded ? bridgeStats?.lastPromptTokens : 0) || lastStats?.promptTokens || 0);
+      const lastOutTok = Number((bridgeLoaded ? bridgeStats?.lastOutputTokens : 0) || lastStats?.completionTokens || 0);
+      const ctxOverride = Number(bridgeStats?.contextOverrideTokens || 0);
+      const androidDefaultCtx = Number(bridgeStats?.totalRamGb || 0) >= 7.5 ? 8192 : 4096;
+      const ctxLimit = bridgeLoaded && Number(bridgeStats?.loadedContextTokens || 0) > 0
+        ? Number(bridgeStats.loadedContextTokens)
+        : bridgeStats?.isAndroid
+          ? (ctxOverride > 0 ? ctxOverride : androidDefaultCtx)
+          : Number(lastStats?.contextLimit || 0);
+
+      const chatChars = chat
+        ? chat.messages.reduce((sum, m) => sum + String(m?.content || "").length, 0)
+        : 0;
+      const estChatTokens = Math.round(chatChars / 2.8);
+      const localCtxPct = ctxLimit > 0 ? Math.min(100, Math.round((estChatTokens / ctxLimit) * 100)) : ctxUsedPct;
+      const localCtxFillCls = localCtxPct >= 90 ? " is-full" : localCtxPct >= 75 ? " is-warn" : "";
+
+      const localContextHtml = ctxLimit > 0
+        ? `<div class="usage-context-section">` +
+          `<div class="usage-context-head">` +
+          `<span class="usage-context-label">Контекст модели</span>` +
+          `<span class="usage-context-count">~${formatTokensCompact(estChatTokens)} / ${formatTokensCompact(ctxLimit)} ток.</span>` +
+          `</div>` +
+          `<progress class="usage-context-progress${localCtxFillCls}" value="${localCtxPct}" max="100" aria-label="Заполнено контекста: ${localCtxPct}%"></progress>` +
+          `<div class="usage-context-sub">Использовано ${localCtxPct}% окна · ${validCount} сообщ.</div>` +
+          `</div>`
+        : contextHtml;
+
+      const statRow = (label, sub, value) =>
+        `<div class="usage-row">` +
+        `<div class="usage-row-left"><span class="usage-row-label">${escapeHtml(label)}</span><span class="usage-row-sub">${escapeHtml(sub)}</span></div>` +
+        `<div class="usage-row-right usage-row-money"><span>${escapeHtml(value)}</span></div>` +
+        `</div>`;
+
+      const todayReqs = Number(loc.todayRequests || 0);
+      const todayTok = Number(loc.todayPromptTokens || 0) + Number(loc.todayCompletionTokens || 0);
+      const speedVal = tps > 0 ? `${tps.toFixed(1)} ток/с` : "—";
+      const speedSub = ttftMs > 0 ? `первый токен ${(ttftMs / 1000).toFixed(2)} с` : "скорость генерации";
+      const lastAnswerVal = lastInTok > 0 || lastOutTok > 0
+        ? `${formatTokensCompact(lastInTok + lastOutTok)}`
+        : "—";
+      const lastAnswerSub = lastInTok > 0 || lastOutTok > 0
+        ? `вход ${formatTokensCompact(lastInTok)} · выход ${formatTokensCompact(lastOutTok)}`
+        : "пока нет генераций";
+      const backendVal = bridgeStats?.loadedBackend || (bridgeStats?.isAndroid ? (bridgeStats.preferredBackend || "Авто").toUpperCase() : "ПК");
+      const hwSubParts = [];
+      if (bridgeStats?.availRamGb) hwSubParts.push(`свободно ${bridgeStats.availRamGb} ГБ RAM`);
+      if (bridgeStats?.thermalLabel && bridgeStats.thermalLevel !== "none") hwSubParts.push(bridgeStats.thermalLabel);
+      const hwSub = hwSubParts.length ? hwSubParts.join(" · ") : (settings.temperature !== undefined ? `temp ${Number(settings.temperature).toFixed(1)}` : "офлайн");
+
+      const ctxSelectorHtml = bridgeStats?.isAndroid
+        ? `<div class="usage-local-ctx-row">` +
+          `<span class="usage-local-ctx-label">Окно контекста</span>` +
+          `<div class="usage-local-ctx-seg" id="usageLocalCtxSeg">` +
+          [
+            [0, "Авто"],
+            [2048, "2K"],
+            [4096, "4K"],
+            [8192, "8K"],
+          ]
+            .map(([val, lbl]) => `<button type="button" class="usage-local-ctx-btn${ctxOverride === val ? " is-active" : ""}" data-ctx="${val}">${lbl}</button>`)
+            .join("") +
+          `</div></div>`
+        : "";
+
+      els.usagePopover.innerHTML =
+        localContextHtml +
+        `<div class="usage-pop-head">` +
+        `<span class="usage-pop-title">Локальная модель</span>` +
+        `<span class="usage-pop-tier">Офлайн</span>` +
+        `</div>` +
+        `<div class="usage-pop-group">` +
+        statRow("Скорость", speedSub, speedVal) +
+        statRow("Последний ответ", lastAnswerSub, lastAnswerVal) +
+        statRow("За сегодня", `${todayReqs} запр.`, `${formatTokensCompact(todayTok)} ток.`) +
+        statRow("Ускоритель", hwSub, backendVal) +
+        `</div>` +
+        ctxSelectorHtml +
+        `<div class="usage-pop-footer has-split">` +
+        (bridgeStats?.loadedModelId
+          ? `<button type="button" class="usage-pop-link is-muted" id="usageLocalUnloadBtn">Выгрузить из RAM</button>`
+          : `<span class="usage-pop-link is-muted">Temp ${Number(settings.temperature ?? 0.7).toFixed(1)}</span>`) +
+        `<button type="button" class="usage-pop-link" id="usageOpenLocalSettingsBtn">Модели и параметры</button>` +
+        `</div>`;
+
+      const ctxSeg = $("usageLocalCtxSeg");
+      if (ctxSeg && typeof window.QChatLocalBridge?.setContextLimit === "function") {
+        ctxSeg.querySelectorAll(".usage-local-ctx-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const val = Number(btn.dataset.ctx || 0);
+            window.QChatLocalBridge.setContextLimit(val);
+            renderUsagePopover();
+          });
+        });
+      }
+      const unloadBtn = $("usageLocalUnloadBtn");
+      if (unloadBtn && typeof window.QChatLocalBridge?.unloadModel === "function") {
+        unloadBtn.addEventListener("click", () => {
+          window.__aezLastLocalStats = null;
+          window.QChatLocalBridge.unloadModel();
+          renderUsagePopover();
+        });
+      }
+      const openLocalBtn = $("usageOpenLocalSettingsBtn");
+      if (openLocalBtn) {
+        openLocalBtn.addEventListener("click", () => {
+          closeUsagePopover();
+          openSettingsModal("connection");
+          if (providerSelectCtrl && isLocalProviderMode()) {
+            providerSelectCtrl.setValue("local_llm", { silent: true });
+            els.providerSelect.dataset.prev = "local_llm";
+            loadProviderIntoForm("local_llm");
+          }
+        });
+      }
+      return;
+    }
 
     if (isPremiumMode || isSyncedByokMode || isLocalByokMode) {
       const today = getUtcDayKey();

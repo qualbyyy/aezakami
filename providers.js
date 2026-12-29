@@ -1123,7 +1123,7 @@
     const queryNote = searchQuery ? ` Запрос: «${searchQuery}».` : "";
     return (
       `Результаты поиска в интернете (дата: ${today}).${queryNote} ` +
-      `Опирайся на них для актуальных фактов. НЕ вставляй в текст ответа номера в квадратных скобках вроде [1], [2], [4] и не пиши голые ссылки — источники показываются пользователю отдельной капсулой под сообщением:\n\n` +
+      `Опирайся на них для актуальных фактов. НЕ вставляй в текст ответа номера в квадратных скобках вроде [1], [2], [4], не пиши голые ссылки и НИКОГДА не дописывай в конце ответа список заголовков найденных страниц или раздел «Источники» — пользователь уже видит все источники в отдельной карточке над сообщением:\n\n` +
       lines.join("\n\n")
     );
   }
@@ -2174,7 +2174,11 @@
     }
   }
 
-  async function readOpenAISseStream(bodyStream, onDelta, { sources, usageHolder, signal } = {}) {
+  async function readOpenAISseStream(
+    bodyStream,
+    onDelta,
+    { sources, usageHolder, metricsHolder, signal, requestStartedAt } = {}
+  ) {
     const reader = bodyStream.getReader();
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
@@ -2182,6 +2186,8 @@
     let reasoningOpen = false;
     let hasVisibleContent = false;
     let finishReason = "";
+    const startedAt = Number(requestStartedAt) > 0 ? Number(requestStartedAt) : Date.now();
+    let firstTokenAt = 0;
     let lastContentAt = Date.now();
 
     const handleEvent = (_, dataStr) => {
@@ -2200,6 +2206,9 @@
         const parsedUsage = parseUsageObject(json.usage);
         if (parsedUsage) usageHolder.raw = parsedUsage;
       }
+      if (metricsHolder && json?.aez_metrics && typeof json.aez_metrics === "object") {
+        metricsHolder.server = json.aez_metrics;
+      }
       collectUrlCitations(json?.choices?.[0]?.delta, sources);
       collectUrlCitations(json?.choices?.[0]?.message, sources);
       collectUrlCitations(json?.choices?.[0], sources);
@@ -2214,6 +2223,7 @@
       // Поддержка reasoning_content (DeepSeek R1 / OpenRouter)
       const reasoning = delta.reasoning_content || delta.reasoning;
       if (reasoning) {
+        if (!firstTokenAt) firstTokenAt = Date.now();
         lastContentAt = Date.now();
         if (!reasoningOpen) {
           fullText += "<think>";
@@ -2224,6 +2234,7 @@
       }
 
       if (delta.content) {
+        if (!firstTokenAt) firstTokenAt = Date.now();
         lastContentAt = Date.now();
         if (reasoningOpen) {
           fullText += "</think>\n\n";
@@ -2277,6 +2288,13 @@
       onDelta(fullText);
     }
 
+    if (metricsHolder) {
+      const finishedAt = Date.now();
+      metricsHolder.clientDurationMs = Math.max(1, finishedAt - startedAt);
+      metricsHolder.clientTtftMs = firstTokenAt ? Math.max(0, firstTokenAt - startedAt) : metricsHolder.clientDurationMs;
+      metricsHolder.clientDecodeMs = firstTokenAt ? Math.max(1, finishedAt - firstTokenAt) : metricsHolder.clientDurationMs;
+    }
+
     return fullText;
   }
 
@@ -2328,6 +2346,32 @@
       : { ...body };
 
     const inputChars = estimateMessagesInputChars(apiMessages, "");
+    const reqStartedAt = Date.now();
+    const isLocalReq = isLocalProviderId(settings.providerId) || isLocalEndpoint(baseUrl);
+
+    const recordLocalMetrics = (usage, metricsHolder, serverMetrics) => {
+      if (!isLocalReq || typeof window === "undefined") return;
+      const durMs = Math.max(1, Number(serverMetrics?.duration_ms || metricsHolder?.clientDurationMs || Date.now() - reqStartedAt));
+      const ttftMs = Math.max(0, Number(serverMetrics?.ttft_ms ?? metricsHolder?.clientTtftMs ?? durMs));
+      const decodeMs = Math.max(1, Number(metricsHolder?.clientDecodeMs || durMs));
+      const outTok = Number(usage?.completionTokens || 0);
+      const tps = Number(serverMetrics?.tokens_per_sec) > 0
+        ? Number(serverMetrics.tokens_per_sec)
+        : outTok > 0
+          ? Math.round((outTok * 1000 / decodeMs) * 10) / 10
+          : 0;
+      window.__aezLastLocalStats = {
+        model,
+        tokensPerSec: tps,
+        ttftMs,
+        durationMs: durMs,
+        promptTokens: Number(usage?.promptTokens || 0),
+        completionTokens: outTok,
+        backend: String(serverMetrics?.backend || ""),
+        contextLimit: Number(serverMetrics?.context_limit || 0),
+        updatedAt: Date.now(),
+      };
+    };
 
     let res = await fetchViaProxy(
       `${baseUrl}/chat/completions`,
@@ -2405,20 +2449,29 @@
         model,
         inputChars,
         outputChars: text.length,
-        isLocal: isLocalProviderId(settings.providerId) || isLocalEndpoint(baseUrl),
+        isLocal: isLocalReq,
       });
+      recordLocalMetrics(usage, null, data?.aez_metrics);
       return { text, usage };
     }
 
     const usageHolder = { raw: null };
-    const text = await readOpenAISseStream(res.body, onDelta, { sources, usageHolder, signal });
+    const metricsHolder = { server: null, clientDurationMs: 0, clientTtftMs: 0, clientDecodeMs: 0 };
+    const text = await readOpenAISseStream(res.body, onDelta, {
+      sources,
+      usageHolder,
+      metricsHolder,
+      signal,
+      requestStartedAt: reqStartedAt,
+    });
     const usage = finalizeUsageStats({
       rawUsage: usageHolder.raw,
       model,
       inputChars,
       outputChars: text.length,
-      isLocal: isLocalProviderId(settings.providerId) || isLocalEndpoint(baseUrl),
+      isLocal: isLocalReq,
     });
+    recordLocalMetrics(usage, metricsHolder, metricsHolder.server);
     return { text, usage };
   }
 

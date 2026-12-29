@@ -294,7 +294,18 @@ test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configu
   assert.match(proguard, /-keep class com\.google\.ai\.edge\.litertlm\.\*\*/);
   assert.match(proguard, /-keep class ru\.qualby\.aezakamiai\.AndroidLocalLlmBridge/);
   assert.match(manifest, /android:networkSecurityConfig="@xml\/network_security_config"/);
+  assert.match(manifest, /android\.permission\.WAKE_LOCK/);
   assert.match(netCfg, /127\.0\.0\.1/);
+
+  const engineKt = readFileSync(
+    new URL('../desktop/src-tauri/gen/android/app/src/main/java/ru/qualby/aezakamiai/LiteRtLocalEngine.kt', import.meta.url),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    engineKt,
+    /level\s*>=\s*ComponentCallbacks2\.TRIM_MEMORY_RUNNING_CRITICAL/,
+    'onTrimMemory must not treat TRIM_MEMORY_UI_HIDDEN (20) as RUNNING_CRITICAL (15)'
+  );
 
   for (const kt of [
     'LocalModelCatalog.kt',
@@ -309,4 +320,50 @@ test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configu
       `Expected ${kt} to exist`
     );
   }
+});
+
+test('stripTrailingRawSources removes raw trailing source titles while keeping prose intact', () => {
+  const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const normMatch = appSrc.match(/function normalizeSourceCompareText\(str\)\s*\{[\s\S]*?\n  \}/);
+  const stripMatch = appSrc.match(/function stripTrailingRawSources\(text, sources\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(normMatch && stripMatch, 'Expected stripTrailingRawSources helpers in app.js');
+
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(`${normMatch[0]}\n${stripMatch[0]}\nglobalThis.stripTrailingRawSources = stripTrailingRawSources;`, ctx);
+
+  const sources = [
+    { title: '«42, братуха»: что значит мем, откуда взялся, группировка | РБК Тренды', url: 'https://trends.rbc.ru/trends/social/123' },
+    { title: 'Кто такой 5opka, откуда взялся мем «42 братуха» и в чём его смысл?', url: 'https://example.ru/5opka' },
+    { title: '42, братуха — интернет-мем', url: 'https://memepedia.ru/42-bratuha' },
+    { title: 'Кто такие 42 БРАТУХА? Обзор субкультуры нового времени.', url: 'https://dzen.ru/a/42' },
+  ];
+
+  const dirty = [
+    'Мем «42, братуха» появился на стримах 5opka как локальная шутка с отсылкой к «Автостопом по галактике».',
+    '',
+    'Источники:',
+    '«42, братуха»: что значит мем, откуда взялся, группировка | РБК Тренды',
+    'Кто такой 5opka, откуда взялся мем «42 братуха» и в чём его смысл?',
+    '42, братуха — интернет-мем',
+    'Кто такие 42 БРАТУХА? Обзор субкультуры нового времени.',
+  ].join('\n');
+
+  assert.equal(
+    ctx.stripTrailingRawSources(dirty, sources),
+    'Мем «42, братуха» появился на стримах 5opka как локальная шутка с отсылкой к «Автостопом по галактике».'
+  );
+
+  const cleanProse = 'Фраза «42, братуха» стала популярна в 2024 году благодаря стримеру 5opka и его аудитории.';
+  assert.equal(ctx.stripTrailingRawSources(cleanProse, sources), cleanProse);
+});
+
+test('desktop-agent.js agentEnabled toggle disables and restores agent mode', () => {
+  const { window } = createAgentEnv();
+  const tools = window.__AEZAKAMI_AGENT_TOOLS__;
+  assert.equal(typeof tools.setAgentEnabled, 'function');
+  assert.equal(typeof tools.isAgentActive, 'function');
+  tools.setAgentEnabled(false);
+  assert.equal(tools.isAgentActive(), false);
+  tools.setAgentEnabled(true);
 });

@@ -202,7 +202,7 @@ test('updateDesktopUI shows План badge only when plan mode is active', () =>
   h.window.__testSetState({ mode: 'act', ws: null });
   h.window.__testUpdateUI();
   assert.equal(planBadge.hidden, true);
-  assert.equal(emptyBtn.hidden, false);
+  assert.equal(emptyBtn.hidden, true);
 });
 
 test('DSML spaced double-pipe unclosed invoke with JSON body parses and strips cleanly', () => {

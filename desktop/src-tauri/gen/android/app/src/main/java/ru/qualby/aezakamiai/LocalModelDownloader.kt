@@ -2,12 +2,19 @@ package ru.qualby.aezakamiai
 
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.PowerManager
 import android.os.StatFs
 import androidx.core.content.ContextCompat
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -31,6 +38,8 @@ class LocalModelDownloader(
     private const val PREFS_NAME = "aezakami_local_llm"
     private const val KEY_HF_TOKEN = "hf_token"
     private const val MAX_REDIRECTS = 6
+    private const val MAX_AUTO_RETRIES = 8
+    private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
   }
 
   private val executor = Executors.newSingleThreadExecutor()
@@ -124,6 +133,51 @@ class LocalModelDownloader(
     return ok
   }
 
+  private fun acquireWakeLock(): PowerManager.WakeLock? {
+    return try {
+      val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
+      pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aezakami:ModelDownload").apply {
+        setReferenceCounted(false)
+        acquire(WAKE_LOCK_TIMEOUT_MS)
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun acquireWifiLock(): WifiManager.WifiLock? {
+    return try {
+      val wm = appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        ?: return null
+      val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+      } else {
+        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+      }
+      wm.createWifiLock(mode, "aezakami:ModelDownloadWifi").apply {
+        setReferenceCounted(false)
+        acquire()
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun isTransientStreamError(e: Exception): Boolean {
+    if (e is EOFException || e is SocketException || e is SocketTimeoutException || e is InterruptedIOException) {
+      return true
+    }
+    val msg = e.message?.lowercase().orEmpty()
+    return msg.contains("unexpected end of stream") ||
+      msg.contains("connection reset") ||
+      msg.contains("broken pipe") ||
+      msg.contains("premature eof") ||
+      msg.contains("software caused connection abort") ||
+      msg.contains("network is unreachable") ||
+      msg.contains("timed out")
+  }
+
   private fun runDownloadTask(
     spec: LocalModelSpec,
     cancelFlag: AtomicBoolean,
@@ -131,7 +185,8 @@ class LocalModelDownloader(
   ) {
     val destFile = LocalModelCatalog.getModelFile(appContext, spec)
     val partFile = LocalModelCatalog.getPartFile(appContext, spec)
-    var conn: HttpURLConnection? = null
+    val wakeLock = acquireWakeLock()
+    val wifiLock = acquireWifiLock()
     try {
       val stat = StatFs(LocalModelCatalog.getModelsDir(appContext).absolutePath)
       val existingLen = if (partFile.isFile) partFile.length() else 0L
@@ -144,89 +199,180 @@ class LocalModelDownloader(
       startOrUpdateForeground("Загрузка ${spec.name}…")
 
       val hfToken = getHfToken()
-      var resumeFrom = existingLen
-      conn = openFollowingRedirects(spec.downloadUrl, resumeFrom, hfToken)
-      var code = conn.responseCode
+      var retryCount = 0
+      var knownTotalBytes = spec.sizeBytes
+      var verifiedRemoteTotal = -1L
+      var maxAchievedBytes = if (partFile.isFile) partFile.length() else 0L
 
-      if (code == 416 && resumeFrom > 0L) {
-        conn.disconnect()
-        partFile.delete()
-        resumeFrom = 0L
-        conn = openFollowingRedirects(spec.downloadUrl, 0L, hfToken)
-        code = conn.responseCode
-      }
+      while (true) {
+        if (cancelFlag.get() || pauseFlag.get()) break
 
-      if (code == 401 || code == 403) {
-        val hint = if (spec.gated) {
-          "Для этой модели нужна лицензия Hugging Face: прими условия на huggingface.co/${spec.repoId} и вставь токен HF в менеджере моделей."
-        } else {
-          "Сервер отклонил загрузку (HTTP $code). Проверь токен или сеть."
-        }
-        throw IOException(hint)
-      }
-      if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
-        throw IOException("Ошибка загрузки (HTTP $code)")
-      }
+        var resumeFrom = if (partFile.isFile) partFile.length() else 0L
+        var conn: HttpURLConnection? = null
+        try {
+          conn = openFollowingRedirects(spec.downloadUrl, resumeFrom, hfToken)
+          var code = conn.responseCode
 
-      val isPartial = code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0L
-      if (!isPartial && resumeFrom > 0L) {
-        resumeFrom = 0L
-      }
-
-      val contentLength = conn.contentLengthLong
-      val totalBytes = when {
-        isPartial && contentLength > 0L -> resumeFrom + contentLength
-        !isPartial && contentLength > 0L -> contentLength
-        else -> spec.sizeBytes
-      }
-
-      var downloaded = resumeFrom
-      var lastEmitAt = 0L
-      var lastSpeedAt = System.currentTimeMillis()
-      var lastSpeedBytes = downloaded
-      var currentSpeedBps = 0L
-
-      conn.inputStream.use { input ->
-        FileOutputStream(partFile, isPartial).use { out ->
-          val buf = ByteArray(128 * 1024)
-          while (true) {
-            if (cancelFlag.get()) {
-              out.flush()
+          if (code == 416 && resumeFrom > 0L) {
+            val contentRange = conn.getHeaderField("Content-Range").orEmpty()
+            val remoteTotal = contentRange.substringAfter('/', "").trim().toLongOrNull()
+            conn.disconnect()
+            if (remoteTotal != null && remoteTotal > 0L && resumeFrom == remoteTotal) {
+              verifiedRemoteTotal = remoteTotal
+              knownTotalBytes = remoteTotal
               break
             }
-            if (pauseFlag.get()) {
-              out.flush()
-              break
+            // File is longer than remote or range invalid -> reset corrupted partial file
+            partFile.delete()
+            resumeFrom = 0L
+            maxAchievedBytes = 0L
+            conn = openFollowingRedirects(spec.downloadUrl, 0L, hfToken)
+            code = conn.responseCode
+          }
+
+          if (code == 401 || code == 403) {
+            val hint = if (spec.gated) {
+              "Для этой модели нужна лицензия Hugging Face: прими условия на huggingface.co/${spec.repoId} и вставь токен HF в менеджере моделей."
+            } else {
+              "Сервер отклонил загрузку (HTTP $code). Проверь токен или сеть."
             }
-            val n = input.read(buf)
-            if (n < 0) break
-            if (n > 0) {
-              out.write(buf, 0, n)
-              downloaded += n
-              val now = System.currentTimeMillis()
-              val speedDt = now - lastSpeedAt
-              if (speedDt >= 700L) {
-                currentSpeedBps = ((downloaded - lastSpeedBytes) * 1000L) / speedDt.coerceAtLeast(1L)
-                lastSpeedAt = now
-                lastSpeedBytes = downloaded
+            throw IOException(hint)
+          }
+          if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+            throw IOException("Ошибка загрузки (HTTP $code)")
+          }
+
+          var isPartial = code == HttpURLConnection.HTTP_PARTIAL && resumeFrom > 0L
+          if (isPartial) {
+            // Strictly verify Content-Range: bytes <start>-<end>/<total>
+            val cr = conn.getHeaderField("Content-Range").orEmpty().trim()
+            val m = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE).matchEntire(cr)
+            val rangeStart = m?.groupValues?.get(1)?.toLongOrNull()
+            val rangeTotal = m?.groupValues?.get(3)?.toLongOrNull()
+            if (rangeStart != resumeFrom) {
+              conn.disconnect()
+              partFile.delete()
+              resumeFrom = 0L
+              maxAchievedBytes = 0L
+              isPartial = false
+              conn = openFollowingRedirects(spec.downloadUrl, 0L, hfToken)
+              code = conn.responseCode
+              if (code != HttpURLConnection.HTTP_OK) {
+                throw IOException("Некорректный Content-Range и ошибка перезапуска (HTTP $code)")
               }
-              if (now - lastEmitAt >= 260L) {
-                lastEmitAt = now
-                val pct = calcPercent(downloaded, totalBytes)
-                snapshots[spec.id] = DownloadProgressSnapshot(
-                  modelId = spec.id,
-                  status = "downloading",
-                  downloadedBytes = downloaded,
-                  totalBytes = totalBytes,
-                  percent = pct,
-                  speedBps = currentSpeedBps,
-                )
-                updateForeground("Загрузка ${spec.name}: $pct%")
-                onStateChanged("download_progress")
+            } else if (rangeTotal != null && rangeTotal > 0L) {
+              verifiedRemoteTotal = rangeTotal
+            }
+          } else if (resumeFrom > 0L) {
+            resumeFrom = 0L
+          }
+
+          val contentLength = conn.contentLengthLong
+          if (!isPartial && contentLength > 0L) {
+            verifiedRemoteTotal = contentLength
+          } else if (isPartial && verifiedRemoteTotal <= 0L && contentLength > 0L) {
+            verifiedRemoteTotal = resumeFrom + contentLength
+          }
+
+          val totalBytes = if (verifiedRemoteTotal > 0L) verifiedRemoteTotal else knownTotalBytes
+          knownTotalBytes = totalBytes
+
+          var downloaded = resumeFrom
+          var lastEmitAt = 0L
+          var lastSpeedAt = System.currentTimeMillis()
+          var lastSpeedBytes = downloaded
+          var currentSpeedBps = 0L
+
+          conn.inputStream.use { input ->
+            FileOutputStream(partFile, isPartial).use { out ->
+              val buf = ByteArray(128 * 1024)
+              while (true) {
+                if (cancelFlag.get() || pauseFlag.get()) {
+                  out.flush()
+                  break
+                }
+                val n = input.read(buf)
+                if (n < 0) break
+                if (n > 0) {
+                  out.write(buf, 0, n)
+                  downloaded += n
+                  val now = System.currentTimeMillis()
+                  val speedDt = now - lastSpeedAt
+                  if (speedDt >= 700L) {
+                    currentSpeedBps = ((downloaded - lastSpeedBytes) * 1000L) / speedDt.coerceAtLeast(1L)
+                    lastSpeedAt = now
+                    lastSpeedBytes = downloaded
+                  }
+                  if (now - lastEmitAt >= 260L) {
+                    lastEmitAt = now
+                    val pct = calcPercent(downloaded, totalBytes)
+                    snapshots[spec.id] = DownloadProgressSnapshot(
+                      modelId = spec.id,
+                      status = "downloading",
+                      downloadedBytes = downloaded,
+                      totalBytes = totalBytes,
+                      percent = pct,
+                      speedBps = currentSpeedBps,
+                    )
+                    updateForeground("Загрузка ${spec.name}: $pct%")
+                    onStateChanged("download_progress")
+                  }
+                }
               }
+              out.flush()
+              out.fd.sync()
             }
           }
-          out.fd.sync()
+
+          if (cancelFlag.get() || pauseFlag.get()) break
+
+          // Guard against premature EOF or size mismatch (even when Content-Length is omitted)
+          val expectedFinal = if (verifiedRemoteTotal > 0L) verifiedRemoteTotal else spec.sizeBytes
+          if (expectedFinal > 0L && downloaded < expectedFinal) {
+            throw EOFException("unexpected end of stream ($downloaded / $expectedFinal)")
+          }
+          if (verifiedRemoteTotal > 0L && downloaded != verifiedRemoteTotal) {
+            partFile.delete()
+            maxAchievedBytes = 0L
+            throw IOException("Размер загруженного файла не совпадает с сервером ($downloaded != $verifiedRemoteTotal)")
+          }
+
+          // Completed cleanly
+          break
+        } catch (e: Exception) {
+          if (cancelFlag.get() || pauseFlag.get()) break
+          val currentLen = if (partFile.isFile) partFile.length() else 0L
+          if (currentLen >= maxAchievedBytes + 1024L * 1024L) {
+            maxAchievedBytes = currentLen
+            retryCount = 0
+          }
+          if (isTransientStreamError(e) && retryCount < MAX_AUTO_RETRIES) {
+            retryCount++
+            val pct = calcPercent(currentLen, knownTotalBytes)
+            snapshots[spec.id] = DownloadProgressSnapshot(
+              modelId = spec.id,
+              status = "downloading",
+              downloadedBytes = currentLen,
+              totalBytes = knownTotalBytes,
+              percent = pct,
+              speedBps = 0L,
+            )
+            updateForeground("Восстанавливаю загрузку ${spec.name}: $pct%…")
+            onStateChanged("download_progress")
+            val backoffMs = (1500L * retryCount).coerceAtMost(8000L)
+            var slept = 0L
+            while (slept < backoffMs && !cancelFlag.get() && !pauseFlag.get()) {
+              Thread.sleep(250L)
+              slept += 250L
+            }
+            continue
+          }
+          throw e
+        } finally {
+          try {
+            conn?.disconnect()
+          } catch (_: Exception) {
+          }
         }
       }
 
@@ -241,12 +387,13 @@ class LocalModelDownloader(
       }
 
       if (pauseFlag.get()) {
+        val currentLen = if (partFile.isFile) partFile.length() else 0L
         snapshots[spec.id] = DownloadProgressSnapshot(
           modelId = spec.id,
           status = "paused",
-          downloadedBytes = downloaded,
-          totalBytes = totalBytes,
-          percent = calcPercent(downloaded, totalBytes),
+          downloadedBytes = currentLen,
+          totalBytes = knownTotalBytes,
+          percent = calcPercent(currentLen, knownTotalBytes),
           speedBps = 0L,
         )
         onStateChanged("download_paused")
@@ -255,8 +402,7 @@ class LocalModelDownloader(
 
       if (destFile.exists()) destFile.delete()
       if (!partFile.renameTo(destFile)) {
-        partFile.copyTo(destFile, overwrite = true)
-        partFile.delete()
+        throw IOException("Не удалось завершить сохранение файла модели на диск")
       }
 
       snapshots.remove(spec.id)
@@ -271,6 +417,11 @@ class LocalModelDownloader(
         onStateChanged("download_cancelled")
       } else {
         val currentLen = if (partFile.isFile) partFile.length() else 0L
+        val friendlyMsg = if (isTransientStreamError(e)) {
+          "Соединение прервалось в фоне. Нажми «Продолжить» — загрузка докачается с места обрыва."
+        } else {
+          e.message ?: "Ошибка сети при загрузке модели"
+        }
         snapshots[spec.id] = DownloadProgressSnapshot(
           modelId = spec.id,
           status = "error",
@@ -278,17 +429,21 @@ class LocalModelDownloader(
           totalBytes = spec.sizeBytes,
           percent = calcPercent(currentLen, spec.sizeBytes),
           speedBps = 0L,
-          error = e.message ?: "Ошибка сети при загрузке модели",
+          error = friendlyMsg,
         )
         onStateChanged("download_error")
       }
     } finally {
       try {
-        conn?.disconnect()
+        if (wifiLock?.isHeld == true) wifiLock.release()
       } catch (_: Exception) {
       }
-      cancelFlags.remove(spec.id)
-      pauseFlags.remove(spec.id)
+      try {
+        if (wakeLock?.isHeld == true) wakeLock.release()
+      } catch (_: Exception) {
+      }
+      cancelFlags.remove(spec.id, cancelFlag)
+      pauseFlags.remove(spec.id, pauseFlag)
       if (!isAnyDownloading()) {
         stopForegroundIfIdle()
       }
@@ -306,9 +461,11 @@ class LocalModelDownloader(
       val conn = (parsed.openConnection() as HttpURLConnection).apply {
         instanceFollowRedirects = false
         connectTimeout = 25_000
-        readTimeout = 45_000
+        readTimeout = 60_000
         requestMethod = "GET"
         setRequestProperty("User-Agent", "aezakami-android/0.7")
+        setRequestProperty("Accept-Encoding", "identity")
+        setRequestProperty("Connection", "keep-alive")
         if (rangeStart > 0L) {
           setRequestProperty("Range", "bytes=$rangeStart-")
         }

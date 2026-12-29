@@ -19,6 +19,7 @@ import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.OpenApiTool
+import com.google.ai.edge.litertlm.Role
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.ToolCall
@@ -32,7 +33,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.ceil
 
 data class ThermalSnapshot(
   val level: String, // "none" | "light" | "moderate" | "severe" | "critical"
@@ -61,21 +64,33 @@ object LiteRtLocalEngine {
   private const val TAG = "AezakamiLiteRtLM"
   private const val PREFS_NAME = "aezakami_local_llm"
   private const val KEY_PREFERRED_BACKEND = "preferred_backend"
+  private const val KEY_CONTEXT_OVERRIDE = "context_override_tokens"
   private const val IDLE_UNLOAD_MS = 5 * 60 * 1000L
 
   private val engineLock = Any()
   private val scheduler = Executors.newSingleThreadScheduledExecutor()
   private val generating = AtomicBoolean(false)
+  private val activeRequestIdRef = AtomicReference<String?>(null)
   private val activeConversationRef = AtomicReference<Conversation?>(null)
 
   @Volatile private var engine: Engine? = null
   @Volatile private var loadedModelId: String? = null
   @Volatile private var loadedBackendName: String? = null
   @Volatile private var loadedContextTokens: Int = 0
+  @Volatile private var loadedRequestedContextTokens: Int = 0
   @Volatile private var loadedWithVision: Boolean = false
   @Volatile private var lastError: String? = null
   @Volatile private var idleUnloadTask: ScheduledFuture<*>? = null
   @Volatile private var stateListener: ((String) -> Unit)? = null
+
+  // Real runtime generation telemetry for UI popover
+  @Volatile private var lastTokensPerSec: Double = 0.0
+  @Volatile private var lastTtftMs: Long = 0L
+  @Volatile private var lastDurationMs: Long = 0L
+  @Volatile private var lastPromptTokens: Int = 0
+  @Volatile private var lastOutputTokens: Int = 0
+  @Volatile private var totalSessionRequests: Int = 0
+  @Volatile private var totalSessionTokens: Int = 0
 
   private val logInitialized = AtomicBoolean(false)
 
@@ -111,25 +126,67 @@ object LiteRtLocalEngine {
     stateListener?.invoke("backend_pref_changed")
   }
 
+  fun getContextOverrideTokens(context: Context): Int {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getInt(KEY_CONTEXT_OVERRIDE, 0)
+  }
+
+  fun setContextOverrideTokens(context: Context, tokens: Int) {
+    val clean = when {
+      tokens <= 0 -> 0
+      tokens <= 2048 -> 2048
+      tokens <= 4096 -> 4096
+      else -> 8192
+    }
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit().putInt(KEY_CONTEXT_OVERRIDE, clean).apply()
+    if (!generating.get()) {
+      unload("context_changed")
+    }
+    stateListener?.invoke("context_pref_changed")
+  }
+
   fun getThermalSnapshot(context: Context): ThermalSnapshot {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-      return ThermalSnapshot("none", "Норма", 4096, false)
+      return ThermalSnapshot("none", "Норма", 8192, false)
     }
     return try {
       val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
       when (pm?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE) {
-        PowerManager.THERMAL_STATUS_NONE -> ThermalSnapshot("none", "Норма", 4096, false)
-        PowerManager.THERMAL_STATUS_LIGHT -> ThermalSnapshot("light", "Тёплый", 4096, false)
-        PowerManager.THERMAL_STATUS_MODERATE -> ThermalSnapshot("moderate", "Нагрев", 2048, false)
-        PowerManager.THERMAL_STATUS_SEVERE -> ThermalSnapshot("severe", "Сильный нагрев", 1024, false)
+        PowerManager.THERMAL_STATUS_NONE -> ThermalSnapshot("none", "Норма", 8192, false)
+        PowerManager.THERMAL_STATUS_LIGHT -> ThermalSnapshot("light", "Тёплый", 8192, false)
+        PowerManager.THERMAL_STATUS_MODERATE -> ThermalSnapshot("moderate", "Нагрев", 4096, false)
+        PowerManager.THERMAL_STATUS_SEVERE -> ThermalSnapshot("severe", "Сильный нагрев", 2048, false)
         PowerManager.THERMAL_STATUS_CRITICAL,
         PowerManager.THERMAL_STATUS_EMERGENCY,
-        PowerManager.THERMAL_STATUS_SHUTDOWN -> ThermalSnapshot("critical", "Перегрев", 512, true)
-        else -> ThermalSnapshot("none", "Норма", 4096, false)
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> ThermalSnapshot("critical", "Перегрев", 1024, true)
+        else -> ThermalSnapshot("none", "Норма", 8192, false)
       }
     } catch (_: Exception) {
-      ThermalSnapshot("none", "Норма", 4096, false)
+      ThermalSnapshot("none", "Норма", 8192, false)
     }
+  }
+
+  private fun resolveDesiredContextTokens(
+    context: Context,
+    spec: LocalModelSpec,
+    thermal: ThermalSnapshot,
+  ): Int {
+    val (availMem, totalMem) = LocalModelCatalog.getDeviceMemoryInfo(context)
+    val highRam = totalMem >= 7_500_000_000L // 8GB+ devices (e.g. Galaxy S25 12GB)
+    val safeForAuto8k =
+      totalMem >= 9_000_000_000L &&
+        availMem >= 4_500_000_000L &&
+        spec.sizeBytes <= 2_800_000_000L
+    val autoMax = if (spec.maxContextTokens >= 4096 && safeForAuto8k) {
+      8192
+    } else {
+      spec.maxContextTokens
+    }
+    val overrideCap = if (spec.maxContextTokens >= 4096 && highRam) 8192 else spec.maxContextTokens
+    val overrideTok = getContextOverrideTokens(context)
+    val requested = if (overrideTok > 0) minOf(overrideTok, overrideCap) else autoMax
+    return minOf(requested, thermal.maxContextCap).coerceAtLeast(1024)
   }
 
   fun getStatusJson(context: Context): JSONObject {
@@ -140,6 +197,7 @@ object LiteRtLocalEngine {
       .put("loadedModelId", loadedModelId ?: JSONObject.NULL)
       .put("loadedBackend", loadedBackendName ?: JSONObject.NULL)
       .put("loadedContextTokens", loadedContextTokens)
+      .put("contextOverrideTokens", getContextOverrideTokens(context))
       .put("loadedWithVision", loadedWithVision)
       .put("generating", generating.get())
       .put("preferredBackend", getPreferredBackend(context))
@@ -150,25 +208,51 @@ object LiteRtLocalEngine {
       .put("thermalMaxContext", thermal.maxContextCap)
       .put("availRamBytes", availMem)
       .put("totalRamBytes", totalMem)
+      .put("lastTokensPerSec", lastTokensPerSec)
+      .put("lastTtftMs", lastTtftMs)
+      .put("lastDurationMs", lastDurationMs)
+      .put("lastPromptTokens", lastPromptTokens)
+      .put("lastOutputTokens", lastOutputTokens)
+      .put("totalSessionRequests", totalSessionRequests)
+      .put("totalSessionTokens", totalSessionTokens)
       .put("lastError", lastError ?: JSONObject.NULL)
   }
 
-  fun cancelActiveGeneration() {
+  fun cancelActiveGeneration(expectedRequestId: String? = null) {
+    if (expectedRequestId != null && activeRequestIdRef.get() != expectedRequestId) {
+      return
+    }
     try {
       activeConversationRef.get()?.cancelProcess()
     } catch (_: Exception) {
     }
   }
 
-  fun unload(reason: String = "manual") {
+  private fun resetLastMetrics() {
+    lastTokensPerSec = 0.0
+    lastTtftMs = 0L
+    lastDurationMs = 0L
+    lastPromptTokens = 0
+    lastOutputTokens = 0
+  }
+
+  fun unload(reason: String = "manual", force: Boolean = false) {
     cancelIdleTimer()
+    if (!force && generating.get()) {
+      return
+    }
     synchronized(engineLock) {
+      if (!force && generating.get()) {
+        return
+      }
       val current = engine
       engine = null
       loadedModelId = null
       loadedBackendName = null
       loadedContextTokens = 0
+      loadedRequestedContextTokens = 0
       loadedWithVision = false
+      resetLastMetrics()
       if (current != null) {
         try {
           current.close()
@@ -183,14 +267,20 @@ object LiteRtLocalEngine {
 
   @Suppress("DEPRECATION")
   fun onTrimMemory(level: Int) {
-    when {
-      level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+    // IMPORTANT: TRIM_MEMORY_UI_HIDDEN is 20 while TRIM_MEMORY_RUNNING_CRITICAL is 15.
+    // Never use `level >= TRIM_MEMORY_RUNNING_CRITICAL`, or backgrounding the app kills active generation!
+    when (level) {
+      ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+      ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
         cancelActiveGeneration()
-        unload("trim_critical")
+        if (!generating.get()) {
+          unload("trim_critical_$level")
+        }
       }
-      level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-        level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-        level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+      ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+      ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+      ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+      ComponentCallbacks2.TRIM_MEMORY_MODERATE -> {
         if (!generating.get() && engine != null) {
           unload("trim_memory_$level")
         }
@@ -255,8 +345,6 @@ object LiteRtLocalEngine {
       "gpu" -> listOf(gpu, cpu)
       "cpu" -> listOf(cpu)
       else -> {
-        // Auto: try Hexagon NPU first for NPU-compiled models on Snapdragon 8 Elite/Gen3,
-        // otherwise GPU -> CPU (with NPU fallback if model is NPU-only).
         if (spec.prefersNpu && hasNpuHw) {
           listOf(npu, gpu, cpu)
         } else if (hasNpuHw && spec.filename.contains("npu", ignoreCase = true)) {
@@ -283,15 +371,16 @@ object LiteRtLocalEngine {
       throw IllegalStateException("Устройство перегрелось (${thermal.label}). Дай смартфону остыть пару минут перед локальной генерацией.")
     }
 
-    val targetContext = minOf(spec.maxContextTokens, thermal.maxContextCap).coerceAtLeast(512)
+    val targetContext = resolveDesiredContextTokens(context, spec, thermal)
 
     synchronized(engineLock) {
       cancelIdleTimer()
       val existing = engine
+      // Reuse loaded engine if same model & requested context (prevents reloading 8K->4K fallback every turn)
       if (existing != null &&
         loadedModelId == spec.id &&
-        loadedContextTokens <= targetContext &&
-        (thermal.level != "severe" || loadedContextTokens <= 1024)
+        (loadedContextTokens == targetContext || loadedRequestedContextTokens == targetContext) &&
+        loadedContextTokens <= thermal.maxContextCap
       ) {
         return existing to spec
       }
@@ -302,7 +391,9 @@ object LiteRtLocalEngine {
         loadedModelId = null
         loadedBackendName = null
         loadedContextTokens = 0
+        loadedRequestedContextTokens = 0
         loadedWithVision = false
+        resetLastMetrics()
         try {
           existing.close()
         } catch (_: Exception) {
@@ -312,37 +403,41 @@ object LiteRtLocalEngine {
 
       val cacheDir = File(context.cacheDir, "litertlm_cache").apply { mkdirs() }.absolutePath
       val chain = buildBackendFallbackChain(context, spec, thermal)
+      val contextCandidates = if (targetContext > 4096) listOf(targetContext, 4096) else listOf(targetContext)
       val errors = mutableListOf<String>()
 
-      for ((backendLabel, backendObj) in chain) {
-        val tryVisionModes = if (spec.supportsVision) listOf(true, false) else listOf(false)
-        for (enableVision in tryVisionModes) {
-          var candidate: Engine? = null
-          try {
-            val config = EngineConfig(
-              modelPath = modelFile.absolutePath,
-              backend = backendObj,
-              visionBackend = if (enableVision) Backend.GPU() else null,
-              maxNumTokens = targetContext,
-              maxNumImages = if (enableVision) 2 else null,
-              cacheDir = cacheDir,
-            )
-            candidate = Engine(config)
-            candidate.initialize()
-            engine = candidate
-            loadedModelId = spec.id
-            loadedBackendName = backendLabel
-            loadedContextTokens = targetContext
-            loadedWithVision = enableVision
-            lastError = null
-            stateListener?.invoke("model_loaded:${spec.id}:$backendLabel")
-            return candidate to spec
-          } catch (t: Throwable) {
-            Log.w(TAG, "Backend $backendLabel (vision=$enableVision) failed for ${spec.id}: ${t.message}")
-            errors.add("$backendLabel${if (enableVision) "+vision" else ""}: ${t.message ?: t.javaClass.simpleName}")
+      for (ctxCandidate in contextCandidates) {
+        for ((backendLabel, backendObj) in chain) {
+          val tryVisionModes = if (spec.supportsVision) listOf(true, false) else listOf(false)
+          for (enableVision in tryVisionModes) {
+            var candidate: Engine? = null
             try {
-              candidate?.close()
-            } catch (_: Exception) {
+              val config = EngineConfig(
+                modelPath = modelFile.absolutePath,
+                backend = backendObj,
+                visionBackend = if (enableVision) Backend.GPU() else null,
+                maxNumTokens = ctxCandidate,
+                maxNumImages = if (enableVision) 2 else null,
+                cacheDir = cacheDir,
+              )
+              candidate = Engine(config)
+              candidate.initialize()
+              engine = candidate
+              loadedModelId = spec.id
+              loadedBackendName = backendLabel
+              loadedContextTokens = ctxCandidate
+              loadedRequestedContextTokens = targetContext
+              loadedWithVision = enableVision
+              lastError = null
+              stateListener?.invoke("model_loaded:${spec.id}:$backendLabel")
+              return candidate to spec
+            } catch (t: Throwable) {
+              Log.w(TAG, "Backend $backendLabel (ctx=$ctxCandidate, vision=$enableVision) failed for ${spec.id}: ${t.message}")
+              errors.add("$backendLabel@$ctxCandidate${if (enableVision) "+v" else ""}: ${t.message ?: t.javaClass.simpleName}")
+              try {
+                candidate?.close()
+              } catch (_: Exception) {
+              }
             }
           }
         }
@@ -355,25 +450,300 @@ object LiteRtLocalEngine {
     }
   }
 
+  private fun estimateTokensConservative(text: String?): Int {
+    if (text.isNullOrEmpty()) return 0
+    // Cyrillic / JSON / code can average ~2.0-2.4 chars per token in SentencePiece
+    return ceil(text.length / 2.0).toInt().coerceAtLeast(1)
+  }
+
+  private fun estimateContentTokens(c: Content): Int = when (c) {
+    is Content.Text -> estimateTokensConservative(c.text)
+    is Content.ImageBytes, is Content.ImageFile -> 320
+    is Content.ToolResponse -> estimateTokensConservative(c.name) + estimateTokensConservative(c.response?.toString()) + 20
+    else -> 40
+  }
+
+  private fun estimateMessageTokens(msg: Message): Int {
+    var tokens = 12
+    for (c in msg.contents.contents) {
+      tokens += estimateContentTokens(c)
+    }
+    for (tc in msg.toolCalls) {
+      tokens += estimateTokensConservative(tc.name) + estimateTokensConservative(tc.arguments.toString()) + 18
+    }
+    return tokens
+  }
+
+  private fun compactToolJson(fn: JSONObject, aggressive: Boolean): JSONObject {
+    val name = fn.optString("name", "").trim()
+    val rawDesc = fn.optString("description", "").trim()
+    val descLimit = if (aggressive) 64 else 140
+    val shortDesc = if (rawDesc.length > descLimit) rawDesc.take(descLimit) + "…" else rawDesc
+    val out = JSONObject()
+      .put("name", name)
+      .put("description", shortDesc)
+    val params = fn.optJSONObject("parameters")
+    if (params != null) {
+      val props = params.optJSONObject("properties")
+      val cleanProps = JSONObject()
+      if (props != null) {
+        val keys = props.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val pObj = props.optJSONObject(k) ?: continue
+          val compactProp = JSONObject().put("type", pObj.optString("type", "string"))
+          val pDesc = pObj.optString("description", "").trim()
+          if (!aggressive && pDesc.isNotEmpty()) {
+            compactProp.put("description", if (pDesc.length > 50) pDesc.take(50) else pDesc)
+          }
+          val enumArr = pObj.optJSONArray("enum")
+          if (enumArr != null) compactProp.put("enum", enumArr)
+          val itemsObj = pObj.optJSONObject("items")
+          if (itemsObj != null) compactProp.put("items", itemsObj)
+          cleanProps.put(k, compactProp)
+        }
+      }
+      val cleanParams = JSONObject()
+        .put("type", params.optString("type", "object"))
+        .put("properties", cleanProps)
+      val req = params.optJSONArray("required")
+      if (req != null) cleanParams.put("required", req)
+      out.put("parameters", cleanParams)
+    }
+    return out
+  }
+
+  private fun trimTextToTokenBudget(text: String, maxTokens: Int): String {
+    if (maxTokens <= 0) return ""
+    val maxChars = (maxTokens * 1.9).toInt().coerceAtLeast(32)
+    if (text.length <= maxChars) return text
+    return text.take(maxChars) + "\n…[сокращено]"
+  }
+
+  private fun trimMessageToBudget(msg: Message, budgetTokens: Int): Message {
+    val safeBudget = budgetTokens.coerceAtLeast(48)
+    if (estimateMessageTokens(msg) <= safeBudget) return msg
+
+    var remaining = (safeBudget - 12).coerceAtLeast(32)
+    val trimmed = mutableListOf<Content>()
+    var imagesKept = 0
+    val textCount = msg.contents.contents.count { it is Content.Text || it is Content.ToolResponse }.coerceAtLeast(1)
+    var perBlockCap = (remaining / textCount).coerceAtLeast(32)
+
+    for (c in msg.contents.contents) {
+      if (remaining <= 0) break
+      when (c) {
+        is Content.ImageBytes, is Content.ImageFile -> {
+          if (imagesKept < 1 && remaining >= 380) {
+            trimmed.add(c)
+            imagesKept++
+            remaining -= 320
+            perBlockCap = (remaining / textCount).coerceAtLeast(32)
+          }
+        }
+        is Content.Text -> {
+          val alloc = minOf(remaining, perBlockCap)
+          val t = trimTextToTokenBudget(c.text, alloc)
+          trimmed.add(Content.Text(t))
+          remaining -= estimateTokensConservative(t)
+        }
+        is Content.ToolResponse -> {
+          val alloc = minOf(remaining, perBlockCap)
+          val respStr = trimTextToTokenBudget(c.response?.toString().orEmpty(), (alloc - 16).coerceAtLeast(24))
+          trimmed.add(Content.ToolResponse(c.name, mapOf("result" to respStr)))
+          remaining -= estimateTokensConservative(respStr) + 20
+        }
+        else -> {
+          if (remaining >= 40) {
+            trimmed.add(c)
+            remaining -= 40
+          }
+        }
+      }
+    }
+    if (trimmed.isEmpty()) {
+      trimmed.add(Content.Text(""))
+    }
+    return when (msg.role) {
+      Role.TOOL -> Message.tool(Contents.of(trimmed))
+      Role.MODEL -> Message.model(Contents.of(trimmed), msg.toolCalls, msg.channels)
+      else -> Message.user(Contents.of(trimmed))
+    }
+  }
+
+  private fun groupHistoryTurns(history: List<Message>): List<List<Message>> {
+    // Keep assistant toolCalls + immediately following Role.TOOL responses in one atomic group
+    // so history trimming never orphans a tool response without its tool call.
+    val groups = mutableListOf<List<Message>>()
+    var i = 0
+    while (i < history.size) {
+      val m = history[i]
+      if (m.role == Role.MODEL && m.toolCalls.isNotEmpty()) {
+        val grp = mutableListOf(m)
+        var j = i + 1
+        while (j < history.size && history[j].role == Role.TOOL) {
+          grp.add(history[j])
+          j++
+        }
+        groups.add(grp)
+        i = j
+      } else {
+        groups.add(listOf(m))
+        i++
+      }
+    }
+    return groups
+  }
+
+  private data class BudgetedInput(
+    val systemText: String?,
+    val history: List<Message>,
+    val lastMessage: Message,
+    val tools: List<ToolProvider>,
+    val effectiveMaxOutputTokens: Int,
+    val estimatedPromptTokens: Int,
+  )
+
+  private fun budgetConversationInput(
+    parsed: ParsedMessages,
+    rawTools: JSONArray?,
+    contextLimit: Int,
+    requestedMaxOut: Int?,
+  ): BudgetedInput {
+    // Unified output limit used BOTH for input headroom reservation AND ConversationConfig.maxOutputToken
+    val maxAllowedOut = (contextLimit / 3).coerceIn(384, 2048)
+    val effectiveMaxOut = (requestedMaxOut ?: minOf(1024, maxAllowedOut)).coerceIn(128, maxAllowedOut)
+    val templateOverhead = 220
+    val inputBudget = (contextLimit - effectiveMaxOut - templateOverhead).coerceAtLeast(384)
+
+    // 1. Compact tool definitions strictly within maxToolsBudget (even first tool must fit!)
+    val maxToolsBudget = (inputBudget * 0.34).toInt().coerceAtLeast(160)
+    val rawToolsCount = rawTools?.length() ?: 0
+    val selectedToolJsons = mutableListOf<String>()
+    var toolsTokens = 0
+    if (rawTools != null && rawToolsCount > 0) {
+      val aggressive = rawToolsCount > 6 || contextLimit <= 4096
+      for (i in 0 until rawToolsCount) {
+        val item = rawTools.optJSONObject(i) ?: continue
+        if (item.optString("type", "function") != "function") continue
+        val fn = item.optJSONObject("function") ?: continue
+        val name = fn.optString("name", "").trim()
+        if (name.isEmpty()) continue
+        var compact = compactToolJson(fn, aggressive = aggressive).toString()
+        var est = estimateTokensConservative(compact) + 14
+        if (toolsTokens + est > maxToolsBudget) {
+          compact = compactToolJson(fn, aggressive = true).toString()
+          est = estimateTokensConservative(compact) + 14
+        }
+        if (toolsTokens + est > maxToolsBudget) {
+          continue
+        }
+        selectedToolJsons.add(compact)
+        toolsTokens += est
+      }
+    }
+
+    val toolProviders = mutableListOf<ToolProvider>()
+    for (descJson in selectedToolJsons) {
+      try {
+        toolProviders.add(
+          tool(
+            object : OpenApiTool {
+              override fun getToolDescriptionJsonString(): String = descJson
+              override fun execute(paramsJsonString: String): String = "{\"status\":\"delegated\"}"
+            }
+          )
+        )
+      } catch (e: Exception) {
+        Log.w(TAG, "Skipping tool for LiteRT-LM: ${e.message}")
+      }
+    }
+
+    var remaining = (inputBudget - toolsTokens).coerceAtLeast(220)
+
+    // 2. Budget system prompt (cap at 30% of remaining input budget)
+    val maxSystemTokens = (remaining * 0.30).toInt().coerceAtLeast(120)
+    val budgetedSystem = parsed.systemText?.takeIf { it.isNotBlank() }?.let { sys ->
+      if (estimateTokensConservative(sys) > maxSystemTokens) {
+        trimTextToTokenBudget(sys, maxSystemTokens)
+      } else {
+        sys
+      }
+    }
+    val sysTokens = estimateTokensConservative(budgetedSystem)
+    remaining = (remaining - sysTokens).coerceAtLeast(128)
+
+    // 3. If lastMessage is a Role.TOOL response, bind it with its preceding assistant toolCall group!
+    val historyMutable = parsed.history.toMutableList()
+    val pinnedTailPrefix = mutableListOf<Message>()
+    if (parsed.lastMessage.role == Role.TOOL) {
+      while (historyMutable.isNotEmpty() && historyMutable.last().role == Role.TOOL) {
+        pinnedTailPrefix.add(0, historyMutable.removeAt(historyMutable.lastIndex))
+      }
+      if (historyMutable.isNotEmpty() && historyMutable.last().role == Role.MODEL && historyMutable.last().toolCalls.isNotEmpty()) {
+        pinnedTailPrefix.add(0, historyMutable.removeAt(historyMutable.lastIndex))
+      }
+    }
+
+    val pinnedPrefixTokens = pinnedTailPrefix.sumOf { estimateMessageTokens(it) }
+    val lastMsgBudget = (remaining - pinnedPrefixTokens).coerceAtLeast(96)
+    val lastMsg = trimMessageToBudget(parsed.lastMessage, lastMsgBudget)
+    val actualLastTokens = estimateMessageTokens(lastMsg)
+    remaining = (remaining - actualLastTokens - pinnedPrefixTokens).coerceAtLeast(0)
+
+    // 4. Fill remaining history from newest atomic group to oldest within remaining budget
+    val groups = groupHistoryTurns(historyMutable)
+    val keptGroupsReversed = mutableListOf<List<Message>>()
+    var historyTokens = 0
+    for (g in groups.asReversed()) {
+      val gTok = g.sumOf { estimateMessageTokens(it) }
+      if (historyTokens + gTok > remaining) break
+      keptGroupsReversed.add(g)
+      historyTokens += gTok
+    }
+    val keptHistory = keptGroupsReversed.asReversed().flatten() + pinnedTailPrefix
+
+    val totalEstimatedPrompt = templateOverhead + toolsTokens + sysTokens + historyTokens + pinnedPrefixTokens + actualLastTokens
+    return BudgetedInput(
+      systemText = budgetedSystem,
+      history = keptHistory,
+      lastMessage = lastMsg,
+      tools = toolProviders,
+      effectiveMaxOutputTokens = effectiveMaxOut,
+      estimatedPromptTokens = totalEstimatedPrompt,
+    )
+  }
+
   fun runChatCompletion(
     context: Context,
     request: OpenAiChatRequest,
     cancelled: AtomicBoolean,
     sink: LocalStreamSink,
+    requestId: String = java.util.UUID.randomUUID().toString(),
   ): JSONObject {
-    val (activeEngine, spec) = ensureModelLoaded(context, request.modelId)
-
+    // Acquire exclusive generation lock BEFORE ensureModelLoaded so a concurrent request
+    // can never close or replace an actively running engine.
     if (!generating.compareAndSet(false, true)) {
       throw IllegalStateException("Локальная модель уже обрабатывает другой запрос. Дождись окончания или останови генерацию.")
     }
-
-    startForegroundForInference(context, "Локальная генерация: ${spec.name} (${loadedBackendName ?: "CPU"})")
-    stateListener?.invoke("inference_started")
+    activeRequestIdRef.set(requestId)
 
     var conversation: Conversation? = null
+    val startedAtNs = System.nanoTime()
+    val firstTokenAtNs = AtomicLong(0L)
     try {
+      val (activeEngine, spec) = ensureModelLoaded(context, request.modelId)
+
+      startForegroundForInference(context, "Локальная генерация: ${spec.name} (${loadedBackendName ?: "CPU"})")
+      stateListener?.invoke("inference_started")
+
       val parsed = parseOpenAiMessages(request.messages, allowImages = loadedWithVision)
-      val toolProviders = buildOpenApiTools(request.tools)
+      val budgeted = budgetConversationInput(
+        parsed = parsed,
+        rawTools = request.tools,
+        contextLimit = loadedContextTokens.coerceAtLeast(1024),
+        requestedMaxOut = request.maxTokens,
+      )
 
       val enableThinking = when (request.reasoningEffort?.lowercase()?.trim()) {
         "none", "off" -> false
@@ -389,19 +759,18 @@ object LiteRtLocalEngine {
       }
 
       val temp = (request.temperature ?: 0.7).coerceIn(0.0, 2.0)
-      val maxOut = request.maxTokens?.coerceIn(64, loadedContextTokens.coerceAtLeast(256))
 
       val convConfig = ConversationConfig(
-        systemInstruction = parsed.systemText?.takeIf { it.isNotBlank() }?.let { Contents.of(it) },
-        initialMessages = parsed.history,
-        tools = toolProviders,
+        systemInstruction = budgeted.systemText?.let { Contents.of(it) },
+        initialMessages = budgeted.history,
+        tools = budgeted.tools,
         samplerConfig = SamplerConfig(
           topK = 40,
           topP = 0.95,
           temperature = temp,
         ),
         automaticToolCalling = false,
-        maxOutputToken = maxOut,
+        maxOutputToken = budgeted.effectiveMaxOutputTokens,
         thinkingConfig = if (spec.supportsThinking) {
           ThinkingConfig(
             enableThinking = enableThinking,
@@ -440,6 +809,7 @@ object LiteRtLocalEngine {
           if (message.channels.isNotEmpty()) {
             for ((_, chText) in message.channels) {
               if (chText.isNotEmpty()) {
+                firstTokenAtNs.compareAndSet(0L, System.nanoTime())
                 accumulatedReasoning.append(chText)
                 sink.onReasoningDelta(chText)
               }
@@ -448,11 +818,13 @@ object LiteRtLocalEngine {
 
           val textChunk = message.contents.toString()
           if (textChunk.isNotEmpty()) {
+            firstTokenAtNs.compareAndSet(0L, System.nanoTime())
             accumulatedText.append(textChunk)
             sink.onContentDelta(textChunk)
           }
 
           if (message.toolCalls.isNotEmpty()) {
+            firstTokenAtNs.compareAndSet(0L, System.nanoTime())
             collectedToolCalls.addAll(message.toolCalls)
             sink.onToolCalls(message.toolCalls)
             finishReasonRef.set("tool_calls")
@@ -478,7 +850,7 @@ object LiteRtLocalEngine {
         throw InterruptedException("Запрос отменён пользователем")
       }
 
-      conversation.sendMessageStream(parsed.lastMessage, callback, extraContext = extraContext)
+      conversation.sendMessageStream(budgeted.lastMessage, callback, extraContext = extraContext)
 
       while (!latch.await(150, TimeUnit.MILLISECONDS)) {
         if (cancelled.get()) {
@@ -486,14 +858,54 @@ object LiteRtLocalEngine {
             conversation.cancelProcess()
           } catch (_: Exception) {
           }
+          // Wait briefly for native callback to unwind before closing conversation
+          latch.await(1500, TimeUnit.MILLISECONDS)
           break
         }
       }
 
+      if (cancelled.get()) {
+        return JSONObject()
+          .put("content", accumulatedText.toString())
+          .put("reasoning", accumulatedReasoning.toString())
+          .put("finishReason", "cancelled")
+          .put("cancelled", true)
+          .put("backend", loadedBackendName ?: "CPU")
+          .put("contextLimit", loadedContextTokens)
+      }
+
       val err = streamErr.get()
-      if (err != null && !cancelled.get()) {
+      if (err != null) {
         throw err
       }
+
+      val finishedAtNs = System.nanoTime()
+      val durationMs = ((finishedAtNs - startedAtNs) / 1_000_000L).coerceAtLeast(1L)
+      val firstNs = firstTokenAtNs.get()
+      val ttftMs = if (firstNs > startedAtNs) (firstNs - startedAtNs) / 1_000_000L else durationMs
+      val decodeMs = if (firstNs > startedAtNs && finishedAtNs > firstNs) {
+        ((finishedAtNs - firstNs) / 1_000_000L).coerceAtLeast(1L)
+      } else {
+        durationMs
+      }
+
+      val outChars = accumulatedText.length + accumulatedReasoning.length +
+        collectedToolCalls.sumOf { it.name.length + it.arguments.toString().length + 12 }
+      val estOutputTokens = if (outChars > 0) ceil(outChars / 3.2).toInt().coerceAtLeast(1) else 0
+      val estPromptTokens = budgeted.estimatedPromptTokens
+      val tps = if (estOutputTokens > 0) {
+        Math.round((estOutputTokens * 1000.0 / decodeMs) * 10.0) / 10.0
+      } else {
+        0.0
+      }
+
+      lastTokensPerSec = tps
+      lastTtftMs = ttftMs
+      lastDurationMs = durationMs
+      lastPromptTokens = estPromptTokens
+      lastOutputTokens = estOutputTokens
+      totalSessionRequests += 1
+      totalSessionTokens += estPromptTokens + estOutputTokens
 
       return JSONObject()
         .put("content", accumulatedText.toString())
@@ -501,8 +913,15 @@ object LiteRtLocalEngine {
         .put("finishReason", finishReasonRef.get())
         .put("toolCallCount", collectedToolCalls.size)
         .put("backend", loadedBackendName ?: "CPU")
+        .put("promptTokens", estPromptTokens)
+        .put("outputTokens", estOutputTokens)
+        .put("tokensPerSec", tps)
+        .put("ttftMs", ttftMs)
+        .put("durationMs", durationMs)
+        .put("contextLimit", loadedContextTokens)
     } finally {
       activeConversationRef.set(null)
+      activeRequestIdRef.compareAndSet(requestId, null)
       try {
         conversation?.close()
       } catch (_: Exception) {
@@ -651,39 +1070,6 @@ object LiteRtLocalEngine {
     } catch (_: Exception) {
       null
     }
-  }
-
-  private fun buildOpenApiTools(toolsArr: JSONArray?): List<ToolProvider> {
-    if (toolsArr == null || toolsArr.length() == 0) return emptyList()
-    val providers = mutableListOf<ToolProvider>()
-    for (i in 0 until toolsArr.length()) {
-      val item = toolsArr.optJSONObject(i) ?: continue
-      if (item.optString("type", "function") != "function") continue
-      val fn = item.optJSONObject("function") ?: continue
-      val name = fn.optString("name", "").trim()
-      if (name.isEmpty()) continue
-      val descObj = JSONObject()
-        .put("name", name)
-        .put("description", fn.optString("description", ""))
-      val params = fn.optJSONObject("parameters")
-      if (params != null) {
-        descObj.put("parameters", params)
-      }
-      val descJson = descObj.toString()
-      try {
-        providers.add(
-          tool(
-            object : OpenApiTool {
-              override fun getToolDescriptionJsonString(): String = descJson
-              override fun execute(paramsJsonString: String): String = "{\"status\":\"delegated\"}"
-            }
-          )
-        )
-      } catch (e: Exception) {
-        Log.w(TAG, "Skipping tool $name for LiteRT-LM: ${e.message}")
-      }
-    }
-    return providers
   }
 
   private fun parseJsonArgumentsMap(rawArgs: Any?): Map<String, Any?> {
