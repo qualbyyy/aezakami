@@ -2,6 +2,7 @@ mod documents;
 mod github;
 mod http_proxy;
 mod mcp;
+mod window_chrome;
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,13 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(not(target_os = "android"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+#[cfg(not(target_os = "android"))]
+use tauri::{Emitter, Manager};
 
 const MAX_READ_BYTES: usize = 40_000;
 const MAX_SINGLE_LINE_BYTES: usize = 256 * 1024;
@@ -123,6 +126,7 @@ pub(crate) struct AppState {
     trust_mode: Arc<Mutex<TrustMode>>,
     approvals: Arc<Mutex<Vec<ApprovalRecord>>>,
     next_approval_id: Arc<AtomicU64>,
+    active_cmd_cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 pub(crate) fn require_approval(
@@ -219,6 +223,8 @@ struct SearchMatch {
     path: String,
     line: usize,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -344,7 +350,7 @@ fn grant_action_approval(action: String, state: tauri::State<'_, AppState>) -> R
     Ok(token)
 }
 
-fn get_workspace_root(state: &tauri::State<'_, AppState>) -> Result<PathBuf, String> {
+pub(crate) fn get_workspace_root(state: &tauri::State<'_, AppState>) -> Result<PathBuf, String> {
     let guard = state
         .workspace_root
         .lock()
@@ -551,7 +557,7 @@ pub(crate) fn truncate_utf8(s: &str, max_bytes: usize) -> (String, bool) {
     (s[..end].to_string(), true)
 }
 
-fn detect_dominant_eol(text: &str) -> &'static str {
+pub(crate) fn detect_dominant_eol(text: &str) -> &'static str {
     let crlf_count = text.matches("\r\n").count();
     let total_lf = text.bytes().filter(|&b| b == b'\n').count();
     let pure_lf = total_lf.saturating_sub(crlf_count);
@@ -562,7 +568,7 @@ fn detect_dominant_eol(text: &str) -> &'static str {
     }
 }
 
-fn convert_eol(text: &str, eol: &str) -> String {
+pub(crate) fn convert_eol(text: &str, eol: &str) -> String {
     let lf = text.replace("\r\n", "\n");
     if eol == "\r\n" {
         lf.replace('\n', "\r\n")
@@ -571,7 +577,7 @@ fn convert_eol(text: &str, eol: &str) -> String {
     }
 }
 
-fn build_compact_diff(path_label: &str, before: &str, after: &str) -> String {
+pub(crate) fn build_compact_diff(path_label: &str, before: &str, after: &str) -> String {
     let old_lines: Vec<&str> = before.lines().collect();
     let new_lines: Vec<&str> = after.lines().collect();
     let mut prefix = 0usize;
@@ -1227,6 +1233,9 @@ fn wildcard_match(pattern_lc: &str, text_lc: &str) -> bool {
 async fn search_text(
     query: String,
     path: Option<String>,
+    file_pattern: Option<String>,
+    case_sensitive: Option<bool>,
+    context_lines: Option<usize>,
     max_results: Option<usize>,
     state: tauri::State<'_, AppState>,
 ) -> Result<SearchTextResult, String> {
@@ -1235,6 +1244,12 @@ async fn search_text(
         return Err("Пустой поисковый запрос".to_string());
     }
     let root = get_workspace_root(&state)?;
+    let pat_opt = file_pattern
+        .map(|s| s.trim().to_lowercase().replace('\\', "/"))
+        .filter(|s| !s.is_empty());
+    let is_case_sensitive = case_sensitive.unwrap_or(false);
+    let ctx_n = context_lines.unwrap_or(0).min(3);
+
     tauri::async_runtime::spawn_blocking(move || -> Result<SearchTextResult, String> {
         let canonical_root = root
             .canonicalize()
@@ -1257,6 +1272,18 @@ async fn search_text(
                 truncated = true;
                 break;
             }
+            let rel = rel_display(&canonical_root, &fp);
+            if let Some(ref pat) = pat_opt {
+                let rel_lc = rel.to_lowercase();
+                let name_lc = fp
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if !wildcard_match(pat, &rel_lc) && !wildcard_match(pat, &name_lc) {
+                    continue;
+                }
+            }
             let meta = match fs::metadata(&fp) {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -1272,14 +1299,38 @@ async fn search_text(
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            let rel = rel_display(&canonical_root, &fp);
-            for (idx, line) in text.lines().enumerate() {
-                if line.to_lowercase().contains(&query_lc) {
+            let all_lines: Vec<&str> = text.lines().collect();
+            for (idx, line) in all_lines.iter().enumerate() {
+                let found = if is_case_sensitive {
+                    line.contains(&clean_query)
+                } else {
+                    line.to_lowercase().contains(&query_lc)
+                };
+                if found {
                     let (clipped, _) = truncate_utf8(line.trim(), 240);
+                    let context = if ctx_n > 0 {
+                        let start = idx.saturating_sub(ctx_n);
+                        let end = (idx + ctx_n + 1).min(all_lines.len());
+                        let snippet = all_lines[start..end]
+                            .iter()
+                            .enumerate()
+                            .map(|(off, l)| {
+                                let ln = start + off + 1;
+                                let mark = if start + off == idx { ">" } else { " " };
+                                let (cl, _) = truncate_utf8(l, 200);
+                                format!("{mark}{ln}: {cl}")
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        Some(snippet)
+                    } else {
+                        None
+                    };
                     matches.push(SearchMatch {
                         path: rel.clone(),
                         line: idx + 1,
                         text: clipped,
+                        context,
                     });
                     if matches.len() >= limit {
                         truncated = true;
@@ -1293,6 +1344,275 @@ async fn search_text(
             query: clean_query,
             matches,
             truncated,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceInFilesItem {
+    path: String,
+    replacements: usize,
+    snapshot_id: Option<u64>,
+    diff: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceInFilesResult {
+    dry_run: bool,
+    files_changed: usize,
+    total_replacements: usize,
+    items: Vec<ReplaceInFilesItem>,
+    truncated: bool,
+}
+
+#[tauri::command]
+async fn replace_in_files(
+    target: String,
+    replacement: String,
+    path: Option<String>,
+    file_pattern: Option<String>,
+    dry_run: Option<bool>,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<ReplaceInFilesResult, String> {
+    if target.is_empty() {
+        return Err("Укажи непустую строку target для замены.".to_string());
+    }
+    let is_dry = dry_run.unwrap_or(false);
+    if !is_dry {
+        require_approval(&state, "replace_in_files", ActionKind::Edit, approval_token.as_deref())?;
+    }
+    let root = get_workspace_root(&state)?;
+    let undo_handle = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    let pat_opt = file_pattern
+        .map(|s| s.trim().to_lowercase().replace('\\', "/"))
+        .filter(|s| !s.is_empty());
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<ReplaceInFilesResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let start_dir = resolve_existing_in_workspace(&canonical_root, &path.unwrap_or_default())?;
+        let mut files = Vec::new();
+        if start_dir.is_file() {
+            files.push(start_dir);
+        } else {
+            collect_walk_files(&canonical_root, &start_dir, &mut files, 3000);
+        }
+
+        let norm_target = target.replace("\r\n", "\n");
+        let norm_repl = replacement.replace("\r\n", "\n");
+        let mut items = Vec::new();
+        let mut total_replacements = 0usize;
+        let mut truncated = false;
+        let max_files = 30usize;
+
+        for fp in files {
+            let rel = rel_display(&canonical_root, &fp);
+            if let Some(ref pat) = pat_opt {
+                let rel_lc = rel.to_lowercase();
+                let name_lc = fp
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if !wildcard_match(pat, &rel_lc) && !wildcard_match(pat, &name_lc) {
+                    continue;
+                }
+            }
+            let meta = match fs::metadata(&fp) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if meta.len() > MAX_EDIT_FILE_BYTES as u64 {
+                continue;
+            }
+            let raw = match fs::read(&fp) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let before = match String::from_utf8(raw.clone()) {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let norm_before = before.replace("\r\n", "\n");
+            let count = norm_before.matches(&norm_target).count();
+            if count == 0 {
+                continue;
+            }
+            if items.len() >= max_files {
+                truncated = true;
+                break;
+            }
+            let eol = detect_dominant_eol(&before);
+            let norm_after = norm_before.replace(&norm_target, &norm_repl);
+            let diff = build_compact_diff(&rel, &norm_before, &norm_after);
+            let snapshot_id = if !is_dry {
+                let after = convert_eol(&norm_after, eol);
+                let sid = if (raw.len() as u64) <= MAX_UNDO_FILE_BYTES {
+                    Some(push_undo(
+                        &undo_handle,
+                        &next_undo_id,
+                        format!("Массовая замена: {rel}"),
+                        UndoAction::Write {
+                            abs_path: fp.clone(),
+                            prev_bytes: Some(raw),
+                        },
+                    ))
+                } else {
+                    None
+                };
+                fs::write(&fp, after.as_bytes())
+                    .map_err(|e| format!("Не удалось записать {rel}: {e}"))?;
+                sid
+            } else {
+                None
+            };
+            total_replacements += count;
+            items.push(ReplaceInFilesItem {
+                path: rel,
+                replacements: count,
+                snapshot_id,
+                diff,
+            });
+        }
+
+        Ok(ReplaceInFilesResult {
+            dry_run: is_dry,
+            files_changed: items.len(),
+            total_replacements,
+            items,
+            truncated,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> Result<(), String> {
+    if depth > MAX_WALK_DEPTH {
+        return Err("Слишком глубокая вложенность папок при копировании.".to_string());
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("Не удалось прочитать папку: {e}"))? {
+        let entry = entry.map_err(|e| format!("Ошибка чтения элемента: {e}"))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if SKIP_DIRS.contains(&name_str.as_ref()) {
+            continue;
+        }
+        let from_p = entry.path();
+        let to_p = dst.join(&name);
+        let meta = fs::symlink_metadata(&from_p)
+            .map_err(|e| format!("Ошибка проверки файла: {e}"))?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            copy_dir_recursive(&from_p, &to_p, depth + 1)?;
+        } else {
+            fs::copy(&from_p, &to_p).map_err(|e| format!("Не удалось скопировать файл: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn copy_file(
+    from: String,
+    to: String,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<FileOpResult, String> {
+    require_approval(&state, "copy_file", ActionKind::Edit, approval_token.as_deref())?;
+    let root = get_workspace_root(&state)?;
+    let undo_handle = state.undo_stack.clone();
+    let next_undo_id = state.next_undo_id.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<FileOpResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let src = resolve_existing_in_workspace(&canonical_root, &from)?;
+        let (_, dst) = resolve_writable_in_workspace(&canonical_root, &to)?;
+        if src == dst {
+            return Err("Исходный и целевой пути совпадают.".to_string());
+        }
+        if src.is_dir() && dst.starts_with(&src) {
+            return Err("Нельзя скопировать папку внутрь самой себя.".to_string());
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку назначения: {e}"))?;
+        }
+        let rel_from = rel_display(&canonical_root, &src);
+        let rel_to = rel_display(&canonical_root, &dst);
+        let snapshot_id = if src.is_file() {
+            let prev_bytes = if dst.is_file() {
+                fs::read(&dst).ok().filter(|b| (b.len() as u64) <= MAX_UNDO_FILE_BYTES)
+            } else {
+                None
+            };
+            fs::copy(&src, &dst).map_err(|e| format!("Не удалось скопировать файл: {e}"))?;
+            Some(push_undo(
+                &undo_handle,
+                &next_undo_id,
+                format!("Копия {rel_from} → {rel_to}"),
+                UndoAction::Write {
+                    abs_path: dst,
+                    prev_bytes,
+                },
+            ))
+        } else {
+            if dst.exists() {
+                return Err("Целевая папка уже существует.".to_string());
+            }
+            copy_dir_recursive(&src, &dst, 0)?;
+            None
+        };
+        Ok(FileOpResult {
+            ok: true,
+            path: rel_from,
+            to: Some(rel_to),
+            snapshot_id,
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока: {e}"))?
+}
+
+#[tauri::command]
+async fn mkdir_workspace(
+    path: String,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<FileOpResult, String> {
+    require_approval(&state, "mkdir_workspace", ActionKind::Edit, approval_token.as_deref())?;
+    let root = get_workspace_root(&state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<FileOpResult, String> {
+        let canonical_root = root
+            .canonicalize()
+            .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
+        let rel = normalize_relative(&path)?;
+        if rel.as_os_str().is_empty() {
+            return Err("Укажи имя создаваемой папки.".to_string());
+        }
+        let target = canonical_root.join(&rel);
+        fs::create_dir_all(&target).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+        let canonical = target
+            .canonicalize()
+            .map_err(|e| format!("Не удалось проверить созданную папку: {e}"))?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err("Папка выходит за пределы рабочей области.".to_string());
+        }
+        Ok(FileOpResult {
+            ok: true,
+            path: rel_display(&canonical_root, &canonical),
+            to: None,
+            snapshot_id: None,
         })
     })
     .await
@@ -1709,6 +2029,346 @@ async fn git_info(
 }
 
 #[cfg(not(target_os = "android"))]
+fn spawn_streaming_reader(
+    mut pipe: impl Read + Send + 'static,
+    tx: mpsc::Sender<Vec<u8>>,
+    app: Option<tauri::AppHandle>,
+    call_id: Option<String>,
+    stream_name: &'static str,
+) {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let mut emitted_bytes = 0usize;
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let remaining = (MAX_CMD_BYTES * 2).saturating_sub(buf.len());
+                    if remaining > 0 {
+                        buf.extend_from_slice(&chunk[..n.min(remaining)]);
+                    }
+                    if emitted_bytes < MAX_CMD_BYTES {
+                        if let (Some(ref app_h), Some(ref cid)) = (&app, &call_id) {
+                            let piece = String::from_utf8_lossy(&chunk[..n]).into_owned();
+                            emitted_bytes += n;
+                            let _ = app_h.emit(
+                                "agent-cmd-output",
+                                serde_json::json!({
+                                    "callId": cid,
+                                    "stream": stream_name,
+                                    "chunk": piece,
+                                }),
+                            );
+                        }
+                    }
+                }
+                Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(buf);
+    });
+}
+
+#[tauri::command]
+fn cancel_running_command(
+    call_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    let cid = call_id.trim();
+    if cid.is_empty() {
+        return Ok(false);
+    }
+    if let Ok(map) = state.active_cmd_cancels.lock() {
+        if let Some(flag) = map.get(cid) {
+            flag.store(true, Ordering::Relaxed);
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+async fn git_branch(
+    action: String,
+    name: Option<String>,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<RunCommandResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (action, name, approval_token, state);
+        return Err("Локальный Git недоступен на Android.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let act = action.trim().to_lowercase();
+        let branch_name = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        if act != "list" {
+            require_approval(&state, "git_branch", ActionKind::Edit, approval_token.as_deref())?;
+        }
+        let args: Vec<String> = match act.as_str() {
+            "list" => vec!["branch".into(), "-a".into(), "--no-color".into()],
+            "create" => {
+                let b = branch_name.ok_or("Укажи имя новой ветки.")?;
+                if b.starts_with('-') || b.contains(char::is_whitespace) {
+                    return Err("Некорректное имя ветки.".to_string());
+                }
+                vec!["checkout".into(), "-b".into(), b]
+            }
+            "checkout" | "switch" => {
+                let b = branch_name.ok_or("Укажи имя ветки для переключения.")?;
+                if b.starts_with('-') || b.contains(char::is_whitespace) {
+                    return Err("Некорректное имя ветки.".to_string());
+                }
+                vec!["checkout".into(), b]
+            }
+            _ => return Err("Допустимые действия git_branch: list, create, checkout".to_string()),
+        };
+        let label = format!("git {}", args.join(" "));
+        let root = get_workspace_root(&state)?;
+        tauri::async_runtime::spawn_blocking(move || -> Result<RunCommandResult, String> {
+            let mut cmd = Command::new("git");
+            sanitize_child_env(&mut cmd);
+            cmd.args(["--no-pager", "--no-optional-locks"])
+                .args(&args)
+                .current_dir(&root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd.output().map_err(|e| format!("Не удалось запустить git: {e}"))?;
+            let mut combined = String::new();
+            let s_out = String::from_utf8_lossy(&out.stdout);
+            let s_err = String::from_utf8_lossy(&out.stderr);
+            if !s_out.trim().is_empty() {
+                combined.push_str(s_out.trim_end());
+            }
+            if !s_err.trim().is_empty() {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n[stderr]\n");
+                }
+                combined.push_str(s_err.trim_end());
+            }
+            let (text, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
+            Ok(RunCommandResult {
+                command: label,
+                exit_code: out.status.code(),
+                timed_out: false,
+                output: text,
+                truncated,
+            })
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока git: {e}"))?
+    }
+}
+
+#[tauri::command]
+async fn git_commit(
+    message: String,
+    paths: Option<Vec<String>>,
+    all: Option<bool>,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<RunCommandResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (message, paths, all, approval_token, state);
+        return Err("Локальный Git недоступен на Android.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        require_approval(&state, "git_commit", ActionKind::Edit, approval_token.as_deref())?;
+        let msg = message.trim().to_string();
+        if msg.is_empty() {
+            return Err("Укажи текст коммита.".to_string());
+        }
+        let root = get_workspace_root(&state)?;
+        let stage_paths = paths.unwrap_or_default();
+        let stage_all = all.unwrap_or(stage_paths.is_empty());
+        tauri::async_runtime::spawn_blocking(move || -> Result<RunCommandResult, String> {
+            let run_git = |git_args: &[&str]| -> Result<std::process::Output, String> {
+                let mut cmd = Command::new("git");
+                sanitize_child_env(&mut cmd);
+                cmd.args(["--no-pager"])
+                    .args(git_args)
+                    .current_dir(&root)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                cmd.output().map_err(|e| format!("Не удалось запустить git: {e}"))
+            };
+
+            if !stage_paths.is_empty() {
+                let mut add_args: Vec<&str> = vec!["add", "--"];
+                for p in &stage_paths {
+                    let clean = p.trim();
+                    if !clean.is_empty() {
+                        add_args.push(clean);
+                    }
+                }
+                let add_out = run_git(&add_args)?;
+                if !add_out.status.success() {
+                    return Err(format!(
+                        "Не удалось добавить файлы в индекс: {}",
+                        String::from_utf8_lossy(&add_out.stderr).trim()
+                    ));
+                }
+            } else if stage_all {
+                let add_out = run_git(&["add", "-A"])?;
+                if !add_out.status.success() {
+                    return Err(format!(
+                        "Не удалось добавить изменения: {}",
+                        String::from_utf8_lossy(&add_out.stderr).trim()
+                    ));
+                }
+            }
+
+            let out = run_git(&["commit", "-m", &msg])?;
+            let mut combined = String::new();
+            let s_out = String::from_utf8_lossy(&out.stdout);
+            let s_err = String::from_utf8_lossy(&out.stderr);
+            if !s_out.trim().is_empty() {
+                combined.push_str(s_out.trim_end());
+            }
+            if !s_err.trim().is_empty() {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n[stderr]\n");
+                }
+                combined.push_str(s_err.trim_end());
+            }
+            let (text, truncated) = truncate_utf8(&combined, MAX_CMD_BYTES);
+            Ok(RunCommandResult {
+                command: format!("git commit -m \"{msg}\""),
+                exit_code: out.status.code(),
+                timed_out: false,
+                output: text,
+                truncated,
+            })
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока git: {e}"))?
+    }
+}
+
+#[tauri::command]
+async fn clipboard_read(
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (approval_token, state);
+        return Err("Чтение системного буфера обмена доступно только на ПК.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        require_approval(&state, "clipboard_read", ActionKind::ExecOrDelete, approval_token.as_deref())?;
+        tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+            let run_try = |bin: &str, args: &[&str]| -> Option<String> {
+                let mut cmd = Command::new(bin);
+                sanitize_child_env(&mut cmd);
+                cmd.args(args).stdin(Stdio::null());
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                let out = cmd.output().ok()?;
+                if out.status.success() {
+                    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+                } else {
+                    None
+                }
+            };
+            #[cfg(target_os = "windows")]
+            let res = run_try("powershell", &["-NoProfile", "-Command", "Get-Clipboard -Raw"]);
+            #[cfg(target_os = "macos")]
+            let res = run_try("pbpaste", &[]);
+            #[cfg(target_os = "linux")]
+            let res = run_try("wl-paste", &["--no-newline"])
+                .or_else(|| run_try("xclip", &["-o", "-selection", "clipboard"]))
+                .or_else(|| run_try("xsel", &["--clipboard", "--output"]));
+
+            let text = res.ok_or_else(|| {
+                "Не удалось прочитать буфер обмена (на Linux требуется wl-paste, xclip или xsel).".to_string()
+            })?;
+            let (clipped, _) = truncate_utf8(&text, MAX_READ_BYTES);
+            Ok(clipped)
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока буфера: {e}"))?
+    }
+}
+
+#[tauri::command]
+async fn clipboard_write(
+    text: String,
+    approval_token: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (text, approval_token, state);
+        return Err("Запись в системный буфер обмена доступна только на ПК.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        require_approval(&state, "clipboard_write", ActionKind::Edit, approval_token.as_deref())?;
+        tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
+            use std::io::Write;
+            let run_pipe = |bin: &str, args: &[&str]| -> bool {
+                let mut cmd = Command::new(bin);
+                sanitize_child_env(&mut cmd);
+                cmd.args(args)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x08000000);
+                }
+                let Ok(mut child) = cmd.spawn() else {
+                    return false;
+                };
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                child.wait().map(|s| s.success()).unwrap_or(false)
+            };
+            #[cfg(target_os = "windows")]
+            let ok = run_pipe("clip", &[]);
+            #[cfg(target_os = "macos")]
+            let ok = run_pipe("pbcopy", &[]);
+            #[cfg(target_os = "linux")]
+            let ok = run_pipe("wl-copy", &[])
+                || run_pipe("xclip", &["-i", "-selection", "clipboard"])
+                || run_pipe("xsel", &["--clipboard", "--input"]);
+
+            if ok {
+                Ok(true)
+            } else {
+                Err("Не удалось записать в буфер обмена (на Linux требуется wl-copy, xclip или xsel).".to_string())
+            }
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока буфера: {e}"))?
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn spawn_capped_reader(mut pipe: impl Read + Send + 'static, tx: mpsc::Sender<Vec<u8>>) {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -1804,12 +2464,14 @@ fn spawn_shell_command(root: &Path, cmd_str: &str) -> Result<std::process::Child
 async fn run_command(
     command: String,
     timeout_secs: Option<u64>,
+    call_id: Option<String>,
     approval_token: Option<String>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunCommandResult, String> {
     #[cfg(target_os = "android")]
     {
-        let _ = (command, timeout_secs, approval_token, state);
+        let _ = (command, timeout_secs, call_id, approval_token, app, state);
         return Err("Терминал недоступен на Android.".to_string());
     }
     #[cfg(not(target_os = "android"))]
@@ -1824,33 +2486,47 @@ async fn run_command(
         .clamp(5, MAX_CMD_TIMEOUT_SECS);
     let cmd_timeout = Duration::from_secs(effective_timeout_secs);
     let root = get_workspace_root(&state)?;
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let cancels_map = state.active_cmd_cancels.clone();
+    let cid_clean = call_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(ref cid) = cid_clean {
+        if let Ok(mut map) = cancels_map.lock() {
+            map.insert(cid.clone(), cancel_flag.clone());
+        }
+    }
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let mut child = spawn_shell_command(&root, &cmd_str)?;
 
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
         let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
         match child.stdout.take() {
-            Some(pipe) => spawn_capped_reader(pipe, out_tx),
+            Some(pipe) => spawn_streaming_reader(pipe, out_tx, Some(app.clone()), cid_clean.clone(), "stdout"),
             None => drop(out_tx),
         }
         match child.stderr.take() {
-            Some(pipe) => spawn_capped_reader(pipe, err_tx),
+            Some(pipe) => spawn_streaming_reader(pipe, err_tx, Some(app.clone()), cid_clean.clone(), "stderr"),
             None => drop(err_tx),
         }
 
         let start = Instant::now();
         let mut timed_out = false;
+        let mut cancelled = false;
         let exit_code = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status.code(),
                 Ok(None) => {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        kill_process_tree(&mut child);
+                        break None;
+                    }
                     if start.elapsed() >= cmd_timeout {
                         timed_out = true;
                         kill_process_tree(&mut child);
                         break None;
                     }
-                    std::thread::sleep(Duration::from_millis(60));
+                    std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => {
                     kill_process_tree(&mut child);
@@ -1858,6 +2534,12 @@ async fn run_command(
                 }
             }
         };
+
+        if let Some(ref cid) = cid_clean {
+            if let Ok(mut map) = cancels_map.lock() {
+                map.remove(cid);
+            }
+        }
 
         // Never block forever on pipe readers: descendants may keep descriptors open.
         let drain_timeout = Duration::from_secs(2);
@@ -1876,7 +2558,12 @@ async fn run_command(
             }
             combined.push_str(err_str.trim_end());
         }
-        if timed_out {
+        if cancelled {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.push_str("[Остановлено пользователем]");
+        } else if timed_out {
             if !combined.is_empty() {
                 combined.push('\n');
             }
@@ -1895,7 +2582,8 @@ async fn run_command(
         })
     })
     .await
-    .map_err(|e| format!("Ошибка потока команды: {e}"))?
+    .map_err(|e| format!("Ошибка потока команды: {e}"))?;
+    result
     }
 }
 
@@ -2057,17 +2745,27 @@ async fn run_script(
     code: Option<String>,
     args: Option<Vec<String>>,
     timeout_secs: Option<u64>,
+    call_id: Option<String>,
     approval_token: Option<String>,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<RunScriptResult, String> {
     #[cfg(target_os = "android")]
     {
-        let _ = (runtime, filename, code, args, timeout_secs, approval_token, state);
+        let _ = (runtime, filename, code, args, timeout_secs, call_id, approval_token, app, state);
         return Err("Запуск скриптов недоступен на Android.".to_string());
     }
     #[cfg(not(target_os = "android"))]
     {
     require_approval(&state, "run_script", ActionKind::ExecOrDelete, approval_token.as_deref())?;
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let cancels_map = state.active_cmd_cancels.clone();
+    let cid_clean = call_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(ref cid) = cid_clean {
+        if let Ok(mut map) = cancels_map.lock() {
+            map.insert(cid.clone(), cancel_flag.clone());
+        }
+    }
     let rt = runtime.trim().to_lowercase();
     let default_ext = match rt.as_str() {
         "python" => "py",
@@ -2157,26 +2855,32 @@ async fn run_script(
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
         let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
         match child.stdout.take() {
-            Some(pipe) => spawn_capped_reader(pipe, out_tx),
+            Some(pipe) => spawn_streaming_reader(pipe, out_tx, Some(app.clone()), cid_clean.clone(), "stdout"),
             None => drop(out_tx),
         }
         match child.stderr.take() {
-            Some(pipe) => spawn_capped_reader(pipe, err_tx),
+            Some(pipe) => spawn_streaming_reader(pipe, err_tx, Some(app.clone()), cid_clean.clone(), "stderr"),
             None => drop(err_tx),
         }
 
         let start = Instant::now();
         let mut timed_out = false;
+        let mut cancelled = false;
         let exit_code = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status.code(),
                 Ok(None) => {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        kill_process_tree(&mut child);
+                        break None;
+                    }
                     if start.elapsed() >= cmd_timeout {
                         timed_out = true;
                         kill_process_tree(&mut child);
                         break None;
                     }
-                    std::thread::sleep(Duration::from_millis(60));
+                    std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => {
                     kill_process_tree(&mut child);
@@ -2184,6 +2888,12 @@ async fn run_script(
                 }
             }
         };
+
+        if let Some(ref cid) = cid_clean {
+            if let Ok(mut map) = cancels_map.lock() {
+                map.remove(cid);
+            }
+        }
 
         let drain_timeout = Duration::from_secs(2);
         let stdout_bytes = out_rx.recv_timeout(drain_timeout).unwrap_or_default();
@@ -2201,7 +2911,12 @@ async fn run_script(
             }
             combined.push_str(err_str.trim_end());
         }
-        if timed_out {
+        if cancelled {
+            if !combined.is_empty() {
+                combined.push('\n');
+            }
+            combined.push_str("[Остановлено пользователем]");
+        } else if timed_out {
             if !combined.is_empty() {
                 combined.push('\n');
             }
@@ -2459,7 +3174,7 @@ const MAX_PDF_BASE64_BYTES: usize = 12 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRY_BYTES: usize = 32_000;
 const MAX_FETCH_CHARS: usize = 16_000;
 
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let trimmed = input.trim();
     let payload = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
         match trimmed.find(',') {
@@ -3216,6 +3931,8 @@ struct AgentCapabilities {
     terminal: bool,
     scripts: bool,
     git: bool,
+    clipboard: bool,
+    custom_chrome: bool,
     mcp_stdio: bool,
     mcp_http: bool,
     folder_picker: bool,
@@ -3237,6 +3954,8 @@ fn get_agent_capabilities(app: tauri::AppHandle) -> AgentCapabilities {
         terminal: !is_android,
         scripts: !is_android,
         git: !is_android,
+        clipboard: !is_android,
+        custom_chrome: !is_android,
         mcp_stdio: !is_android,
         mcp_http: true,
         folder_picker: !is_android,
@@ -3252,9 +3971,32 @@ pub fn run() {
         .manage(http_proxy::HttpProxyState::default())
         .manage(mcp::McpState::default())
         .manage(github::GitHubState::default())
+        .setup(|app| {
+            window_chrome::restore_window_on_setup(app);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            #[cfg(not(target_os = "android"))]
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let app = window.app_handle();
+                if let Some(wv) = app.get_webview_window(window.label()) {
+                    window_chrome::save_window_geometry(app, &wv);
+                }
+            }
+            #[cfg(target_os = "android")]
+            let _ = (window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             http_proxy::http_proxy_stream,
             http_proxy::http_proxy_abort,
+            window_chrome::window_get_chrome_state,
+            window_chrome::window_minimize,
+            window_chrome::window_toggle_maximize,
+            window_chrome::window_close,
+            window_chrome::window_start_dragging,
+            window_chrome::window_set_always_on_top,
+            window_chrome::window_set_system_decorations,
+            window_chrome::window_notify,
             get_agent_capabilities,
             get_system_theme,
             get_quick_workspaces,
@@ -3277,12 +4019,20 @@ pub fn run() {
             edit_file,
             multi_edit,
             search_text,
+            replace_in_files,
             find_files,
             move_file,
+            copy_file,
+            mkdir_workspace,
             delete_file,
             undo_snapshot,
             read_project_rules,
             git_info,
+            git_branch,
+            git_commit,
+            clipboard_read,
+            clipboard_write,
+            cancel_running_command,
             run_command,
             run_script,
             open_in_os,
@@ -3307,12 +4057,27 @@ pub fn run() {
             github::github_list_branches,
             github::github_list_dir,
             github::github_read_file,
+            github::github_edit_file,
+            github::github_delete_file,
             github::github_search_code,
             github::github_list_releases,
             github::github_find_files,
             github::github_write_file,
             github::github_create_branch,
             github::github_create_pr,
+            github::github_list_issues,
+            github::github_get_issue,
+            github::github_create_issue,
+            github::github_comment_issue,
+            github::github_list_prs,
+            github::github_get_pr,
+            github::github_merge_pr,
+            github::github_list_workflow_runs,
+            github::github_rerun_workflow,
+            github::github_list_commits,
+            github::github_compare_branches,
+            github::detect_workspace_github_repo,
+            github::github_clone_repo,
             github::check_app_update,
         ])
         .run(tauri::generate_context!())

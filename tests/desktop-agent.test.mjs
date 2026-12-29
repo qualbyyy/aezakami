@@ -85,3 +85,51 @@ test('normalized MCP names do not overwrite each other or expose disabled transp
   assert.ok((await agent.run('mcp_call_tool', { server: 'local', tool: 'hidden' })).error);
   assert.equal(agent.calls.length, 0);
 });
+
+test('new agent & GitHub tools are gated cleanly by plan mode and Android capabilities', async () => {
+  const full = client({
+    ws: folder,
+    github: repo,
+    mode: 'act',
+    responses: {
+      search_text: { query: 'foo', matches: [], truncated: false },
+      github_list_workflow_runs: { repo: repo.activeRepo, runs: [{ id: 77, conclusion: 'failure' }] },
+      github_list_prs: { repo: repo.activeRepo, state: 'open', prs: [] },
+      github_list_issues: { repo: repo.activeRepo, state: 'open', issues: [] },
+    },
+  });
+  for (const name of [
+    'replace_in_files', 'copy_file', 'mkdir_workspace', 'git_branch', 'git_commit',
+    'clipboard_read', 'clipboard_write', 'web_search', 'ask_user',
+    'github_edit_file', 'github_delete_file', 'github_list_issues', 'github_get_issue',
+    'github_create_issue', 'github_comment_issue', 'github_list_prs', 'github_get_pr',
+    'github_merge_pr', 'github_list_workflow_runs', 'github_rerun_workflow',
+    'github_list_commits', 'github_compare_branches',
+  ]) {
+    assert.ok(full.tools.includes(name), `expected tool ${name}`);
+  }
+  await full.run('search_text', { query: 'foo', file_pattern: '*.rs', case_sensitive: true, context_lines: 2 });
+  assert.deepEqual(full.calls[0], {
+    name: 'search_text',
+    args: { query: 'foo', path: null, filePattern: '*.rs', caseSensitive: true, contextLines: 2, maxResults: null },
+  });
+  const runs = await full.run('github_list_workflow_runs', { limit: 5 });
+  assert.equal(runs.runs[0].id, 77);
+
+  const plan = client({ ws: folder, github: repo, mode: 'plan' });
+  for (const ro of ['web_search', 'ask_user', 'github_list_issues', 'github_list_prs', 'github_list_workflow_runs', 'github_list_commits', 'github_compare_branches']) {
+    assert.ok(plan.tools.includes(ro), `plan mode should allow ${ro}`);
+  }
+  for (const rw of ['replace_in_files', 'copy_file', 'mkdir_workspace', 'git_branch', 'git_commit', 'clipboard_read', 'clipboard_write', 'github_edit_file', 'github_delete_file', 'github_merge_pr', 'github_rerun_workflow']) {
+    assert.ok(!plan.tools.includes(rw), `plan mode must exclude ${rw}`);
+    assert.ok((await plan.run(rw)).error);
+  }
+  assert.equal(plan.calls.length, 0);
+
+  const android = client({ ws: folder, caps: { platform: 'android', terminal: false, scripts: false, git: false, clipboard: false, mcpStdio: false } });
+  for (const blocked of ['clipboard_read', 'clipboard_write', 'git_branch', 'git_commit']) {
+    assert.ok(!android.tools.includes(blocked), `android must exclude ${blocked}`);
+    assert.ok((await android.run(blocked)).error);
+  }
+  assert.equal(android.calls.length, 0);
+});

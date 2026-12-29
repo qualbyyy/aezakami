@@ -2784,11 +2784,742 @@ button.agent-busy::after {
 @media (prefers-reduced-motion: reduce) {
   .desktop-trust-popover:not([hidden]),
   .desktop-skills-popover:not([hidden]),
+  .desktop-folder-popover:not([hidden]),
   .aez-activity *,
   button.agent-busy::after,
   .desktop-empty-folder-btn,
-  .agent-update-btn {
+  .agent-update-btn,
+  .desktop-cmdk-card,
+  .desktop-gh-hub-card {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ============================================================
+   Custom Desktop Window Frame (Frameless M3 Expressive Chrome)
+   ============================================================ */
+body.has-custom-titlebar:not(.is-window-maximized)::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9985;
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 58%, transparent);
+}
+
+body.has-custom-titlebar .top-bar,
+body.has-custom-titlebar .sidebar-brand-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.has-custom-titlebar .top-bar {
+  padding-right: 10px;
+}
+
+.desktop-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--shape-pill, 999px);
+  background: var(--md-surface-container-high);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+
+body.is-android-app .desktop-window-controls,
+body:not(.has-custom-titlebar) .desktop-window-controls {
+  display: none !important;
+}
+
+.desktop-win-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--shape-pill, 999px);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 140ms var(--ease-standard),
+    color 140ms var(--ease-standard),
+    transform 160ms var(--spring-spatial, ease);
+}
+
+.desktop-win-btn > svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+
+.desktop-win-btn:hover {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.desktop-win-btn:active {
+  transform: scale(0.93);
+}
+
+.desktop-win-btn:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 1px;
+}
+
+.desktop-win-btn.is-pin-active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.desktop-win-btn.is-close:hover {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+/* Invisible frameless resize borders (hidden when maximized or on Android) */
+.desktop-resize-handles {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+}
+
+body.is-android-app .desktop-resize-handles,
+body.is-window-maximized .desktop-resize-handles,
+body:not(.has-custom-titlebar) .desktop-resize-handles {
+  display: none !important;
+}
+
+.desktop-resize-edge {
+  position: fixed;
+  pointer-events: auto;
+  user-select: none;
+  background: transparent;
+}
+
+.desktop-resize-edge[data-dir="n"]  { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.desktop-resize-edge[data-dir="s"]  { bottom: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.desktop-resize-edge[data-dir="w"]  { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.desktop-resize-edge[data-dir="e"]  { right: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.desktop-resize-edge[data-dir="nw"] { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.desktop-resize-edge[data-dir="ne"] { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.desktop-resize-edge[data-dir="sw"] { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.desktop-resize-edge[data-dir="se"] { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+
+/* ============================================================
+   Live Command Output, Ask-User Dock & Continue Bar
+   ============================================================ */
+.agent-live-cmd-log {
+  margin: 6px 0 2px;
+  padding: 8px 10px;
+  border-radius: var(--shape-md);
+  background: var(--md-surface-container-lowest);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.42;
+  color: var(--md-on-surface-variant);
+  max-height: 140px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-confirm-allow-session {
+  border: 1px solid color-mix(in srgb, var(--md-primary) 45%, var(--md-outline-variant));
+  background: color-mix(in srgb, var(--md-primary-container) 55%, transparent);
+  color: var(--md-on-primary-container);
+  border-radius: var(--shape-pill, 999px);
+  min-height: 34px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms var(--ease-standard), transform 140ms var(--ease-standard);
+}
+
+.agent-confirm-allow-session:hover {
+  background: var(--md-primary-container);
+}
+
+.agent-confirm-allow-session:active {
+  transform: scale(0.97);
+}
+
+.agent-ask-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-ask-option-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 13px;
+  border-radius: var(--shape-pill, 999px);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms var(--ease-standard), border-color 140ms var(--ease-standard), transform 140ms var(--ease-standard);
+}
+
+.agent-ask-option-btn:hover {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-color: transparent;
+}
+
+.agent-ask-option-btn:active {
+  transform: scale(0.97);
+}
+
+.agent-ask-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-ask-custom-row .text-input {
+  flex: 1 1 auto;
+  height: 34px;
+  font-size: 12.5px;
+  padding: 0 12px;
+  border-radius: var(--shape-pill, 999px);
+}
+
+.agent-continue-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+}
+
+.agent-continue-label {
+  font-size: 12.5px;
+  color: var(--md-on-surface-variant);
+}
+
+/* Enhanced Diff Stat Badges in Checkpoint Card */
+.agent-diff-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.agent-checkpoint-file-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--shape-pill, 999px);
+  background: var(--md-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.agent-checkpoint-file-wrap .agent-checkpoint-file-chip {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 4px 10px;
+}
+
+.agent-checkpoint-file-mini {
+  border: none;
+  border-left: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  height: 26px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.agent-checkpoint-file-mini:hover {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.agent-checkpoint-file-mini:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ============================================================
+   Recent Folders Popover (Quick Project Switcher)
+   ============================================================ */
+.desktop-folder-popover {
+  position: fixed;
+  width: min(320px, calc(100vw - 20px));
+  max-height: min(68dvh, 420px);
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  box-shadow: var(--md-elev-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 85;
+}
+
+.desktop-folder-popover[hidden] {
+  display: none !important;
+}
+
+.desktop-folder-popover:not([hidden]) {
+  transform-origin: bottom left;
+  animation: popoverIn 240ms var(--spring-spatial, ease);
+}
+
+.desktop-folder-pop-sec-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+  padding: 4px 8px 0;
+}
+
+.desktop-folder-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.desktop-folder-pop-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  border-radius: var(--shape-md);
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  text-align: left;
+  padding: 7px 9px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms var(--ease-standard);
+}
+
+.desktop-folder-pop-btn:hover {
+  background: var(--md-surface-container-highest);
+}
+
+.desktop-folder-pop-btn.active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.desktop-folder-pop-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.desktop-folder-pop-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-folder-pop-path {
+  font-size: 11px;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-folder-pop-icon-btn {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.desktop-folder-pop-icon-btn:hover {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+}
+
+.desktop-folder-pop-icon-btn.is-pinned {
+  color: var(--md-primary);
+}
+
+.desktop-folder-pop-divider {
+  height: 1px;
+  background: color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
+  margin: 2px 4px;
+}
+
+/* ============================================================
+   GitHub Hub Modal (Desktop & Android Quick Management)
+   ============================================================ */
+.desktop-gh-hub-card {
+  width: min(740px, 100%);
+  max-height: min(86dvh, 720px);
+  border-radius: var(--shape-xl);
+  background: var(--md-surface-container);
+  color: var(--md-on-surface);
+  box-shadow: var(--md-elev-3);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  animation: agentDockIn 180ms var(--ease-standard);
+}
+
+.desktop-gh-hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.desktop-gh-hub-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.desktop-gh-hub-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-gh-hub-user {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: var(--shape-pill, 999px);
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
+
+.desktop-gh-hub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.desktop-gh-hub-controls .text-input {
+  height: 36px;
+  font-size: 13px;
+  border-radius: var(--shape-pill, 999px);
+  padding: 0 14px;
+}
+
+.desktop-gh-hub-body {
+  flex: 1 1 auto;
+  min-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.desktop-gh-hub-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container-low);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+}
+
+.desktop-gh-hub-item-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.desktop-gh-hub-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+  word-break: break-word;
+}
+
+.desktop-gh-hub-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--md-on-surface-variant);
+}
+
+.desktop-gh-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--shape-pill, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
+
+.desktop-gh-status-pill.is-ok {
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #059669;
+}
+
+.desktop-gh-status-pill.is-err {
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+}
+
+.desktop-gh-status-pill.is-warn {
+  background: var(--md-warning-container);
+  color: var(--md-on-warning-container);
+}
+
+:root[data-theme="dark"] .desktop-gh-status-pill.is-ok {
+  color: #34d399;
+}
+
+.desktop-gh-hub-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.desktop-gh-detect-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--shape-md);
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* ============================================================
+   Command Palette (Ctrl+K)
+   ============================================================ */
+.desktop-cmdk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10080;
+  background: rgba(12, 13, 16, 0.52);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+}
+
+.desktop-cmdk-card {
+  width: min(560px, 100%);
+  max-height: min(72vh, 520px);
+  border-radius: var(--shape-xl);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  box-shadow: var(--md-elev-3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: agentDockIn 140ms var(--ease-standard);
+}
+
+.desktop-cmdk-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
+}
+
+.desktop-cmdk-input {
+  flex: 1 1 auto;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 15px;
+}
+
+.desktop-cmdk-kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
+}
+
+.desktop-cmdk-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-cmdk-group {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+  padding: 8px 10px 3px;
+}
+
+.desktop-cmdk-item {
+  width: 100%;
+  border: none;
+  border-radius: var(--shape-md);
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  padding: 9px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.desktop-cmdk-item:hover,
+.desktop-cmdk-item.is-selected {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+.desktop-cmdk-item-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.desktop-cmdk-item-sub {
+  font-size: 11.5px;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
+
+/* ============================================================
+   Drag & Drop Overlay
+   ============================================================ */
+.desktop-drop-overlay {
+  position: fixed;
+  inset: 10px;
+  z-index: 10070;
+  border-radius: var(--shape-xl);
+  border: 2px dashed var(--md-primary);
+  background: color-mix(in srgb, var(--md-surface) 84%, transparent);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  color: var(--md-on-surface);
+}
+
+.desktop-drop-overlay[hidden] {
+  display: none !important;
+}
+
+.desktop-drop-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.desktop-drop-sub {
+  font-size: 13px;
+  color: var(--md-on-surface-variant);
+}
+
+@media (max-width: 640px) {
+  .desktop-gh-hub-card {
+    padding: 14px;
+    max-height: 90dvh;
+  }
+  .desktop-gh-hub-item {
+    flex-direction: column;
+  }
+  .desktop-gh-hub-item-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

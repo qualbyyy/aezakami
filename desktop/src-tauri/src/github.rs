@@ -323,6 +323,9 @@ async fn gh_send_json(
     if status >= 400 {
         return Err(map_github_error(status, &text));
     }
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
     serde_json::from_str(&text).map_err(|e| format!("Некорректный JSON от GitHub: {e}"))
 }
 
@@ -1285,6 +1288,893 @@ pub async fn github_create_pr(
             .unwrap_or("open")
             .to_string(),
     })
+}
+
+#[tauri::command]
+pub async fn github_edit_file(
+    path: String,
+    target: String,
+    replacement: String,
+    message: String,
+    replace_all: Option<bool>,
+    branch: Option<String>,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_edit_file",
+        crate::ActionKind::Edit,
+        approval_token.as_deref(),
+    )?;
+    if target.is_empty() {
+        return Err("Укажи непустой фрагмент target для замены.".to_string());
+    }
+    let commit_msg = message.trim();
+    if commit_msg.is_empty() {
+        return Err("Укажи текст коммита.".to_string());
+    }
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, branch_opt) = resolve_repo_and_branch(&auth, repo, branch)?;
+    let clean_path = path.trim().trim_start_matches('/').to_string();
+    if clean_path.is_empty() {
+        return Err("Укажи путь к файлу.".to_string());
+    }
+    let client = build_client()?;
+    let active_branch = match branch_opt {
+        Some(b) => b,
+        None => fetch_default_branch(&client, &auth.token, &full_repo).await?,
+    };
+    let enc_path = encode_repo_path(&clean_path);
+    let url = format!(
+        "{GITHUB_API_BASE}/repos/{full_repo}/contents/{enc_path}?ref={}",
+        encode_uri_segment(&active_branch)
+    );
+    let file_val = gh_get_json(&client, &auth.token, &url).await?;
+    let sha = file_val
+        .get("sha")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Путь не указывает на файл GitHub.".to_string())?
+        .to_string();
+    let encoded = file_val
+        .get("content")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Файл слишком большой или не содержит текстового содержимого.".to_string())?;
+    let raw_bytes = crate::decode_base64(encoded)?;
+    let before = String::from_utf8(raw_bytes)
+        .map_err(|_| "Файл не является текстом UTF-8 и не может быть отредактирован точечно.".to_string())?;
+
+    let eol = crate::detect_dominant_eol(&before);
+    let norm_before = before.replace("\r\n", "\n");
+    let norm_target = target.replace("\r\n", "\n");
+    let norm_repl = replacement.replace("\r\n", "\n");
+
+    let count = norm_before.matches(&norm_target).count();
+    if count == 0 {
+        return Err("Указанный фрагмент target не найден в файле GitHub. Сначала прочитай актуальную версию файла.".to_string());
+    }
+    let do_all = replace_all.unwrap_or(false);
+    let (norm_after, replacements) = if do_all {
+        (norm_before.replace(&norm_target, &norm_repl), count)
+    } else {
+        (norm_before.replacen(&norm_target, &norm_repl, 1), 1)
+    };
+    let after = crate::convert_eol(&norm_after, eol);
+    let diff = crate::build_compact_diff(&clean_path, &norm_before, &norm_after);
+
+    let put_url = format!("{GITHUB_API_BASE}/repos/{full_repo}/contents/{enc_path}");
+    let payload = json!({
+        "message": commit_msg,
+        "content": base64_encode(after.as_bytes()),
+        "sha": sha,
+        "branch": active_branch,
+    });
+    let val = gh_send_json(&client, &auth.token, reqwest::Method::PUT, &put_url, &payload).await?;
+    Ok(json!({
+        "repo": full_repo,
+        "branch": active_branch,
+        "path": clean_path,
+        "replacements": replacements,
+        "diff": diff,
+        "commitSha": val.get("commit").and_then(|c| c.get("sha")).and_then(|v| v.as_str()),
+        "htmlUrl": val.get("content").and_then(|c| c.get("html_url")).and_then(|v| v.as_str()),
+    }))
+}
+
+#[tauri::command]
+pub async fn github_delete_file(
+    path: String,
+    message: String,
+    branch: Option<String>,
+    sha: Option<String>,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_delete_file",
+        crate::ActionKind::ExecOrDelete,
+        approval_token.as_deref(),
+    )?;
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, branch_opt) = resolve_repo_and_branch(&auth, repo, branch)?;
+    let clean_path = path.trim().trim_start_matches('/').to_string();
+    let commit_msg = message.trim();
+    if clean_path.is_empty() || commit_msg.is_empty() {
+        return Err("Укажи путь к файлу и текст коммита.".to_string());
+    }
+    let client = build_client()?;
+    let active_branch = match branch_opt {
+        Some(b) => b,
+        None => fetch_default_branch(&client, &auth.token, &full_repo).await?,
+    };
+    let enc_path = encode_repo_path(&clean_path);
+    let target_sha = match sha.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(s) => s,
+        None => {
+            let check_url = format!(
+                "{GITHUB_API_BASE}/repos/{full_repo}/contents/{enc_path}?ref={}",
+                encode_uri_segment(&active_branch)
+            );
+            let v = gh_get_json(&client, &auth.token, &check_url).await?;
+            v["sha"]
+                .as_str()
+                .ok_or("Путь не указывает на файл GitHub.")?
+                .to_owned()
+        }
+    };
+    let url = format!("{GITHUB_API_BASE}/repos/{full_repo}/contents/{enc_path}");
+    let val = gh_send_json(
+        &client,
+        &auth.token,
+        reqwest::Method::DELETE,
+        &url,
+        &json!({
+            "message": commit_msg,
+            "sha": target_sha,
+            "branch": active_branch,
+        }),
+    )
+    .await?;
+    Ok(json!({
+        "ok": true,
+        "repo": full_repo,
+        "branch": active_branch,
+        "path": clean_path,
+        "commitSha": val.get("commit").and_then(|c| c.get("sha")).and_then(|v| v.as_str()),
+    }))
+}
+
+#[tauri::command]
+pub async fn github_list_issues(
+    state_filter: Option<String>,
+    limit: Option<usize>,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let st = match state_filter.as_deref().map(str::trim) {
+        Some("closed") => "closed",
+        Some("all") => "all",
+        _ => "open",
+    };
+    let lim = limit.unwrap_or(20).clamp(1, 50);
+    let client = build_client()?;
+    let url = format!(
+        "{GITHUB_API_BASE}/repos/{full_repo}/issues?state={st}&per_page={}",
+        (lim + 10).min(60)
+    );
+    let val = gh_get_json(&client, &auth.token, &url).await?;
+    let mut items = Vec::new();
+    if let Some(arr) = val.as_array() {
+        for item in arr {
+            if item.get("pull_request").is_some() {
+                continue;
+            }
+            let labels: Vec<String> = item
+                .get("labels")
+                .and_then(|v| v.as_array())
+                .map(|ls| {
+                    ls.iter()
+                        .filter_map(|l| l.get("name").and_then(|n| n.as_str()).map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            items.push(json!({
+                "number": item["number"],
+                "title": item["title"],
+                "state": item["state"],
+                "author": item.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or(""),
+                "comments": item.get("comments").and_then(|v| v.as_u64()).unwrap_or(0),
+                "labels": labels,
+                "updatedAt": item["updated_at"],
+                "htmlUrl": item["html_url"],
+            }));
+            if items.len() >= lim {
+                break;
+            }
+        }
+    }
+    Ok(json!({ "repo": full_repo, "state": st, "issues": items }))
+}
+
+#[tauri::command]
+pub async fn github_get_issue(
+    number: u64,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let issue_url = format!("{GITHUB_API_BASE}/repos/{full_repo}/issues/{number}");
+    let comments_url = format!("{GITHUB_API_BASE}/repos/{full_repo}/issues/{number}/comments?per_page=20");
+    let issue = gh_get_json(&client, &auth.token, &issue_url).await?;
+    let comments_val = gh_get_json(&client, &auth.token, &comments_url).await.unwrap_or_else(|_| json!([]));
+    let comments: Vec<Value> = comments_val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|c| {
+                    let body = c.get("body").and_then(|v| v.as_str()).unwrap_or("");
+                    let (clipped, _) = crate::truncate_utf8(body, 2000);
+                    json!({
+                        "author": c.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "createdAt": c["created_at"],
+                        "body": clipped,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = issue.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let (clipped_body, _) = crate::truncate_utf8(body, 8000);
+    Ok(json!({
+        "repo": full_repo,
+        "number": issue["number"],
+        "title": issue["title"],
+        "state": issue["state"],
+        "author": issue.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or(""),
+        "body": clipped_body,
+        "htmlUrl": issue["html_url"],
+        "comments": comments,
+    }))
+}
+
+#[tauri::command]
+pub async fn github_create_issue(
+    title: String,
+    body: Option<String>,
+    labels: Option<Vec<String>>,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_create_issue",
+        crate::ActionKind::Edit,
+        approval_token.as_deref(),
+    )?;
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return Err("Укажи заголовок задачи.".to_string());
+    }
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let mut payload = json!({
+        "title": clean_title,
+        "body": body.unwrap_or_default(),
+    });
+    if let Some(ls) = labels.filter(|v| !v.is_empty()) {
+        payload["labels"] = json!(ls);
+    }
+    let val = gh_send_json(
+        &client,
+        &auth.token,
+        reqwest::Method::POST,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/issues"),
+        &payload,
+    )
+    .await?;
+    Ok(json!({
+        "repo": full_repo,
+        "number": val["number"],
+        "title": val["title"],
+        "state": val["state"],
+        "htmlUrl": val["html_url"],
+    }))
+}
+
+#[tauri::command]
+pub async fn github_comment_issue(
+    number: u64,
+    body: String,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_comment_issue",
+        crate::ActionKind::Edit,
+        approval_token.as_deref(),
+    )?;
+    let clean_body = body.trim();
+    if clean_body.is_empty() {
+        return Err("Комментарий не может быть пустым.".to_string());
+    }
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let val = gh_send_json(
+        &client,
+        &auth.token,
+        reqwest::Method::POST,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/issues/{number}/comments"),
+        &json!({ "body": clean_body }),
+    )
+    .await?;
+    Ok(json!({
+        "repo": full_repo,
+        "number": number,
+        "id": val["id"],
+        "htmlUrl": val["html_url"],
+    }))
+}
+
+#[tauri::command]
+pub async fn github_list_prs(
+    state_filter: Option<String>,
+    limit: Option<usize>,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let st = match state_filter.as_deref().map(str::trim) {
+        Some("closed") => "closed",
+        Some("all") => "all",
+        _ => "open",
+    };
+    let lim = limit.unwrap_or(15).clamp(1, 40);
+    let client = build_client()?;
+    let url = format!("{GITHUB_API_BASE}/repos/{full_repo}/pulls?state={st}&per_page={lim}");
+    let val = gh_get_json(&client, &auth.token, &url).await?;
+    let prs: Vec<Value> = val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|p| {
+                    json!({
+                        "number": p["number"],
+                        "title": p["title"],
+                        "state": p["state"],
+                        "draft": p.get("draft").and_then(|v| v.as_bool()).unwrap_or(false),
+                        "author": p.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "head": p.get("head").and_then(|h| h.get("ref")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "base": p.get("base").and_then(|b| b.get("ref")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "updatedAt": p["updated_at"],
+                        "htmlUrl": p["html_url"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "repo": full_repo, "state": st, "prs": prs }))
+}
+
+#[tauri::command]
+pub async fn github_get_pr(
+    number: u64,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let pr = gh_get_json(
+        &client,
+        &auth.token,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/pulls/{number}"),
+    )
+    .await?;
+    let files_val = gh_get_json(
+        &client,
+        &auth.token,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/pulls/{number}/files?per_page=30"),
+    )
+    .await
+    .unwrap_or_else(|_| json!([]));
+    let files: Vec<Value> = files_val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|f| {
+                    let patch = f.get("patch").and_then(|v| v.as_str()).unwrap_or("");
+                    let (clipped_patch, _) = crate::truncate_utf8(patch, 1500);
+                    json!({
+                        "filename": f["filename"],
+                        "status": f["status"],
+                        "additions": f["additions"],
+                        "deletions": f["deletions"],
+                        "patch": clipped_patch,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = pr.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let (clipped_body, _) = crate::truncate_utf8(body, 6000);
+    Ok(json!({
+        "repo": full_repo,
+        "number": pr["number"],
+        "title": pr["title"],
+        "state": pr["state"],
+        "draft": pr.get("draft").and_then(|v| v.as_bool()).unwrap_or(false),
+        "merged": pr.get("merged").and_then(|v| v.as_bool()).unwrap_or(false),
+        "mergeable": pr["mergeable"],
+        "author": pr.get("user").and_then(|u| u.get("login")).and_then(|v| v.as_str()).unwrap_or(""),
+        "head": pr.get("head").and_then(|h| h.get("ref")).and_then(|v| v.as_str()).unwrap_or(""),
+        "base": pr.get("base").and_then(|b| b.get("ref")).and_then(|v| v.as_str()).unwrap_or(""),
+        "additions": pr["additions"],
+        "deletions": pr["deletions"],
+        "changedFiles": pr["changed_files"],
+        "body": clipped_body,
+        "htmlUrl": pr["html_url"],
+        "files": files,
+    }))
+}
+
+#[tauri::command]
+pub async fn github_merge_pr(
+    number: u64,
+    merge_method: Option<String>,
+    commit_title: Option<String>,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_merge_pr",
+        crate::ActionKind::ExecOrDelete,
+        approval_token.as_deref(),
+    )?;
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let method = match merge_method.as_deref().map(str::trim) {
+        Some("squash") => "squash",
+        Some("rebase") => "rebase",
+        _ => "merge",
+    };
+    let mut payload = json!({ "merge_method": method });
+    if let Some(t) = commit_title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        payload["commit_title"] = json!(t);
+    }
+    let client = build_client()?;
+    let val = gh_send_json(
+        &client,
+        &auth.token,
+        reqwest::Method::PUT,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/pulls/{number}/merge"),
+        &payload,
+    )
+    .await?;
+    Ok(json!({
+        "repo": full_repo,
+        "number": number,
+        "merged": val.get("merged").and_then(|v| v.as_bool()).unwrap_or(true),
+        "sha": val["sha"],
+        "message": val["message"],
+    }))
+}
+
+#[tauri::command]
+pub async fn github_list_workflow_runs(
+    limit: Option<usize>,
+    run_id: Option<u64>,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+
+    if let Some(rid) = run_id {
+        let jobs_val = gh_get_json(
+            &client,
+            &auth.token,
+            &format!("{GITHUB_API_BASE}/repos/{full_repo}/actions/runs/{rid}/jobs?per_page=30"),
+        )
+        .await?;
+        let jobs: Vec<Value> = jobs_val
+            .get("jobs")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|j| {
+                        let failed_steps: Vec<Value> = j
+                            .get("steps")
+                            .and_then(|s| s.as_array())
+                            .map(|steps| {
+                                steps
+                                    .iter()
+                                    .filter(|st| {
+                                        let c = st.get("conclusion").and_then(|v| v.as_str()).unwrap_or("");
+                                        c == "failure" || c == "cancelled" || c == "timed_out"
+                                    })
+                                    .map(|st| json!({ "name": st["name"], "conclusion": st["conclusion"], "number": st["number"] }))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "id": j["id"],
+                            "name": j["name"],
+                            "status": j["status"],
+                            "conclusion": j["conclusion"],
+                            "htmlUrl": j["html_url"],
+                            "failedSteps": failed_steps,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        return Ok(json!({ "repo": full_repo, "runId": rid, "jobs": jobs }));
+    }
+
+    let lim = limit.unwrap_or(10).clamp(1, 25);
+    let val = gh_get_json(
+        &client,
+        &auth.token,
+        &format!("{GITHUB_API_BASE}/repos/{full_repo}/actions/runs?per_page={lim}"),
+    )
+    .await?;
+    let runs: Vec<Value> = val
+        .get("workflow_runs")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|r| {
+                    json!({
+                        "id": r["id"],
+                        "name": r["name"],
+                        "displayTitle": r["display_title"],
+                        "status": r["status"],
+                        "conclusion": r["conclusion"],
+                        "branch": r["head_branch"],
+                        "event": r["event"],
+                        "createdAt": r["created_at"],
+                        "htmlUrl": r["html_url"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "repo": full_repo, "runs": runs }))
+}
+
+#[tauri::command]
+pub async fn github_rerun_workflow(
+    run_id: u64,
+    failed_only: Option<bool>,
+    repo: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    crate::require_approval(
+        &app_state,
+        "github_rerun_workflow",
+        crate::ActionKind::ExecOrDelete,
+        approval_token.as_deref(),
+    )?;
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let endpoint = if failed_only.unwrap_or(false) {
+        format!("{GITHUB_API_BASE}/repos/{full_repo}/actions/runs/{run_id}/rerun-failed-jobs")
+    } else {
+        format!("{GITHUB_API_BASE}/repos/{full_repo}/actions/runs/{run_id}/rerun")
+    };
+    let client = build_client()?;
+    let _ = gh_send_json(&client, &auth.token, reqwest::Method::POST, &endpoint, &json!({})).await?;
+    Ok(json!({ "ok": true, "repo": full_repo, "runId": run_id, "failedOnly": failed_only.unwrap_or(false) }))
+}
+
+#[tauri::command]
+pub async fn github_list_commits(
+    branch: Option<String>,
+    limit: Option<usize>,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, branch_opt) = resolve_repo_and_branch(&auth, repo, branch)?;
+    let lim = limit.unwrap_or(15).clamp(1, 40);
+    let mut url = format!("{GITHUB_API_BASE}/repos/{full_repo}/commits?per_page={lim}");
+    if let Some(br) = branch_opt.as_deref() {
+        url.push_str(&format!("&sha={}", encode_uri_segment(br)));
+    }
+    let client = build_client()?;
+    let val = gh_get_json(&client, &auth.token, &url).await?;
+    let commits: Vec<Value> = val
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|c| {
+                    let sha = c.get("sha").and_then(|v| v.as_str()).unwrap_or("");
+                    let msg = c
+                        .get("commit")
+                        .and_then(|m| m.get("message"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let first_line = msg.lines().next().unwrap_or("");
+                    json!({
+                        "sha": sha.chars().take(7).collect::<String>(),
+                        "fullSha": sha,
+                        "message": first_line,
+                        "author": c.get("commit").and_then(|m| m.get("author")).and_then(|a| a.get("name")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "date": c.get("commit").and_then(|m| m.get("author")).and_then(|a| a.get("date")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "htmlUrl": c["html_url"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "repo": full_repo, "branch": branch_opt, "commits": commits }))
+}
+
+#[tauri::command]
+pub async fn github_compare_branches(
+    base: String,
+    head: String,
+    repo: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+) -> Result<Value, String> {
+    let clean_base = base.trim();
+    let clean_head = head.trim();
+    if clean_base.is_empty() || clean_head.is_empty() {
+        return Err("Укажи ветки base и head для сравнения.".to_string());
+    }
+    let auth = get_stored_auth(&app, &state)?;
+    let (full_repo, _) = resolve_repo_and_branch(&auth, repo, None)?;
+    let client = build_client()?;
+    let url = format!(
+        "{GITHUB_API_BASE}/repos/{full_repo}/compare/{}...{}",
+        encode_uri_segment(clean_base),
+        encode_uri_segment(clean_head)
+    );
+    let val = gh_get_json(&client, &auth.token, &url).await?;
+    let files: Vec<Value> = val
+        .get("files")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(40)
+                .map(|f| {
+                    json!({
+                        "filename": f["filename"],
+                        "status": f["status"],
+                        "additions": f["additions"],
+                        "deletions": f["deletions"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "repo": full_repo,
+        "status": val["status"],
+        "aheadBy": val["ahead_by"],
+        "behindBy": val["behind_by"],
+        "totalCommits": val["total_commits"],
+        "htmlUrl": val["html_url"],
+        "files": files,
+    }))
+}
+
+fn parse_github_remote_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = if let Some(s) = trimmed.strip_prefix("https://github.com/") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("http://github.com/") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("git@github.com:") {
+        s
+    } else if let Some(s) = trimmed.strip_prefix("ssh://git@github.com/") {
+        s
+    } else {
+        return None;
+    };
+    let clean = rest.strip_suffix(".git").unwrap_or(rest).trim_matches('/');
+    validate_repo_full_name(clean).ok()
+}
+
+#[tauri::command]
+pub async fn detect_workspace_github_repo(
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    let root = crate::get_workspace_root(&app_state)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
+        let git_dir = root.join(".git");
+        let config_path = if git_dir.is_dir() {
+            git_dir.join("config")
+        } else if git_dir.is_file() {
+            let pointer = fs::read_to_string(&git_dir).unwrap_or_default();
+            let linked = pointer
+                .trim()
+                .strip_prefix("gitdir:")
+                .map(|s| root.join(s.trim()));
+            match linked {
+                Some(p) => p.join("config"),
+                None => return Ok(json!({ "repo": null, "branch": null })),
+            }
+        } else {
+            return Ok(json!({ "repo": null, "branch": null }));
+        };
+
+        let mut detected_repo: Option<String> = None;
+        if let Ok(cfg) = fs::read_to_string(&config_path) {
+            let mut in_origin = false;
+            for line in cfg.lines() {
+                let l = line.trim();
+                if l.starts_with('[') && l.ends_with(']') {
+                    in_origin = l.eq_ignore_ascii_case("[remote \"origin\"]");
+                    continue;
+                }
+                if in_origin {
+                    if let Some((k, v)) = l.split_once('=') {
+                        if k.trim().eq_ignore_ascii_case("url") {
+                            detected_repo = parse_github_remote_url(v);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let head_path = config_path.parent().map(|p| p.join("HEAD"));
+        let detected_branch = head_path
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|h| {
+                h.trim()
+                    .strip_prefix("ref: refs/heads/")
+                    .map(|b| b.trim().to_string())
+            });
+
+        Ok(json!({
+            "repo": detected_repo,
+            "branch": detected_branch,
+        }))
+    })
+    .await
+    .map_err(|e| format!("Ошибка проверки git-конфига: {e}"))?
+}
+
+#[tauri::command]
+pub async fn github_clone_repo(
+    repo: Option<String>,
+    branch: Option<String>,
+    approval_token: Option<String>,
+    app: AppHandle,
+    state: tauri::State<'_, GitHubState>,
+    app_state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (repo, branch, approval_token, app, state, app_state);
+        return Err("Клонирование через локальный git доступно только на ПК.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        crate::require_approval(
+            &app_state,
+            "github_clone_repo",
+            crate::ActionKind::ExecOrDelete,
+            approval_token.as_deref(),
+        )?;
+        let auth = get_stored_auth(&app, &state)?;
+        let (full_repo, branch_opt) = resolve_repo_and_branch(&auth, repo, branch)?;
+        let repo_name = full_repo.split('/').nth(1).unwrap_or("repo").to_string();
+        let parent = tauri::async_runtime::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Выбери папку, куда клонировать репозиторий")
+                .pick_folder()
+        })
+        .await
+        .map_err(|e| format!("Ошибка диалога: {e}"))?;
+        let Some(parent_dir) = parent else {
+            return Ok(json!({ "cancelled": true }));
+        };
+        let dest_dir = parent_dir.join(&repo_name);
+        if dest_dir.exists() {
+            return Err(format!("Папка «{}» уже существует.", dest_dir.display()));
+        }
+        let token = auth.token.clone();
+        let clone_url = format!("https://github.com/{full_repo}.git");
+        let dest_clone = dest_dir.clone();
+        let out_res = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+            let auth_basic = base64_encode(format!("x-access-token:{token}").as_bytes());
+            let mut cmd = std::process::Command::new("git");
+            crate::sanitize_child_env(&mut cmd);
+            cmd.args([
+                "-c",
+                &format!("http.https://github.com/.extraheader=AUTHORIZATION: basic {auth_basic}"),
+                "clone",
+                "--depth",
+                "1",
+            ]);
+            if let Some(br) = branch_opt.as_deref() {
+                cmd.args(["--branch", br]);
+            }
+            cmd.arg(&clone_url).arg(&dest_clone);
+            cmd.stdin(std::process::Stdio::null());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let output = cmd.output().map_err(|e| format!("Не удалось запустить git clone: {e}"))?;
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Ошибка клонирования: {}", err.trim()));
+            }
+            Ok(dest_clone.to_string_lossy().into_owned())
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока клонирования: {e}"))??;
+
+        Ok(json!({
+            "cancelled": false,
+            "repo": full_repo,
+            "path": out_res,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_github_remote_url;
+
+    #[test]
+    fn parses_github_remote_urls_safely() {
+        assert_eq!(
+            parse_github_remote_url("https://github.com/qualbyyy/aezakami.git"),
+            Some("qualbyyy/aezakami".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("git@github.com:qualbyyy/aezakami.git"),
+            Some("qualbyyy/aezakami".to_string())
+        );
+        assert_eq!(
+            parse_github_remote_url("ssh://git@github.com/qualbyyy/aezakami/"),
+            Some("qualbyyy/aezakami".to_string())
+        );
+        assert_eq!(parse_github_remote_url("https://gitlab.com/user/repo.git"), None);
+        assert_eq!(parse_github_remote_url("https://github.com/user/repo/extra"), None);
+    }
 }
 
 #[derive(Serialize)]

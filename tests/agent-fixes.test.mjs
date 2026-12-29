@@ -104,6 +104,9 @@ function createHarness({ androidSaveResult = 'Download/report.pdf', withAndroid 
         if (opts.emptyBtn !== undefined) emptyFolderBtn = opts.emptyBtn;
         if (opts.folderChip !== undefined) folderChip = opts.folderChip;
         if (opts.folderChipName !== undefined) folderChipName = opts.folderChipName;
+        if (opts.githubChip !== undefined) githubChip = opts.githubChip;
+        if (opts.githubChipName !== undefined) githubChipName = opts.githubChipName;
+        if (opts.github !== undefined) githubStatus = opts.github;
         if (opts.trustBtn !== undefined) trustBtn = opts.trustBtn;
       };
       window.__testUpdateUI = () => updateDesktopUI();
@@ -254,6 +257,40 @@ test('skill slash tokens are detected and expanded cleanly without breaking inde
 
   const expanded = tools.expandSkillTokensInText(text);
   assert.match(expanded, /Конспект\.md/);
-  assert.ok(expanded.includes('    return 1'), 'must preserve 4-space indentation');
+  assert.equal(expanded.includes('    return 1'), true, 'must preserve 4-space indentation');
   assert.ok(!expanded.includes('/Конспект и шпаргалка'));
+});
+
+test('updateDesktopUI keeps GitHub chip accessible before connect and alongside active folder', () => {
+  const folderChip = makeEl('desktopFolderChip');
+  const folderChipName = makeEl();
+  const githubChip = makeEl('desktopGithubChip');
+  const githubChipName = makeEl();
+  const trustBtn = makeEl('desktopTrustBtn');
+  const h = createHarness({ withAndroid: false });
+
+  h.window.__testSetState({
+    ws: null,
+    mode: 'act',
+    folderChip,
+    folderChipName,
+    githubChip,
+    githubChipName,
+    github: { connected: false, activeRepo: null, activeBranch: null },
+    trustBtn,
+  });
+  h.window.__testUpdateUI();
+  assert.equal(folderChip.hidden, false);
+  assert.equal(githubChip.hidden, false);
+  assert.equal(githubChip.dataset.active, 'false');
+
+  h.window.__testSetState({
+    ws: { name: 'aezakami', path: '/tmp/aezakami', is_git_repo: true },
+    github: { connected: true, login: 'qualbyyy', activeRepo: 'qualbyyy/aezakami', activeBranch: 'main' },
+  });
+  h.window.__testUpdateUI();
+  assert.equal(folderChip.hidden, false);
+  assert.equal(folderChip.dataset.active, 'true');
+  assert.equal(githubChip.hidden, false);
+  assert.equal(githubChip.dataset.active, 'true');
 });
