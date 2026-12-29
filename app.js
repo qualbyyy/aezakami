@@ -5705,7 +5705,7 @@
     let lastStreamRenderAt = 0;
     let streamTargetText = "";
     let streamShownLen = 0;
-    const STALL_WARN_SEC = 12;
+    const STALL_WARN_SEC = 30;
 
     const getStreamTiming = () => {
       const now = Date.now();
