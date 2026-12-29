@@ -7486,8 +7486,8 @@
         fillBtn.title = "Вставить в поле ввода (без отправки)";
         fillBtn.setAttribute("aria-label", `Вставить навык ${item.title} в поле ввода`);
         fillBtn.innerHTML =
-          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
-          `<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+          `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+          `<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>`;
         fillBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           runSkill(item, true);
@@ -8925,6 +8925,17 @@
 
     settingsSkillsTabBtn.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
+      if (settingsModal) {
+        settingsModal.dataset.preferencesPage = "";
+        const heading = document.getElementById("settingsModalTitle");
+        if (heading) heading.textContent = "Настройки";
+        const backBtn = document.getElementById("settingsBackBtn");
+        if (backBtn) backBtn.hidden = true;
+        const appPage = document.getElementById("settingsAppPage");
+        if (appPage) appPage.hidden = true;
+        const appearancePage = document.getElementById("settingsAppearancePage");
+        if (appearancePage) appearancePage.hidden = true;
+      }
       document.querySelectorAll("#settingsModal .modal-inner > .m3-segmented-tabs > .m3-seg-tab").forEach((b) => {
         if (b.closest("#tabSkills")) return;
         const active = b === settingsSkillsTabBtn;
@@ -8939,6 +8950,11 @@
       const testBtn = document.getElementById("testConnectionBtn");
       if (testBtn) testBtn.hidden = true;
       renderSettingsSkillsTab();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => window.__aezSyncSettingsSegIndicator?.(false));
+      } else {
+        window.__aezSyncSettingsSegIndicator?.(false);
+      }
     });
 
     // Hide our pane whenever any built-in settings tab is clicked
@@ -9942,7 +9958,7 @@
       openBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         if (isAndroidPlatform()) {
-          withBusyButton(openBtn, pickFolder);
+          pickFolder().catch(showAgentError);
           return;
         }
         const recents = loadRecentWorkspaces();
@@ -11894,16 +11910,56 @@
 
     container.appendChild(strip);
 
+    const secRow = document.createElement("div");
+    secRow.className = "local-section-head";
     const secHeading = document.createElement("div");
     secHeading.className = "local-section-label";
-    secHeading.textContent = "Модели";
-    container.appendChild(secHeading);
+    secHeading.textContent = "Модели (LiteRT-LM и GGUF)";
+    secRow.appendChild(secHeading);
+
+    if (typeof androidLocalBridge.importLocalModel === "function") {
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "btn-secondary local-compact-btn";
+      importBtn.textContent = "Импорт .gguf";
+      importBtn.title = "Импортировать локальный файл .gguf или .litertlm с устройства";
+      importBtn.addEventListener("click", () => {
+        androidLocalBridge.importLocalModel();
+      });
+      secRow.appendChild(importBtn);
+    }
+    container.appendChild(secRow);
+
+    // Unified engine filter (All / LiteRT-LM / GGUF llama.cpp)
+    const activeEngineFilter = opts.engineFilter || container.dataset?.engineFilter || "all";
+    if (container.dataset) container.dataset.engineFilter = activeEngineFilter;
+    const filterBar = document.createElement("div");
+    filterBar.className = "m3-segmented-tabs local-engine-filter";
+    filterBar.setAttribute("role", "tablist");
+    for (const [fKey, fLabel] of [["all", "Все"], ["litert-lm", "LiteRT-LM"], ["llama-cpp", "GGUF · llama.cpp"]]) {
+      const fBtn = document.createElement("button");
+      fBtn.type = "button";
+      fBtn.className = `m3-seg-tab${activeEngineFilter === fKey ? " active" : ""}`;
+      fBtn.setAttribute("role", "tab");
+      fBtn.setAttribute("aria-selected", String(activeEngineFilter === fKey));
+      fBtn.textContent = fLabel;
+      fBtn.addEventListener("click", () => {
+        if (container.dataset) container.dataset.engineFilter = fKey;
+        renderAndroidLocalPanel(container, { ...opts, engineFilter: fKey });
+      });
+      filterBar.appendChild(fBtn);
+    }
+    container.appendChild(filterBar);
+
+    const filteredModels = activeEngineFilter === "all"
+      ? models
+      : models.filter((m) => (m.engine || "litert-lm") === activeEngineFilter);
 
     // Model cards
     const listEl = document.createElement("div");
     listEl.className = "local-models-list";
 
-    for (const m of models) {
+    for (const m of filteredModels) {
       const isSelected = Boolean(m.downloaded && activeModel === m.id);
       const card = document.createElement("div");
       card.className = `local-model-card${isSelected ? " is-selected" : ""}`;
@@ -12083,6 +12139,63 @@
     }
     container.appendChild(listEl);
 
+    // Download arbitrary quantized GGUF from Hugging Face
+    if (typeof androidLocalBridge.addCustomHfModel === "function") {
+      const customHfBox = document.createElement("details");
+      customHfBox.className = "m3-advanced";
+      const customHfSum = document.createElement("summary");
+      customHfSum.textContent = "Скачать любую GGUF с Hugging Face";
+      const customHfBody = document.createElement("div");
+      customHfBody.className = "m3-advanced-body";
+      const customHint = document.createElement("p");
+      customHint.className = "modal-hint";
+      customHint.style.margin = "0 0 8px";
+      customHint.textContent = "Вставь прямую ссылку на .gguf файл с huggingface.co или укажи репозиторий (owner/repo) и имя файла.";
+      const repoInp = document.createElement("input");
+      repoInp.type = "text";
+      repoInp.className = "text-input";
+      repoInp.placeholder = "https://huggingface.co/.../model-Q4_K_M.gguf или owner/repo";
+      repoInp.autocomplete = "off";
+      repoInp.spellcheck = false;
+      const fileInp = document.createElement("input");
+      fileInp.type = "text";
+      fileInp.className = "text-input";
+      fileInp.style.marginTop = "6px";
+      fileInp.placeholder = "Имя файла .gguf (если выше указан owner/repo)";
+      fileInp.autocomplete = "off";
+      fileInp.spellcheck = false;
+      const addErr = document.createElement("div");
+      addErr.className = "local-dl-error";
+      addErr.hidden = true;
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "save-btn local-compact-btn";
+      addBtn.style.marginTop = "8px";
+      addBtn.textContent = "Добавить и скачать";
+      addBtn.addEventListener("click", () => {
+        addErr.hidden = true;
+        try {
+          const rawRes = androidLocalBridge.addCustomHfModel(repoInp.value.trim(), fileInp.value.trim(), "");
+          const res = JSON.parse(rawRes || "{}");
+          if (!res.ok) {
+            addErr.textContent = res.error || "Не удалось добавить модель";
+            addErr.hidden = false;
+            return;
+          }
+          repoInp.value = "";
+          fileInp.value = "";
+          notifySavedToast(`Скачивание ${res.name || "модели"} начато`);
+          renderAndroidLocalPanel(container, opts);
+        } catch (err) {
+          addErr.textContent = err?.message || "Ошибка добавления модели";
+          addErr.hidden = false;
+        }
+      });
+      customHfBody.append(customHint, repoInp, fileInp, addErr, addBtn);
+      customHfBox.append(customHfSum, customHfBody);
+      container.appendChild(customHfBox);
+    }
+
     // Optional HuggingFace token for gated models
     const hfBox = document.createElement("details");
     hfBox.className = "m3-advanced";
@@ -12210,8 +12323,18 @@
   }
 
   window.__AEZAKAMI_LOCAL_LLM_EVENT__ = (eventName) => {
+    const ev = String(eventName || "");
+    if (ev === "model_import_started") {
+      notifySavedToast("Импортирую файл модели…");
+    } else if (ev === "model_imported") {
+      notifySavedToast("Модель импортирована и готова к работе");
+    } else if (ev === "model_import_error:unsupported_format") {
+      showAgentError("Поддерживаются только файлы .gguf и .litertlm");
+    } else if (ev === "model_import_error") {
+      showAgentError("Не удалось импортировать модель. Проверь, что это корректный GGUF или LiteRT-LM файл.");
+    }
     readAndroidLocalState();
-    const isProgress = String(eventName || "") === "download_progress";
+    const isProgress = ev === "download_progress";
     if (isProgress) {
       if (localEventThrottleTimer) return;
       localEventThrottleTimer = setTimeout(() => {
@@ -12271,6 +12394,22 @@
         readAndroidLocalState();
         emitLocalModelsUpdated();
       }
+    },
+    importLocalModel: () => {
+      if (androidLocalBridge && typeof androidLocalBridge.importLocalModel === "function") {
+        return androidLocalBridge.importLocalModel();
+      }
+      return false;
+    },
+    addCustomHfModel: (urlOrRepo, filename = "", displayName = "") => {
+      if (androidLocalBridge && typeof androidLocalBridge.addCustomHfModel === "function") {
+        try {
+          return JSON.parse(androidLocalBridge.addCustomHfModel(urlOrRepo, filename, displayName) || "{}");
+        } catch {
+          return { ok: false, error: "Ошибка ответа моста" };
+        }
+      }
+      return { ok: false, error: "Доступно только в Android-приложении" };
     },
     unloadModel: () => {
       window.__aezLastLocalStats = null;

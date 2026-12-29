@@ -1954,11 +1954,26 @@ details[open] > summary .agent-steps-chevron {
   box-decoration-break: clone;
 }
 
+.composer-card.is-multiline:not(.is-recording) .prompt-input-wrap {
+  order: -1;
+  flex: 1 0 100%;
+  width: 100%;
+  max-width: 100%;
+}
+
+.composer-card.is-multiline:not(.is-recording) .prompt-token-backdrop {
+  padding: 4px 6px;
+}
+
 @media (max-width: 640px) {
   .prompt-token-backdrop {
     font-size: 16px;
     line-height: 22px;
     padding: 7px 4px 7px 2px;
+  }
+
+  .composer-card.is-multiline:not(.is-recording) .prompt-token-backdrop {
+    padding: 4px 6px;
   }
 }
 
@@ -3842,6 +3857,23 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
 
 .local-backend-seg.has-seg-indicator .local-backend-btn.is-active {
   background: transparent;
+}
+
+.local-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  margin-bottom: 8px;
+}
+
+.local-section-head .local-section-label {
+  margin: 0;
+}
+
+.local-engine-filter {
+  margin-bottom: 10px;
 }
 
 .local-models-list {

@@ -150,7 +150,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           .put("id", m.id)
           .put("object", "model")
           .put("created", nowSec)
-          .put("owned_by", "litert-lm")
+          .put("owned_by", m.engine)
       )
     }
     sendJson(
@@ -200,6 +200,16 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
     val completionId = "chatcmpl-${UUID.randomUUID().toString().replace("-", "").take(16)}"
     val created = System.currentTimeMillis() / 1000L
     val cancelled = AtomicBoolean(false)
+    val targetSpec = LocalModelCatalog.findSpec(appContext, modelId)
+    val useLlamaCpp = targetSpec?.engine == LocalModelCatalog.ENGINE_LLAMA_CPP
+
+    fun cancelThisRequest() {
+      if (useLlamaCpp) {
+        LlamaCppLocalEngine.cancelActiveGeneration(completionId)
+      } else {
+        LiteRtLocalEngine.cancelActiveGeneration(completionId)
+      }
+    }
 
     // Watch socket EOF on a lightweight reader so aborting non-streaming OR idle SSE cancels ONLY this request
     val watchRunning = AtomicBoolean(true)
@@ -209,14 +219,14 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           val b = socket.getInputStream().read()
           if (b == -1) {
             cancelled.set(true)
-            LiteRtLocalEngine.cancelActiveGeneration(completionId)
+            cancelThisRequest()
             break
           }
         }
       } catch (_: Exception) {
         if (watchRunning.get() && !cancelled.get()) {
           cancelled.set(true)
-          LiteRtLocalEngine.cancelActiveGeneration(completionId)
+          cancelThisRequest()
         }
       }
     }
@@ -224,19 +234,30 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
     if (!stream) {
       try {
         val collectedCalls = mutableListOf<ToolCall>()
-        val result = LiteRtLocalEngine.runChatCompletion(
-          appContext,
-          chatReq,
-          cancelled,
-          object : LocalStreamSink {
-            override fun onReasoningDelta(delta: String) {}
-            override fun onContentDelta(delta: String) {}
-            override fun onToolCalls(toolCalls: List<ToolCall>) {
-              collectedCalls.addAll(toolCalls)
-            }
-          },
-          requestId = completionId,
-        )
+        val nonStreamSink = object : LocalStreamSink {
+          override fun onReasoningDelta(delta: String) {}
+          override fun onContentDelta(delta: String) {}
+          override fun onToolCalls(toolCalls: List<ToolCall>) {
+            collectedCalls.addAll(toolCalls)
+          }
+        }
+        val result = if (useLlamaCpp) {
+          LlamaCppLocalEngine.runChatCompletion(
+            appContext,
+            chatReq,
+            cancelled,
+            nonStreamSink,
+            requestId = completionId,
+          )
+        } else {
+          LiteRtLocalEngine.runChatCompletion(
+            appContext,
+            chatReq,
+            cancelled,
+            nonStreamSink,
+            requestId = completionId,
+          )
+        }
         if (cancelled.get()) return
         val msgObj = JSONObject()
           .put("role", "assistant")
@@ -322,7 +343,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           output.flush()
         } catch (_: Exception) {
           cancelled.set(true)
-          LiteRtLocalEngine.cancelActiveGeneration(completionId)
+          cancelThisRequest()
         }
       }
     }
@@ -330,65 +351,76 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
     try {
       // Send initial role chunk immediately once model starts so clients know stream is alive
       val toolIndexCounter = intArrayOf(0)
-      val result = LiteRtLocalEngine.runChatCompletion(
-        appContext,
-        chatReq,
-        cancelled,
-        object : LocalStreamSink {
-          override fun onReasoningDelta(delta: String) {
-            writeSseEvent(
-              buildSseChunk(
-                completionId,
-                created,
-                modelId,
-                JSONObject().put("reasoning_content", delta),
-                null,
-              )
+      val sseSink = object : LocalStreamSink {
+        override fun onReasoningDelta(delta: String) {
+          writeSseEvent(
+            buildSseChunk(
+              completionId,
+              created,
+              modelId,
+              JSONObject().put("reasoning_content", delta),
+              null,
             )
-          }
+          )
+        }
 
-          override fun onContentDelta(delta: String) {
-            writeSseEvent(
-              buildSseChunk(
-                completionId,
-                created,
-                modelId,
-                JSONObject().put("content", delta),
-                null,
-              )
+        override fun onContentDelta(delta: String) {
+          writeSseEvent(
+            buildSseChunk(
+              completionId,
+              created,
+              modelId,
+              JSONObject().put("content", delta),
+              null,
             )
-          }
+          )
+        }
 
-          override fun onToolCalls(toolCalls: List<ToolCall>) {
-            val arr = JSONArray()
-            for (tc in toolCalls) {
-              val idx = toolIndexCounter[0]++
-              arr.put(
-                JSONObject()
-                  .put("index", idx)
-                  .put("id", "call_local_${idx}_${System.nanoTime() % 100000}")
-                  .put("type", "function")
-                  .put(
-                    "function",
-                    JSONObject()
-                      .put("name", tc.name)
-                      .put("arguments", mapToJsonObject(tc.arguments).toString())
-                  )
-              )
-            }
-            writeSseEvent(
-              buildSseChunk(
-                completionId,
-                created,
-                modelId,
-                JSONObject().put("tool_calls", arr),
-                null,
-              )
+        override fun onToolCalls(toolCalls: List<ToolCall>) {
+          val arr = JSONArray()
+          for (tc in toolCalls) {
+            val idx = toolIndexCounter[0]++
+            arr.put(
+              JSONObject()
+                .put("index", idx)
+                .put("id", "call_local_${idx}_${System.nanoTime() % 100000}")
+                .put("type", "function")
+                .put(
+                  "function",
+                  JSONObject()
+                    .put("name", tc.name)
+                    .put("arguments", mapToJsonObject(tc.arguments).toString())
+                )
             )
           }
-        },
-        requestId = completionId,
-      )
+          writeSseEvent(
+            buildSseChunk(
+              completionId,
+              created,
+              modelId,
+              JSONObject().put("tool_calls", arr),
+              null,
+            )
+          )
+        }
+      }
+      val result = if (useLlamaCpp) {
+        LlamaCppLocalEngine.runChatCompletion(
+          appContext,
+          chatReq,
+          cancelled,
+          sseSink,
+          requestId = completionId,
+        )
+      } else {
+        LiteRtLocalEngine.runChatCompletion(
+          appContext,
+          chatReq,
+          cancelled,
+          sseSink,
+          requestId = completionId,
+        )
+      }
 
       if (!cancelled.get()) {
         val pTok = result.optInt("promptTokens", 0)

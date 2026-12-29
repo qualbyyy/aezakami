@@ -311,6 +311,8 @@ test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configu
     'LocalModelCatalog.kt',
     'LocalModelDownloader.kt',
     'LiteRtLocalEngine.kt',
+    'LlamaCppNative.kt',
+    'LlamaCppLocalEngine.kt',
     'LocalOpenAiBridgeServer.kt',
     'AndroidLocalLlmBridge.kt',
   ]) {
@@ -320,6 +322,28 @@ test('Android Gradle, Manifest, ProGuard, and Kotlin LiteRT-LM files are configu
       `Expected ${kt} to exist`
     );
   }
+
+  for (const cpp of ['CMakeLists.txt', 'aezakami_llama_jni.cpp']) {
+    assert.equal(
+      existsSync(new URL(`../desktop/src-tauri/gen/android/app/src/main/cpp/${cpp}`, import.meta.url)),
+      true,
+      `Expected native ${cpp} to exist`
+    );
+  }
+
+  const llamaEngineKt = readFileSync(
+    new URL('../desktop/src-tauri/gen/android/app/src/main/java/ru/qualby/aezakamiai/LlamaCppLocalEngine.kt', import.meta.url),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    llamaEngineKt,
+    /level\s*>=\s*ComponentCallbacks2\.TRIM_MEMORY_RUNNING_CRITICAL/,
+    'LlamaCppLocalEngine.onTrimMemory must not treat TRIM_MEMORY_UI_HIDDEN (20) as RUNNING_CRITICAL (15)'
+  );
+  assert.match(llamaEngineKt, /LiteRtLocalEngine\.unload\(/, 'LlamaCppLocalEngine must unload LiteRT before loading GGUF');
+  assert.match(engineKt, /LlamaCppLocalEngine\.unload\(/, 'LiteRtLocalEngine must unload llama.cpp before loading LiteRT');
+
+  assert.match(proguard, /LlamaCppNative/, 'ProGuard must keep LlamaCppNative JNI class');
 });
 
 test('stripTrailingRawSources removes raw trailing source titles while keeping prose intact', () => {

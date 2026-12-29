@@ -24,6 +24,10 @@ val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
     !keyPasswordEnv.isNullOrBlank() &&
     file(keystorePath).exists()
 
+val llamaCppSourceDir = System.getenv("LLAMA_CPP_DIR")?.takeIf { it.isNotBlank() }?.let { file(it) }
+    ?: file("src/main/cpp/llama.cpp")
+val hasLlamaCppSources = File(llamaCppSourceDir, "CMakeLists.txt").exists()
+
 android {
     compileSdk = 36
     namespace = "ru.qualby.aezakamiai"
@@ -34,6 +38,27 @@ android {
         targetSdk = 35
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        if (hasLlamaCppSources) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf(
+                        "-DLLAMA_CPP_DIR=${llamaCppSourceDir.absolutePath}",
+                        "-DANDROID_STL=c++_shared",
+                    )
+                }
+            }
+        }
+    }
+    if (hasLlamaCppSources) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
     }
     signingConfigs {
         if (hasReleaseSigning) {

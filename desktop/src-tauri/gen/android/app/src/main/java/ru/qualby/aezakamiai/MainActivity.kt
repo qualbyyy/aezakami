@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
 import android.view.HapticFeedbackConstants
@@ -24,6 +25,9 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -46,10 +50,91 @@ class MainActivity : TauriActivity() {
   @Volatile private var lastRightDp: Float = 0f
   @Volatile private var lastImeDp: Float = 0f
 
+  private val importExecutor = Executors.newSingleThreadExecutor()
+
+  private val modelFilePickerLauncher = registerForActivityResult(
+    ActivityResultContracts.OpenDocument()
+  ) { uri: Uri? ->
+    if (uri != null) {
+      importModelFromUri(uri)
+    }
+  }
+
+  fun launchLocalModelPicker() {
+    try {
+      modelFilePickerLauncher.launch(arrayOf("*/*"))
+    } catch (_: Exception) {
+      notifyLocalLlmEvent("model_import_error")
+    }
+  }
+
+  private fun importModelFromUri(uri: Uri) {
+    importExecutor.execute {
+      try {
+        var displayName = "imported_model.gguf"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) {
+              val raw = cursor.getString(idx)
+              if (!raw.isNullOrBlank()) displayName = raw
+            }
+          }
+        }
+        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val isGguf = safeName.endsWith(".gguf", ignoreCase = true)
+        val isLitert = safeName.endsWith(".litertlm", ignoreCase = true)
+        if (!isGguf && !isLitert) {
+          notifyLocalLlmEvent("model_import_error:unsupported_format")
+          return@execute
+        }
+
+        val modelsDir = LocalModelCatalog.getModelsDir(applicationContext)
+        val tmpFile = File(modelsDir, "$safeName.import.part")
+        val targetFile = File(modelsDir, safeName)
+        notifyLocalLlmEvent("model_import_started")
+
+        contentResolver.openInputStream(uri)?.use { input ->
+          val header = ByteArray(4)
+          val hdrRead = input.read(header)
+          if (hdrRead < 4) {
+            throw IllegalArgumentException("Файл слишком маленький")
+          }
+          if (isGguf) {
+            val magic = String(header, Charsets.US_ASCII)
+            if (magic != "GGUF") {
+              throw IllegalArgumentException("Файл не является корректным GGUF")
+            }
+          }
+          FileOutputStream(tmpFile).use { out ->
+            out.write(header, 0, hdrRead)
+            val buf = ByteArray(1024 * 1024)
+            while (true) {
+              val n = input.read(buf)
+              if (n <= 0) break
+              out.write(buf, 0, n)
+            }
+            out.flush()
+          }
+        } ?: throw IllegalStateException("Не удалось открыть выбранный файл")
+
+        if (targetFile.exists()) targetFile.delete()
+        if (!tmpFile.renameTo(targetFile)) {
+          tmpFile.delete()
+          throw IllegalStateException("Не удалось сохранить файл модели")
+        }
+        notifyLocalLlmEvent("model_imported")
+      } catch (_: Exception) {
+        notifyLocalLlmEvent("model_import_error")
+      }
+    }
+  }
+
   private val stopReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AgentForegroundService.ACTION_STOP_REQUESTED) {
         LiteRtLocalEngine.cancelActiveGeneration()
+        LlamaCppLocalEngine.cancelActiveGeneration()
         attachedWebView?.post {
           attachedWebView?.evaluateJavascript(
             "try{if(window.__AEZAKAMI_ANDROID_STOP_AGENT__)window.__AEZAKAMI_ANDROID_STOP_AGENT__();}catch(_){}",
@@ -80,6 +165,9 @@ class MainActivity : TauriActivity() {
       notifyLocalLlmEvent(ev)
     }
     LiteRtLocalEngine.setStateListener { ev ->
+      notifyLocalLlmEvent(ev)
+    }
+    LlamaCppLocalEngine.setStateListener { ev ->
       notifyLocalLlmEvent(ev)
     }
     syncSystemBarsAppearance(isSystemNightMode())
@@ -131,12 +219,16 @@ class MainActivity : TauriActivity() {
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     LiteRtLocalEngine.onTrimMemory(level)
+    LlamaCppLocalEngine.onTrimMemory(level)
   }
 
   override fun onDestroy() {
     LiteRtLocalEngine.setStateListener(null)
     LiteRtLocalEngine.cancelActiveGeneration()
     LiteRtLocalEngine.unload("activity_destroy")
+    LlamaCppLocalEngine.setStateListener(null)
+    LlamaCppLocalEngine.cancelActiveGeneration()
+    LlamaCppLocalEngine.unload("activity_destroy")
     if (::localBridgeServer.isInitialized) {
       localBridgeServer.stop()
     }

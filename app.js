@@ -1498,7 +1498,7 @@
     if (els.searchMaxResultsNumInput) {
       els.searchMaxResultsNumInput.value = String(count);
     }
-    if (els.searchMaxResultsValue) els.searchMaxResultsValue.textContent = `${count} / ${maxLimit}`;
+    if (els.searchMaxResultsValue) els.searchMaxResultsValue.textContent = `/ ${maxLimit}`;
   }
 
   function setSearchMaxResults(nextVal) {
@@ -3221,7 +3221,11 @@
         return;
       }
     }
-    const topic = String(firstMessage?.content || "").replace(/\s+/g, " ").trim();
+    const rawContent = firstMessage?.content;
+    const topic = (Array.isArray(rawContent)
+      ? rawContent.map((p) => (typeof p === "string" ? p : p?.type === "text" ? p.text : "")).join(" ")
+      : String(rawContent || "")
+    ).replace(/\s+/g, " ").trim();
     if (!topic) return;
     const originalTitle = chat.title;
     const account = cloudChatAccount(runtime);
@@ -3235,11 +3239,11 @@
       const titleSettings = {
         ...runtime,
         activeProjectId: "",
-        reasoningEffort: "low",
+        reasoningEffort: "none",
         stream: false,
         systemPrompt: "Придумай короткое название чата из 2–5 слов на языке сообщения. Верни только само название одной строкой, без кавычек, префиксов и пояснений.",
         temperature: 0.2,
-        maxTokens: 160,
+        maxTokens: 400,
       };
       const result = await sendChat({
         settings: titleSettings,
@@ -4660,7 +4664,10 @@
 
   function autoResizeTextarea() {
     const baseH = window.matchMedia("(max-width: 640px)").matches ? 36 : 38;
-    if (!els.promptInput.value) {
+    const composerBox = els.composerBox || document.getElementById("composerBox");
+    const val = els.promptInput.value;
+    if (!val) {
+      composerBox?.classList.remove("is-multiline");
       els.promptInput.style.height = `${baseH}px`;
       els.promptInput.style.overflowY = "hidden";
       updateComposerState();
@@ -4668,7 +4675,18 @@
       return;
     }
     els.promptInput.style.height = "auto";
-    const scrollH = els.promptInput.scrollHeight;
+    let scrollH = els.promptInput.scrollHeight;
+    if (composerBox) {
+      const wasMulti = composerBox.classList.contains("is-multiline");
+      const shouldBeMulti = wasMulti
+        ? (val.includes("\n") || scrollH > baseH + 6 || val.length > 24)
+        : (val.includes("\n") || scrollH > baseH + 6);
+      if (shouldBeMulti !== wasMulti) {
+        composerBox.classList.toggle("is-multiline", shouldBeMulti);
+        els.promptInput.style.height = "auto";
+        scrollH = els.promptInput.scrollHeight;
+      }
+    }
     const next = Math.min(180, Math.max(baseH, scrollH));
     els.promptInput.style.height = `${next}px`;
     els.promptInput.style.overflowY = scrollH > 180 ? "auto" : "hidden";
@@ -6301,7 +6319,8 @@
       }
       if (historyForApi.length === 1 && historyForApi[0].role === "user" &&
           stripThinkBlocks(assistantMsg.content).trim()) {
-        void generateFirstChatTitle(chat, historyForApi[0], runtime);
+        const rawFirstUser = chat.messages.find((m) => m.role === "user") || historyForApi[0];
+        void generateFirstChatTitle(chat, rawFirstUser, runtime);
       }
     } catch (err) {
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
@@ -6505,6 +6524,12 @@
       syncSegmentedIndicator(bar, instant);
     });
   }
+  window.__aezSyncSettingsSegIndicator = syncAllSettingsSegmentedIndicators;
+  window.addEventListener("resize", () => {
+    if (els.settingsModal?.classList?.contains("active")) {
+      syncAllSettingsSegmentedIndicators(true);
+    }
+  });
 
   function setSettingsSubpage(page) {
     const modal = els.settingsModal;
@@ -6979,7 +7004,7 @@
     els.searchMaxResultsInput.max = String(maxLimit);
     els.searchMaxResultsInput.value = String(curSources);
     if (els.searchMaxResultsNumInput) els.searchMaxResultsNumInput.value = String(curSources);
-    els.searchMaxResultsValue.textContent = `${curSources} / ${maxLimit}`;
+    els.searchMaxResultsValue.textContent = `/ ${maxLimit}`;
     updateRangeFill(els.searchMaxResultsInput);
 
     els.systemPromptInput.value = settings.systemPrompt || "";

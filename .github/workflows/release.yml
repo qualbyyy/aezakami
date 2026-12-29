@@ -253,11 +253,24 @@ jobs:
             exit 1
           fi
           yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "NDK_HOME=$SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "Android SDK ready: $SDK_ROOT (NDK 27.0.12077973)"
+          echo "Android SDK ready: $SDK_ROOT (NDK 27.0.12077973, CMake 3.22.1)"
+
+      - name: Cache llama.cpp sources (v1.2.0)
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: desktop/src-tauri/gen/android/app/src/main/cpp/llama.cpp
+          key: llama-cpp-v1.2.0
+
+      - name: Checkout llama.cpp (v1.2.0) for Android GGUF JNI
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf desktop/src-tauri/gen/android/app/src/main/cpp/llama.cpp
+          git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp.git desktop/src-tauri/gen/android/app/src/main/cpp/llama.cpp
 
       - name: Setup Rust (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
@@ -364,14 +377,16 @@ jobs:
             echo "::error::Expected a signed release APK, got $APK_PATH"
             exit 1
           fi
-          cp -v "$APK_PATH" android-out/Aezakami-Agent-Android-arm64.apk
+          APK_VERSION="$(node -e 'const fs=require("node:fs"); console.log(JSON.parse(fs.readFileSync("desktop/src-tauri/tauri.conf.json","utf8")).version);')"
+          APK_NAME="Aezakami-Agent-Android-${APK_VERSION}-arm64.apk"
+          cp -v "$APK_PATH" "android-out/${APK_NAME}"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: aezakami-android-bundles
           if-no-files-found: error
-          path: android-out/Aezakami-Agent-Android-arm64.apk
+          path: android-out/*.apk
 
   publish-release:
     needs: [build-linux, build-windows, build-android]
@@ -394,7 +409,7 @@ jobs:
             base="$(basename "$f")"
             case "$base" in
               *.apk)
-                dest="Aezakami-Agent-Android-arm64.apk"
+                dest="$base"
                 ;;
               aezakami_*|aezakami-*|AezakamiAI\ Agent_*|AezakamiAI\ Agent-*)
                 dest="$(printf '%s' "$base" | sed -E 's/^(aezakami|AezakamiAI Agent)([_-])/AezakamiAgent\2/')"

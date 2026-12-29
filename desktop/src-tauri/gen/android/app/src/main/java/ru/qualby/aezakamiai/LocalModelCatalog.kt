@@ -27,10 +27,15 @@ data class LocalModelSpec(
   val recommended: Boolean,
   val badge: String,
   val custom: Boolean = false,
+  val engine: String = LocalModelCatalog.ENGINE_LITERT_LM,
 )
 
 object LocalModelCatalog {
   const val MODELS_DIR_NAME = "local_models"
+  const val ENGINE_LITERT_LM = "litert-lm"
+  const val ENGINE_LLAMA_CPP = "llama-cpp"
+  private const val PREFS_NAME = "aezakami_local_llm"
+  private const val KEY_CUSTOM_HF_MODELS = "custom_hf_models_json"
   private const val HF_BASE = "https://huggingface.co"
 
   fun getModelsDir(context: Context): File {
@@ -87,7 +92,7 @@ object LocalModelCatalog {
     val dir = getModelsDir(context)
     var usedModelsBytes = 0L
     dir.listFiles()?.forEach { f ->
-      if (f.isFile && (f.name.endsWith(".litertlm", true) || f.name.endsWith(".part", true))) {
+      if (f.isFile && (f.name.endsWith(".litertlm", true) || f.name.endsWith(".gguf", true) || f.name.endsWith(".part", true))) {
         usedModelsBytes += f.length()
       }
     }
@@ -236,37 +241,253 @@ object LocalModelCatalog {
         recommended = false,
         badge = if (embNpuSuffix != null) "NPU · Поиск" else "Поиск",
       ),
+      LocalModelSpec(
+        id = "qwen2.5-3b-instruct-gguf",
+        name = "Qwen 2.5 3B (GGUF Q4)",
+        shortDesc = "Универсальная GGUF-модель (llama.cpp): отличный русский, код и инструменты",
+        role = "chat",
+        repoId = "Qwen/Qwen2.5-3B-Instruct-GGUF",
+        filename = "qwen2.5-3b-instruct-q4_k_m.gguf",
+        downloadUrl = "$HF_BASE/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+        sizeBytes = 2_104_932_736L,
+        ramMb = 3200,
+        maxContextTokens = 8192,
+        supportsVision = false,
+        supportsThinking = true,
+        supportsTools = true,
+        prefersNpu = false,
+        gated = false,
+        recommended = false,
+        badge = "GGUF · Q4_K_M",
+        engine = ENGINE_LLAMA_CPP,
+      ),
+      LocalModelSpec(
+        id = "llama-3.2-3b-instruct-gguf",
+        name = "Llama 3.2 3B (GGUF Q4)",
+        shortDesc = "Быстрая GGUF-модель Meta 3B (llama.cpp) для повседневного общения офлайн",
+        role = "chat",
+        repoId = "bartowski/Llama-3.2-3B-Instruct-GGUF",
+        filename = "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+        downloadUrl = "$HF_BASE/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+        sizeBytes = 2_019_377_696L,
+        ramMb = 3100,
+        maxContextTokens = 8192,
+        supportsVision = false,
+        supportsThinking = false,
+        supportsTools = true,
+        prefersNpu = false,
+        gated = false,
+        recommended = false,
+        badge = "GGUF · Q4_K_M",
+        engine = ENGINE_LLAMA_CPP,
+      ),
+      LocalModelSpec(
+        id = "qwen2.5-1.5b-instruct-gguf",
+        name = "Qwen 2.5 1.5B (GGUF Q4)",
+        shortDesc = "Лёгкая и очень быстрая GGUF-модель 1.5B (llama.cpp) на ~1.1 ГБ",
+        role = "chat",
+        repoId = "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+        filename = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        downloadUrl = "$HF_BASE/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        sizeBytes = 1_117_320_736L,
+        ramMb = 1800,
+        maxContextTokens = 8192,
+        supportsVision = false,
+        supportsThinking = true,
+        supportsTools = true,
+        prefersNpu = false,
+        gated = false,
+        recommended = false,
+        badge = "GGUF · Лёгкая",
+        engine = ENGINE_LLAMA_CPP,
+      ),
     )
+  }
+
+  private fun loadCustomHfSpecs(context: Context): List<LocalModelSpec> {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val raw = prefs.getString(KEY_CUSTOM_HF_MODELS, null) ?: return emptyList()
+    return try {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val o = arr.optJSONObject(i) ?: continue
+          val filename = o.optString("filename", "").trim()
+          val url = o.optString("downloadUrl", "").trim()
+          if (filename.isEmpty() || url.isEmpty()) continue
+          val isGguf = filename.endsWith(".gguf", true)
+          val id = o.optString("id", "").ifBlank {
+            "hf:${filename.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")}"
+          }
+          add(
+            LocalModelSpec(
+              id = id,
+              name = o.optString("name", filename.substringBeforeLast('.')),
+              shortDesc = "Пользовательская модель HuggingFace (${if (isGguf) "GGUF · llama.cpp" else "LiteRT-LM"})",
+              role = "chat",
+              repoId = o.optString("repoId", ""),
+              filename = filename,
+              downloadUrl = url,
+              sizeBytes = o.optLong("sizeBytes", 0L),
+              ramMb = 3200,
+              maxContextTokens = if (isGguf) 8192 else 4096,
+              supportsVision = false,
+              supportsThinking = true,
+              supportsTools = true,
+              prefersNpu = false,
+              gated = false,
+              recommended = false,
+              badge = if (isGguf) "GGUF · HF" else "LiteRT · HF",
+              custom = true,
+              engine = if (isGguf) ENGINE_LLAMA_CPP else ENGINE_LITERT_LM,
+            )
+          )
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun addCustomHfModel(context: Context, urlOrRepo: String, rawFilename: String, rawName: String): LocalModelSpec {
+    val input = urlOrRepo.trim()
+    var repoId = ""
+    var filename = rawFilename.trim().substringAfterLast('/')
+    var downloadUrl = ""
+
+    if (input.startsWith("https://", ignoreCase = true) || input.startsWith("http://", ignoreCase = true)) {
+      val normalized = input.replace("/blob/", "/resolve/")
+      if (!normalized.startsWith("https://huggingface.co/", ignoreCase = true)) {
+        throw IllegalArgumentException("Поддерживаются прямые ссылки с huggingface.co или формат owner/repo.")
+      }
+      downloadUrl = normalized
+      val afterHost = normalized.removePrefix("https://huggingface.co/").removePrefix("https://HUGGINGFACE.CO/")
+      val parts = afterHost.split('/').filter { it.isNotBlank() }
+      if (parts.size >= 2) repoId = "${parts[0]}/${parts[1]}"
+      if (filename.isEmpty() && parts.isNotEmpty()) filename = parts.last().substringBefore('?')
+    } else {
+      repoId = input.trim('/')
+      if (!repoId.contains('/') || repoId.split('/').size != 2) {
+        throw IllegalArgumentException("Укажи репозиторий в формате owner/repo или полную ссылку HuggingFace.")
+      }
+      if (filename.isEmpty()) {
+        throw IllegalArgumentException("Укажи имя файла .gguf (например, model-Q4_K_M.gguf).")
+      }
+      downloadUrl = "$HF_BASE/$repoId/resolve/main/$filename"
+    }
+
+    filename = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    if (!filename.endsWith(".gguf", true) && !filename.endsWith(".litertlm", true)) {
+      throw IllegalArgumentException("Файл должен иметь расширение .gguf или .litertlm.")
+    }
+
+    val isGguf = filename.endsWith(".gguf", true)
+    val id = "hf:${filename.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")}"
+    val displayName = rawName.trim().ifEmpty { filename.substringBeforeLast('.') }
+
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val existing = try {
+      JSONArray(prefs.getString(KEY_CUSTOM_HF_MODELS, "[]") ?: "[]")
+    } catch (_: Exception) {
+      JSONArray()
+    }
+    val next = JSONArray()
+    for (i in 0 until existing.length()) {
+      val item = existing.optJSONObject(i) ?: continue
+      if (!item.optString("id").equals(id, ignoreCase = true) &&
+        !item.optString("filename").equals(filename, ignoreCase = true)
+      ) {
+        next.put(item)
+      }
+    }
+    next.put(
+      JSONObject()
+        .put("id", id)
+        .put("name", displayName)
+        .put("repoId", repoId)
+        .put("filename", filename)
+        .put("downloadUrl", downloadUrl)
+        .put("sizeBytes", 0L)
+    )
+    prefs.edit().putString(KEY_CUSTOM_HF_MODELS, next.toString()).apply()
+
+    return LocalModelSpec(
+      id = id,
+      name = displayName,
+      shortDesc = "Пользовательская модель HuggingFace (${if (isGguf) "GGUF · llama.cpp" else "LiteRT-LM"})",
+      role = "chat",
+      repoId = repoId,
+      filename = filename,
+      downloadUrl = downloadUrl,
+      sizeBytes = 0L,
+      ramMb = 3200,
+      maxContextTokens = if (isGguf) 8192 else 4096,
+      supportsVision = false,
+      supportsThinking = true,
+      supportsTools = true,
+      prefersNpu = false,
+      gated = false,
+      recommended = false,
+      badge = if (isGguf) "GGUF · HF" else "LiteRT · HF",
+      custom = true,
+      engine = if (isGguf) ENGINE_LLAMA_CPP else ENGINE_LITERT_LM,
+    )
+  }
+
+  fun removeCustomHfModel(context: Context, modelId: String) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val existing = try {
+      JSONArray(prefs.getString(KEY_CUSTOM_HF_MODELS, "[]") ?: "[]")
+    } catch (_: Exception) {
+      return
+    }
+    val next = JSONArray()
+    for (i in 0 until existing.length()) {
+      val item = existing.optJSONObject(i) ?: continue
+      if (!item.optString("id").equals(modelId, ignoreCase = true)) {
+        next.put(item)
+      }
+    }
+    prefs.edit().putString(KEY_CUSTOM_HF_MODELS, next.toString()).apply()
   }
 
   fun getAllSpecs(context: Context): List<LocalModelSpec> {
     val curated = getCuratedSpecs().toMutableList()
-    val knownFiles = curated.map { it.filename.lowercase() }.toSet()
+    val knownFiles = curated.map { it.filename.lowercase() }.toMutableSet()
+    for (hfSpec in loadCustomHfSpecs(context)) {
+      if (hfSpec.filename.lowercase() !in knownFiles) {
+        curated.add(hfSpec)
+        knownFiles.add(hfSpec.filename.lowercase())
+      }
+    }
     val dir = getModelsDir(context)
     dir.listFiles()?.forEach { f ->
-      if (f.isFile && f.name.endsWith(".litertlm", true) && f.name.lowercase() !in knownFiles) {
-        val base = f.name.removeSuffix(".litertlm")
+      val isLitert = f.isFile && f.name.endsWith(".litertlm", true)
+      val isGguf = f.isFile && f.name.endsWith(".gguf", true)
+      if ((isLitert || isGguf) && f.name.lowercase() !in knownFiles) {
+        val base = f.name.substringBeforeLast('.')
         val id = "custom:${base.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")}"
         curated.add(
           LocalModelSpec(
             id = id,
             name = base,
-            shortDesc = "Импортированная локальная модель LiteRT-LM",
+            shortDesc = if (isGguf) "Импортированная GGUF-модель (llama.cpp)" else "Импортированная локальная модель LiteRT-LM",
             role = "chat",
             repoId = "",
             filename = f.name,
             downloadUrl = "",
             sizeBytes = f.length(),
-            ramMb = 2500,
-            maxContextTokens = 2048,
+            ramMb = 2800,
+            maxContextTokens = if (isGguf) 8192 else 2048,
             supportsVision = false,
             supportsThinking = true,
             supportsTools = true,
-            prefersNpu = f.name.contains("sm8", true) || f.name.contains("npu", true),
+            prefersNpu = isLitert && (f.name.contains("sm8", true) || f.name.contains("npu", true)),
             gated = false,
             recommended = false,
-            badge = "Своя",
+            badge = if (isGguf) "GGUF · Своя" else "Своя",
             custom = true,
+            engine = if (isGguf) ENGINE_LLAMA_CPP else ENGINE_LITERT_LM,
           )
         )
       }
@@ -331,6 +552,7 @@ object LocalModelCatalog {
         .put("recommended", spec.recommended)
         .put("badge", spec.badge)
         .put("custom", spec.custom)
+        .put("engine", spec.engine)
         .put("downloaded", downloaded)
         .put("loaded", loadedModelId == spec.id)
         .put("partialBytes", partialBytes)

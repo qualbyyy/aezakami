@@ -385,7 +385,8 @@ object LiteRtLocalEngine {
         return existing to spec
       }
 
-      // Enforce at most 1 primary model loaded in RAM at any time
+      // Enforce at most 1 primary model loaded in RAM at any time (across both LiteRT-LM and llama.cpp)
+      LlamaCppLocalEngine.unload("switch_to_litert")
       if (existing != null) {
         engine = null
         loadedModelId = null
