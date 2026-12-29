@@ -769,7 +769,7 @@
         body: JSON.stringify({
           api_key: key,
           query: String(query || "").trim(),
-          max_results: Math.min(8, Math.max(1, Number(maxResults) || 5)),
+          max_results: Math.min(20, Math.max(1, Number(maxResults) || 5)),
           include_answer: false,
         }),
         signal,
@@ -796,7 +796,7 @@
   async function searchBrave({ query, apiKey, maxResults = 5, signal }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("Укажи Brave Search API-ключ в Настройки → Поиск");
-    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const count = Math.min(20, Math.max(1, Number(maxResults) || 5));
     const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(String(query || "").trim())}&count=${count}`;
     const doFetch = getSearchFetcher();
     let res;
@@ -830,7 +830,7 @@
   async function searchExa({ query, apiKey, maxResults = 5, signal }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("Укажи Exa API-ключ в Настройки → Поиск");
-    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const count = Math.min(100, Math.max(1, Number(maxResults) || 5));
     const doFetch = getSearchFetcher();
     let res;
     try {
@@ -868,7 +868,7 @@
   async function searchSerper({ query, apiKey, maxResults = 5, signal }) {
     const key = String(apiKey || "").trim();
     if (!key) throw new Error("Укажи Serper API-ключ в Настройки → Поиск");
-    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const count = Math.min(100, Math.max(1, Number(maxResults) || 5));
     const doFetch = getSearchFetcher();
     let res;
     try {
@@ -905,7 +905,7 @@
   async function searchSearxng({ query, baseUrl, maxResults = 5, signal }) {
     const cleanBase = normalizeBaseUrl(baseUrl);
     if (!cleanBase) throw new Error("Укажи URL инстанса SearXNG в Настройки → Поиск");
-    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const count = Math.min(100, Math.max(1, Number(maxResults) || 5));
     const url = `${cleanBase}/search?format=json&q=${encodeURIComponent(String(query || "").trim())}`;
     const doFetch = getSearchFetcher();
     let res;
@@ -935,7 +935,7 @@
 
   async function searchDuckDuckGo({ query, maxResults = 5, signal }) {
     const q = String(query || "").trim();
-    const count = Math.min(8, Math.max(1, Number(maxResults) || 5));
+    const count = Math.min(100, Math.max(1, Number(maxResults) || 5));
     const hasDesktopHttp =
       typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function";
 
@@ -1085,7 +1085,7 @@
 
   async function runWebSearch({ settings, query, maxResults = 5, signal }) {
     const provider = String(settings?.searchProvider || "ddg").trim();
-    const limit = Math.min(8, Math.max(1, Number(maxResults || settings?.searchMaxResults) || 5));
+    const limit = Math.min(100, Math.max(1, Number(maxResults || settings?.searchMaxResults) || 5));
     if (provider === "ddg") {
       return searchDuckDuckGo({ query, maxResults: limit, signal });
     }

@@ -1,6 +1,6 @@
 [package]
 name = "aezakami-ai"
-version = "0.7.1-litertlm-beta4"
+version = "0.7.1"
 edition = "2021"
 description = "aezakami autonomous client with workspace agent tools"
 

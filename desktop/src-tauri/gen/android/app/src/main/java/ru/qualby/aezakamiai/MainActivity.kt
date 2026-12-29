@@ -27,11 +27,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ContentInfoCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 class MainActivity : TauriActivity() {
@@ -191,6 +193,56 @@ class MainActivity : TauriActivity() {
       AndroidLocalLlmBridge(this, localDownloader, localBridgeServer),
       "AndroidLocalLlmBridge"
     )
+
+    ViewCompat.setOnReceiveContentListener(webView, arrayOf("image/*", "text/*")) { _, payload ->
+      val clip = payload.clip
+      if (clip.itemCount <= 0) return@setOnReceiveContentListener payload
+      val item = clip.getItemAt(0)
+      val uri = item.uri
+      if (uri != null) {
+        val mime = (contentResolver.getType(uri) ?: "image/png").lowercase()
+        if (mime.startsWith("image/")) {
+          val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
+          val filename = "clipboard-${System.currentTimeMillis()}.$ext"
+          Thread {
+            try {
+              contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16384)
+                var total = 0
+                val maxBytes = 15 * 1024 * 1024
+                while (true) {
+                  val read = input.read(buf)
+                  if (read <= 0) break
+                  total += read
+                  if (total > maxBytes) return@Thread
+                  out.write(buf, 0, read)
+                }
+                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                val js =
+                  "try{if(window.__AEZAKAMI_ANDROID_PASTE_IMAGE__)window.__AEZAKAMI_ANDROID_PASTE_IMAGE__(${JSONObject.quote(b64)},${JSONObject.quote(mime)},${JSONObject.quote(filename)});}catch(_){}"
+                webView.post { webView.evaluateJavascript(js, null) }
+              }
+            } catch (_: Exception) {
+            }
+          }.start()
+          return@setOnReceiveContentListener null
+        }
+      }
+      if (
+        payload.source == ContentInfoCompat.SOURCE_INPUT_METHOD ||
+        payload.source == ContentInfoCompat.SOURCE_CLIPBOARD
+      ) {
+        val text = item.coerceToText(this)?.toString()
+        if (!text.isNullOrEmpty()) {
+          val js =
+            "try{if(window.__AEZAKAMI_ANDROID_PASTE_TEXT__)window.__AEZAKAMI_ANDROID_PASTE_TEXT__(${JSONObject.quote(text)});}catch(_){}"
+          webView.post { webView.evaluateJavascript(js, null) }
+          return@setOnReceiveContentListener null
+        }
+      }
+      payload
+    }
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
       val density = v.resources.displayMetrics.density.coerceAtLeast(1f)

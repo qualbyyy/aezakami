@@ -16,19 +16,19 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=98">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=99">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=98">
-  <script src="theme-init.js?v=98"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=98">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=98">
-  <link rel="manifest" href="manifest.webmanifest?v=98">
-  <link rel="stylesheet" href="style.css?v=98">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=99">
+  <script src="theme-init.js?v=99"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=99">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=99">
+  <link rel="manifest" href="manifest.webmanifest?v=99">
+  <link rel="stylesheet" href="style.css?v=99">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -360,7 +360,7 @@
                         <span class="composer-sources-label">Источники</span>
                         <div class="composer-source-stepper">
                           <button type="button" class="source-step-btn" id="searchCountDecBtn" aria-label="Меньше источников">−</button>
-                          <span class="source-step-val" id="searchCountVal">5</span>
+                          <input type="text" inputmode="numeric" class="source-step-val" id="searchCountVal" value="5" aria-label="Количество источников" autocomplete="off">
                           <button type="button" class="source-step-btn" id="searchCountIncBtn" aria-label="Больше источников">+</button>
                         </div>
                       </div>
@@ -765,8 +765,11 @@
               <input type="url" id="searxngUrlInput" class="text-input" placeholder="https://searx.be" autocomplete="off" spellcheck="false">
             </div>
 
-            <label class="field-label" for="searchMaxResultsInput">Сколько источников добавлять <span class="label-value" id="searchMaxResultsValue">5</span></label>
-            <input type="range" id="searchMaxResultsInput" class="range-input" min="1" max="8" step="1" value="5">
+            <div class="search-sources-head">
+              <label class="field-label" for="searchMaxResultsInput">Сколько источников добавлять <span class="label-value" id="searchMaxResultsValue">5</span></label>
+              <input type="text" inputmode="numeric" id="searchMaxResultsNumInput" class="stepper-input search-sources-num-input" value="5" aria-label="Количество источников поиска" autocomplete="off">
+            </div>
+            <input type="range" id="searchMaxResultsInput" class="range-input" min="1" max="14" step="1" value="5">
           </div>
 
           <!-- Tab: Params -->
@@ -824,23 +827,6 @@
               </span>
             </label>
 
-            <label class="switch-card" for="thinkBlurCheckbox">
-              <span class="switch-meta">
-                <span class="switch-label">Блюр в размышлениях</span>
-                <span class="switch-sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
-              </span>
-              <span class="toggle-wrap">
-                <input type="checkbox" id="thinkBlurCheckbox" class="toggle-input" checked>
-                <span class="toggle-track" aria-hidden="true">
-                  <span class="toggle-thumb">
-                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  </span>
-                </span>
-              </span>
-            </label>
-
             <div class="danger-zone">
               <div>
                 <div class="setup-title">Сброс данных</div>
@@ -882,10 +868,53 @@
                 <button type="submit" class="btn-secondary">Применить</button>
               </form>
             </section>
+            <label class="switch-card" for="thinkBlurCheckbox">
+              <span class="switch-meta">
+                <span class="switch-label">Блюр в размышлениях</span>
+                <span class="switch-sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
+              </span>
+              <span class="toggle-wrap">
+                <input type="checkbox" id="thinkBlurCheckbox" class="toggle-input" checked>
+                <span class="toggle-track" aria-hidden="true">
+                  <span class="toggle-thumb">
+                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </span>
+                </span>
+              </span>
+            </label>
             <section class="settings-preference-group appearance-preview" aria-labelledby="appearancePreview">
               <h3 class="field-label" id="appearancePreview">Предпросмотр чата</h3>
-              <p class="appearance-bubble">Что поменялось в файле?</p>
-              <div class="appearance-answer"><span aria-hidden="true">a</span><p>Заменил 123 на 456. В файле теперь "ПРОВЕРКА 456".</p></div>
+              <div class="appearance-preview-frame" aria-hidden="true">
+                <div class="appearance-preview-bar">
+                  <span class="appearance-preview-brand">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8c1.3 0 2.3.8 3.2 1.4.9.5 2.1.5 3.1 1.2 1 .7 1.4 1.9 1.9 2.9.6 1 1.4 1.9 1.4 3.2 0 1.3-.8 2.3-1.4 3.2-.5.9-.5 2.1-1.2 3.1-.7 1-1.9 1.4-2.9 1.9-1 .6-1.9 1.4-3.2 1.4-1.3 0-2.3-.8-3.2-1.4-.9-.5-2.1-.5-3.1-1.2-1-.7-1.4-1.9-1.9-2.9-.6-1-1.4-1.9-1.4-3.2 0-1.3.8-2.3 1.4-3.2.5-.9.5-2.1 1.2-3.1.7-1 1.9-1.4 2.9-1.9 1-.6 1.9-1.4 3.2-1.4Z"/></svg>
+                    <span>a</span>
+                  </span>
+                  <span class="appearance-preview-title">Планирование поездки</span>
+                  <span class="appearance-preview-badge">Поиск</span>
+                </div>
+                <div class="appearance-preview-thread">
+                  <p class="appearance-bubble">Собери короткий список вещей в ручную кладь на 3 дня</p>
+                  <div class="appearance-answer">
+                    <span class="appearance-avatar">a</span>
+                    <div class="appearance-answer-body">
+                      <p>Готово! Вот базовый набор без лишнего веса: документы, зарядка <code>USB-C</code>, сменная одежда и мини-аптечка.</p>
+                      <div class="appearance-answer-chips">
+                        <span class="appearance-chip is-accent">Чек-лист.md</span>
+                        <span class="appearance-chip">4 источника</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="appearance-preview-composer">
+                  <span class="appearance-preview-placeholder">Спроси что угодно…</span>
+                  <span class="appearance-preview-send">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                  </span>
+                </div>
+              </div>
             </section>
           </div>
 
@@ -1243,10 +1272,10 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="config.js?v=98"></script>
-  <script src="markdown.js?v=98"></script>
-  <script src="preview.js?v=98"></script>
-  <script src="providers.js?v=98"></script>
-  <script src="app.js?v=98"></script>
+  <script src="config.js?v=99"></script>
+  <script src="markdown.js?v=99"></script>
+  <script src="preview.js?v=99"></script>
+  <script src="providers.js?v=99"></script>
+  <script src="app.js?v=99"></script>
 </body>
 </html>

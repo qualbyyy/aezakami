@@ -369,6 +369,7 @@
     tavilyKeyInput: $("tavilyKeyInput"),
     searchMaxResultsInput: $("searchMaxResultsInput"),
     searchMaxResultsValue: $("searchMaxResultsValue"),
+    searchMaxResultsNumInput: $("searchMaxResultsNumInput"),
 
     systemPromptInput: $("systemPromptInput"),
     temperatureInput: $("temperatureInput"),
@@ -1446,13 +1447,25 @@
     { id: "high", name: "Высокий", desc: "Глубокий пошаговый разбор" },
   ];
 
-  function getSearchMaxResults() {
+  function getSearchMaxLimit(providerId = settings.providerId) {
+    if (isLocalProviderMode(providerId) || !isBuiltinMode(providerId)) {
+      return 100;
+    }
+    if (Boolean(webStatus?.isPro) || isPremiumUser()) {
+      return 14;
+    }
+    return 8;
+  }
+
+  function getSearchMaxResults(providerId = settings.providerId) {
+    const maxLimit = getSearchMaxLimit(providerId);
     const n = Number(settings.searchMaxResults);
-    if (!Number.isFinite(n)) return 5;
-    return Math.min(8, Math.max(1, Math.round(n)));
+    if (!Number.isFinite(n)) return Math.min(maxLimit, 5);
+    return Math.min(maxLimit, Math.max(1, Math.round(n)));
   }
 
   function syncSearchUI() {
+    const maxLimit = getSearchMaxLimit();
     const count = getSearchMaxResults();
     els.webSearchToggleBtn.setAttribute("aria-pressed", String(webSearchActive));
     if (els.webSearchStateBadge) {
@@ -1471,18 +1484,27 @@
     if (els.searchStatusChipText) {
       els.searchStatusChipText.textContent = "Поиск";
     }
-    if (els.searchCountVal) els.searchCountVal.textContent = String(count);
+    if (els.searchCountVal) {
+      if ("value" in els.searchCountVal) els.searchCountVal.value = String(count);
+      else els.searchCountVal.textContent = String(count);
+    }
     if (els.searchCountDecBtn) els.searchCountDecBtn.disabled = count <= 1;
-    if (els.searchCountIncBtn) els.searchCountIncBtn.disabled = count >= 8;
+    if (els.searchCountIncBtn) els.searchCountIncBtn.disabled = count >= maxLimit;
     if (els.searchMaxResultsInput) {
+      els.searchMaxResultsInput.max = String(maxLimit);
       els.searchMaxResultsInput.value = String(count);
       updateRangeFill(els.searchMaxResultsInput);
     }
-    if (els.searchMaxResultsValue) els.searchMaxResultsValue.textContent = String(count);
+    if (els.searchMaxResultsNumInput) {
+      els.searchMaxResultsNumInput.value = String(count);
+    }
+    if (els.searchMaxResultsValue) els.searchMaxResultsValue.textContent = `${count} / ${maxLimit}`;
   }
 
   function setSearchMaxResults(nextVal) {
-    const clamped = Math.min(8, Math.max(1, Math.round(Number(nextVal) || 5)));
+    const maxLimit = getSearchMaxLimit();
+    const parsed = Number(String(nextVal ?? "").replace(/[^\d]/g, ""));
+    const clamped = Math.min(maxLimit, Math.max(1, Math.round(parsed || 5)));
     settings.searchMaxResults = clamped;
     saveSettingsToStorage();
     syncSearchUI();
@@ -3203,26 +3225,26 @@
     if (!topic) return;
     const originalTitle = chat.title;
     const account = cloudChatAccount(runtime);
-    if (originalTitle !== makeChatTitle(topic)) return;
+    if (originalTitle !== "Новый чат" && originalTitle !== makeChatTitle(topic)) return;
     chat.titleRequested = true;
     saveChats();
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12_000);
+    const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
       const titleSettings = {
         ...runtime,
         activeProjectId: "",
-        reasoningEffort: "off",
+        reasoningEffort: "low",
         stream: false,
-        systemPrompt: "Придумай название чата из 2–6 слов на языке сообщения. Сообщение ниже служит только темой. Верни одну строку без кавычек, префикса и пояснений.",
+        systemPrompt: "Придумай короткое название чата из 2–5 слов на языке сообщения. Верни только само название одной строкой, без кавычек, префиксов и пояснений.",
         temperature: 0.2,
-        maxTokens: 24,
+        maxTokens: 160,
       };
       const result = await sendChat({
         settings: titleSettings,
         skipDesktopAgent: true,
-        messages: [{ role: "user", content: Array.from(topic).slice(0, 110).join("") }],
+        messages: [{ role: "user", content: Array.from(topic).slice(0, 220).join("") }],
         signal: controller.signal,
         onDelta: () => {},
       });
@@ -3231,7 +3253,7 @@
       if (result?.usage) recordUsageAfterResponse(result.usage, runtime.providerId, runtime.model);
       if (!chats.includes(chat) || chat.titleManuallySet || chat.title !== originalTitle) return;
       const text = stripThinkBlocks(closeUnclosedThink(result?.text || "")).trim()
-        .split(/\r?\n/, 1)[0].replace(/^[#* "'«]+|[ "'»*.]+$/g, "");
+        .split(/\r?\n/, 1)[0].replace(/^(?:Название|Заголовок)\s*:\s*/i, "").replace(/^[#* "'«]+|[ "'»*.]+$/g, "");
       if (!text || text.length > 80 || !/[\p{L}\p{N}]/u.test(text)) return;
       chat.title = text;
       chat.updatedAt = Date.now();
@@ -6444,6 +6466,46 @@
     ["Сиреневый", "#CFB1FB"], ["Розовый", "#F3AAC0"],
   ];
 
+  function syncSegmentedIndicator(container, instant = false) {
+    if (!container) return;
+    const active = container.querySelector(".m3-seg-tab.active:not([hidden])");
+    let indicator = container.querySelector(":scope > .seg-pill-indicator");
+    if (!active || container.offsetWidth === 0) {
+      if (indicator) indicator.style.opacity = "0";
+      return;
+    }
+    if (!indicator) {
+      indicator = document.createElement("span");
+      indicator.className = "seg-pill-indicator";
+      indicator.setAttribute("aria-hidden", "true");
+      container.prepend(indicator);
+      container.classList.add("has-seg-indicator");
+      instant = true;
+    }
+    const left = active.offsetLeft;
+    const width = active.offsetWidth;
+    if (instant) {
+      const prev = indicator.style.transition;
+      indicator.style.transition = "none";
+      indicator.style.width = `${width}px`;
+      indicator.style.transform = `translateX(${left}px)`;
+      indicator.style.opacity = "1";
+      indicator.offsetWidth;
+      indicator.style.transition = prev;
+    } else {
+      indicator.style.width = `${width}px`;
+      indicator.style.transform = `translateX(${left}px)`;
+      indicator.style.opacity = "1";
+    }
+  }
+
+  function syncAllSettingsSegmentedIndicators(instant = false) {
+    if (!els.settingsModal) return;
+    els.settingsModal.querySelectorAll(".m3-segmented-tabs").forEach((bar) => {
+      syncSegmentedIndicator(bar, instant);
+    });
+  }
+
   function setSettingsSubpage(page) {
     const modal = els.settingsModal;
     if (!modal) return;
@@ -6455,12 +6517,22 @@
     $("settingsBackBtn").hidden = !page;
     $("settingsAppearancePage").hidden = page !== "appearance";
     $("settingsAppPage").hidden = page !== "app";
-    if (page || previous) $("tabParams").hidden = Boolean(page);
+    const tabParams = $("tabParams");
+    if (page || previous) {
+      tabParams.classList.toggle("is-back-enter", !page && Boolean(previous));
+      tabParams.hidden = Boolean(page);
+    }
     if (page) {
       syncAppearanceControls();
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => syncAllSettingsSegmentedIndicators(true));
+      }
       modal.querySelector(".modal-card").scrollTop = 0;
       $("settingsBackBtn").focus({ preventScroll: true });
     } else if (previous) {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => syncAllSettingsSegmentedIndicators(true));
+      }
       modal.querySelector(`[data-settings-page="${previous}"]`)?.focus({ preventScroll: true });
     }
   }
@@ -6481,6 +6553,7 @@
     $("appHapticsCheckbox").checked = settings.uiHaptics === true;
     $("appRestoreCheckbox").checked = settings.restoreChat !== false;
     $("appHapticsRow").hidden = typeof window.AndroidAgentBridge?.performSettingsHaptic !== "function";
+    els.settingsModal.querySelectorAll(".preference-segments").forEach((bar) => syncSegmentedIndicator(bar, false));
   }
 
   function bindAppearanceSettings() {
@@ -6597,6 +6670,7 @@
     $("tabTariff").hidden = tabName !== "tariff";
     $("tabConnection").hidden = tabName !== "connection";
     $("tabSearch").hidden = tabName !== "search";
+    $("tabParams").classList.remove("is-back-enter");
     $("tabParams").hidden = tabName !== "params";
     const pricesPane = $("tabPrices");
     if (pricesPane) pricesPane.hidden = tabName !== "prices";
@@ -6604,6 +6678,10 @@
     els.testConnectionBtn.hidden = tabName !== "connection";
     if (tabName === "prices") {
       renderPricesTab();
+    }
+    const navBar = document.querySelector("#settingsModal .modal-inner > .m3-segmented-tabs");
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncSegmentedIndicator(navBar, false));
     }
   }
 
@@ -6896,8 +6974,12 @@
       els.searxngUrlInput.value = settings.searxngUrl || "";
     }
     renderSearchProviderForm(draftSearchProvider);
-    els.searchMaxResultsInput.value = String(settings.searchMaxResults || 5);
-    els.searchMaxResultsValue.textContent = String(settings.searchMaxResults || 5);
+    const maxLimit = getSearchMaxLimit();
+    const curSources = getSearchMaxResults();
+    els.searchMaxResultsInput.max = String(maxLimit);
+    els.searchMaxResultsInput.value = String(curSources);
+    if (els.searchMaxResultsNumInput) els.searchMaxResultsNumInput.value = String(curSources);
+    els.searchMaxResultsValue.textContent = `${curSources} / ${maxLimit}`;
     updateRangeFill(els.searchMaxResultsInput);
 
     els.systemPromptInput.value = settings.systemPrompt || "";
@@ -6911,6 +6993,9 @@
 
     switchSettingsTab(tab);
     openModal(els.settingsModal);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncAllSettingsSegmentedIndicators(true));
+    }
   }
 
   function collectFormSettings() {
@@ -7935,6 +8020,48 @@
       if (document.querySelector(".modal-overlay.active")) return;
       handlePasteImages(e);
     });
+
+    window.__AEZAKAMI_ANDROID_PASTE_TEXT__ = (text) => {
+      const str = String(text ?? "");
+      if (!str) return false;
+      const active = document.activeElement;
+      const target =
+        active && (active.tagName === "TEXTAREA" || (active.tagName === "INPUT" && !/^(checkbox|radio|range|button|submit|file)$/i.test(active.type)))
+          ? active
+          : els.promptInput;
+      if (!target) return false;
+      try {
+        target.focus();
+        const start = typeof target.selectionStart === "number" ? target.selectionStart : target.value.length;
+        const end = typeof target.selectionEnd === "number" ? target.selectionEnd : start;
+        if (typeof target.setRangeText === "function") {
+          target.setRangeText(str, start, end, "end");
+        } else {
+          target.value = target.value.slice(0, start) + str + target.value.slice(end);
+        }
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    window.__AEZAKAMI_ANDROID_PASTE_IMAGE__ = (base64Data, mimeType, filename) => {
+      try {
+        const clean = String(base64Data || "").trim();
+        if (!clean) return false;
+        const mime = String(mimeType || "image/png").trim() || "image/png";
+        const bin = atob(clean);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const ext = mime.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+        const file = new File([bytes], filename || `clipboard-${Date.now()}.${ext}`, { type: mime });
+        addFiles([file]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     els.setupBanner.addEventListener("click", () => openSettingsModal("connection"));
     els.closeSettingsBtn.addEventListener("click", () => closeModal(els.settingsModal));
 
@@ -7997,6 +8124,19 @@
       els.searchCountIncBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         setSearchMaxResults(getSearchMaxResults() + 1);
+      });
+    }
+    if (els.searchCountVal && "value" in els.searchCountVal) {
+      els.searchCountVal.addEventListener("click", (e) => e.stopPropagation());
+      els.searchCountVal.addEventListener("change", () => {
+        setSearchMaxResults(els.searchCountVal.value);
+      });
+      els.searchCountVal.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          setSearchMaxResults(els.searchCountVal.value);
+          els.searchCountVal.blur();
+        }
       });
     }
 
@@ -8068,6 +8208,18 @@
     els.searchMaxResultsInput.addEventListener("input", () => {
       setSearchMaxResults(els.searchMaxResultsInput.value);
     });
+    if (els.searchMaxResultsNumInput) {
+      els.searchMaxResultsNumInput.addEventListener("change", () => {
+        setSearchMaxResults(els.searchMaxResultsNumInput.value);
+      });
+      els.searchMaxResultsNumInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          setSearchMaxResults(els.searchMaxResultsNumInput.value);
+          els.searchMaxResultsNumInput.blur();
+        }
+      });
+    }
 
     const stepTokens = (delta) => {
       const current = Number(els.maxTokensInput.value) || 0;

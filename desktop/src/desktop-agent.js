@@ -3687,7 +3687,13 @@
       }
 
       if (name === "list_dir") {
-        const rel = typeof args?.path === "string" ? args.path : "";
+        let rel = typeof args?.path === "string" ? args.path.trim() : "";
+        const wsName = String(workspace?.name || "").trim();
+        if (rel && wsName) {
+          const stripped = rel.replace(/^\.\/+/, "").replace(/\/+$/, "");
+          if (stripped === wsName) rel = "";
+          else if (stripped.startsWith(`${wsName}/`)) rel = stripped.slice(wsName.length + 1);
+        }
         setLiveStepStatus(`Смотрю файлы: ${rel || workspace?.name || "."}`);
         const entries = await invoke("list_dir", { path: rel || null });
         const preview = entries
@@ -3699,7 +3705,13 @@
 
       if (name === "search_text") {
         const query = String(args?.query || "").trim();
-        const rel = typeof args?.path === "string" ? args.path : "";
+        let rel = typeof args?.path === "string" ? args.path.trim() : "";
+        const wsName = String(workspace?.name || "").trim();
+        if (rel && wsName) {
+          const stripped = rel.replace(/^\.\/+/, "").replace(/\/+$/, "");
+          if (stripped === wsName) rel = "";
+          else if (stripped.startsWith(`${wsName}/`)) rel = stripped.slice(wsName.length + 1);
+        }
         const filePattern = typeof args?.file_pattern === "string" ? args.file_pattern.trim() : "";
         const caseSensitive = parseBoolArg(args?.case_sensitive);
         const contextLinesRaw = Number(args?.context_lines);
@@ -5612,6 +5624,11 @@
     );
   }
 
+  const LOCAL_WORKSPACE_TASK_RE =
+    /(?:\b[\w.-]+\.(?:txt|md|json|js|mjs|cjs|ts|tsx|jsx|css|html|xml|yml|yaml|toml|ini|env|py|rs|kt|java|c|cpp|h|sh|sql|csv|log|pdf|docx|pptx|xlsx)\b|(?:в\s+файле|файл\s+|в\s+папке|рабоч\w*\s+папк|замени\s+в|измени\s+в|открой\s+файл|прочитай\s+файл|создай\s+файл|удали\s+файл|переименуй\s+файл|покажи\s+файлы|список\s+файлов))/i;
+  const EXPLICIT_WEB_SEARCH_RE =
+    /(?:поищи\s+в\s+(?:интернете|сети)|найди\s+в\s+(?:интернете|сети)|загугли|погугли|в\s+интернете|в\s+сети|актуальн\w+\s+новост|курс\s+(?:доллара|евро|рубля|биткоина)|погода\s+в|https?:\/\/)/i;
+
   async function prepareAgentWebSearch({ settings, messages, webSearch, signal }) {
     const result = { sources: [], searchQuery: "", contextText: "", useOpenRouterWebTool: false };
     if (!webSearch) return result;
@@ -5620,6 +5637,10 @@
       return result;
     }
     const lastUser = [...messages].reverse().find((m) => m?.role === "user");
+    const lastText = typeof lastUser?.content === "string" ? lastUser.content.trim() : "";
+    if (workspace?.path && lastText && LOCAL_WORKSPACE_TASK_RE.test(lastText) && !EXPLICIT_WEB_SEARCH_RE.test(lastText)) {
+      return result;
+    }
     if (!P.shouldRunWebSearch(lastUser?.content, messages)) return result;
     const query = String(P.buildWebSearchQuery(messages) || "").trim();
     if (!query) return result;
@@ -7151,14 +7172,21 @@
       "Скрипты и команды запускаются с правами твоей учётной записи внутри выбранной папки.";
     if (agentCapabilities.terminal || agentCapabilities.scripts) trustPopover.appendChild(note);
     trustPopover.hidden = false;
-    const rect = anchor.getBoundingClientRect();
-    const popW = trustPopover.offsetWidth || 240;
-    const popH = trustPopover.offsetHeight || 180;
-    const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
-    const spaceBelow = window.innerHeight - rect.bottom - 14;
-    const top = spaceBelow >= popH ? rect.bottom + 8 : Math.max(10, rect.top - popH - 8);
+    const rawRect = anchor && typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect() : null;
+    const fallbackRect = trustBtn.getBoundingClientRect();
+    const rect = rawRect && rawRect.width > 0 ? rawRect : fallbackRect;
+    const popW = trustPopover.offsetWidth || 260;
+    const popH = trustPopover.offsetHeight || 200;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const left = Math.max(10, Math.min(rect.left, vw - popW - 10));
+    const spaceAbove = rect.top - 14;
+    const top = spaceAbove >= popH
+      ? rect.top - popH - 8
+      : Math.max(10, Math.min(rect.bottom + 8, vh - popH - 12));
     trustPopover.style.left = `${Math.round(left)}px`;
     trustPopover.style.top = `${Math.round(top)}px`;
+    trustPopover.style.transformOrigin = spaceAbove >= popH ? "bottom left" : "top left";
   }
 
   function loadSkillPrefs() {
@@ -11716,6 +11744,33 @@
     const strip = document.createElement("div");
     strip.className = "local-runtime-strip";
 
+    const syncLocalSegIndicator = (segEl, instant = false) => {
+      const active = segEl.querySelector(".local-backend-btn.is-active");
+      let indicator = segEl.querySelector(":scope > .local-backend-indicator");
+      if (!active) return;
+      if (!indicator) {
+        indicator = document.createElement("span");
+        indicator.className = "local-backend-indicator";
+        indicator.setAttribute("aria-hidden", "true");
+        segEl.prepend(indicator);
+        segEl.classList.add("has-seg-indicator");
+        instant = true;
+      }
+      const left = active.offsetLeft;
+      const width = active.offsetWidth;
+      if (instant) {
+        const prev = indicator.style.transition;
+        indicator.style.transition = "none";
+        indicator.style.width = `${width}px`;
+        indicator.style.transform = `translateX(${left}px)`;
+        indicator.offsetWidth;
+        indicator.style.transition = prev;
+      } else {
+        indicator.style.width = `${width}px`;
+        indicator.style.transform = `translateX(${left}px)`;
+      }
+    };
+
     const backendRow = document.createElement("div");
     backendRow.className = "local-backend-row";
     const backendLabel = document.createElement("span");
@@ -11744,7 +11799,8 @@
           button.classList.toggle("is-active", active);
           button.setAttribute("aria-pressed", String(active));
         }
-        refreshAfterChoice();
+        syncLocalSegIndicator(seg, false);
+        refreshAfterChoice(340);
       });
       backendButtons.set(opt.id, b);
       seg.appendChild(b);
@@ -11782,12 +11838,19 @@
           button.classList.toggle("is-active", active);
           button.setAttribute("aria-pressed", String(active));
         }
-        refreshAfterChoice();
+        syncLocalSegIndicator(ctxSeg, false);
+        refreshAfterChoice(340);
       });
       ctxSeg.appendChild(cb);
     }
     ctxRow.append(ctxLabel, ctxSeg);
     strip.appendChild(ctxRow);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        syncLocalSegIndicator(seg, true);
+        syncLocalSegIndicator(ctxSeg, true);
+      });
+    }
 
     const usedBytes = Number(storage.usedModelsBytes) || 0;
     const freeBytes = Number(storage.freeBytes) || 0;
