@@ -192,8 +192,6 @@ Java_ru_qualby_aezakamiai_LlamaCppNative_nativeLoadModel(
 
     llama_model_params mparams = llama_model_default_params();
     mparams.n_gpu_layers = 0;
-    mparams.use_mmap = true;
-    mparams.use_mlock = false;
 
     llama_model * model = llama_model_load_from_file(path.c_str(), mparams);
     if (!model) {
