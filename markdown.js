@@ -527,42 +527,6 @@
     return lastLines.length > 220 ? `…${lastLines.slice(-220).trimStart()}` : lastLines;
   }
 
-  const THINKING_PHRASES = [
-    "Размышляю…",
-    "Думаю…",
-    "Прикидываю…",
-    "Анализирую…",
-    "Проверяю…",
-    "Сверяю…",
-    "Считаю…",
-    "Уточняю…",
-    "Собираю ответ…",
-    "Ищу решение…",
-    "Взвешиваю…",
-    "Формулирую…",
-  ];
-  let thinkingPhraseIdx = Math.floor(Math.random() * THINKING_PHRASES.length);
-  let thinkingTickerStarted = false;
-
-  function getCurrentThinkingPhrase() {
-    return THINKING_PHRASES[thinkingPhraseIdx % THINKING_PHRASES.length];
-  }
-
-  function ensureThinkingTicker() {
-    if (thinkingTickerStarted || typeof document === "undefined") return;
-    thinkingTickerStarted = true;
-    setInterval(() => {
-      const nodes = document.querySelectorAll('[data-thinking-live="1"]');
-      if (!nodes.length) return;
-      thinkingPhraseIdx = (thinkingPhraseIdx + 1 + Math.floor(Math.random() * 3)) % THINKING_PHRASES.length;
-      const next = getCurrentThinkingPhrase();
-      nodes.forEach((el) => {
-        if (el.closest('[data-thinking-stalled="1"]')) return;
-        el.textContent = next;
-      });
-    }, 2600);
-  }
-
   function renderMarkdown(raw, options = {}) {
     const parts = splitThinkBlocks(raw);
     const openIndices = options.openThinkIndices instanceof Set ? options.openThinkIndices : null;
@@ -574,12 +538,10 @@
     };
     let html = "";
     let thinkIdx = 0;
-    const livePhrase = getCurrentThinkingPhrase();
 
     const isStalled = Boolean(options.stalled);
-    const idleSec = Number.isFinite(options.idleSec) ? Math.max(0, Math.floor(options.idleSec)) : 0;
     const elapsedSec = Number.isFinite(options.elapsedSec) ? Math.max(0, Math.floor(options.elapsedSec)) : 0;
-    const stallText = `Долго нет ответа (${idleSec} сек) — возможно, зависло`;
+    const stallText = "Давно нет ответа";
 
     for (const part of parts) {
       if (part.type === "think") {
@@ -587,12 +549,11 @@
         const isThinking = !part.closed;
         const isOpen = openIndices ? openIndices.has(idx) : false;
         const thinkStalled = isThinking && isStalled;
-        const label = isThinking ? (thinkStalled ? stallText : livePhrase) : "Размышления";
+        const label = isThinking ? (thinkStalled ? stallText : "Размышляю…") : "Размышления";
         const tail = isThinking ? extractThinkTail(part.value) : "";
         const tailHtml = tail
           ? `<div class="think-tail-preview" aria-hidden="true"><span class="think-tail-text">${escapeHtml(tail)}</span></div>`
           : "";
-        if (isThinking) ensureThinkingTicker();
         const timerHtml = isThinking
           ? `<span class="think-elapsed" data-thinking-timer="1"${!thinkStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`
           : "";
@@ -615,8 +576,7 @@
 
     if (options.streaming) {
       if (!String(raw || "").trim()) {
-        ensureThinkingTicker();
-        const inlineLabel = isStalled ? stallText : livePhrase;
+        const inlineLabel = isStalled ? stallText : "Жду ответ…";
         const inlineTimer = `<span class="think-elapsed" data-thinking-timer="1"${!isStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`;
         html += `<span class="thinking-inline-wrap${isStalled ? " is-stalled" : ""}"${isStalled ? ' data-thinking-stalled="1"' : ""}><span class="streaming-dot" aria-label="Генерация ответа"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(inlineLabel)}</span>${inlineTimer}</span>`;
       } else {

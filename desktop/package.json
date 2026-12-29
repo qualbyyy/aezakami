@@ -1,6 +1,6 @@
 {
   "name": "aezakami-agent",
-  "version": "0.7.1-litertlm-beta3",
+  "version": "0.7.1-litertlm-beta4",
   "private": true,
   "type": "module",
   "scripts": {

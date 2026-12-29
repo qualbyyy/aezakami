@@ -16,6 +16,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -236,6 +237,13 @@ class MainActivity : TauriActivity() {
 class AndroidAgentBridge(private val activity: MainActivity) {
   @JavascriptInterface
   fun isAvailable(): Boolean = true
+
+  @JavascriptInterface
+  fun performSettingsHaptic() {
+    activity.runOnUiThread {
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+  }
 
   @JavascriptInterface
   fun getAppProjectsDir(): String {

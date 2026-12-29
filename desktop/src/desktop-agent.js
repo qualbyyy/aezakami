@@ -1753,6 +1753,7 @@
   let planModeBadge = null;
   let emptyFolderBtn = null;
   let modeMenuRow = null;
+  let trustMenuBtn = null;
   let modeMenuActBtn = null;
   let modeMenuPlanBtn = null;
   let menuAgentDivider = null;
@@ -2039,13 +2040,13 @@
     if (!Array.isArray(steps) || steps.length === 0) return "";
     const last = steps[steps.length - 1];
     const errs = steps.filter((s) => s?.kind === "error").length;
-    if (steps.length === 1) return humanStepTitle(last);
+    if (steps.length === 1) return last?.kind === "edit" ? "Правка файла" : humanStepTitle(last);
     const hasGh = steps.some((s) => /github/i.test(String(s?.desc || "")));
     const hasEdit = steps.some((s) => s?.kind === "edit");
     const hasCmd = steps.some((s) => s?.kind === "cmd");
     if (errs > 0) return `${humanStepTitle(last)}`;
     if (hasGh) return `Работа с GitHub · ${humanStepTitle(last)}`;
-    if (hasEdit) return `Обновил файлы · ${humanStepTitle(last)}`;
+    if (hasEdit) return "Работа с файлами";
     if (hasCmd) return `Выполнил команды · ${humanStepTitle(last)}`;
     return humanStepTitle(last);
   }
@@ -2088,7 +2089,7 @@
     copy.className = "aez-activity-copy";
     const titleEl = document.createElement("span");
     titleEl.className = "aez-activity-title";
-    titleEl.textContent = current || (items.length
+    titleEl.textContent = current || (!items.length && steps.some((step) => step.snapshotId) ? "Действия агента" : items.length
       ? done === items.length ? "Задача выполнена" : `Выполнено шагов: ${done} из ${items.length}`
       : summarizeSteps(steps));
     copy.appendChild(titleEl);
@@ -2242,7 +2243,7 @@
     wrap.append(trigger, drawer);
 
     const openable = [];
-    const seen = new Set();
+    const seen = new Set(steps.filter((step) => step.snapshotId).map((step) => String(step.target || "").trim()));
     for (const step of steps) {
       if (Array.isArray(step.openableFiles)) {
         for (const p of step.openableFiles) {
@@ -3260,10 +3261,11 @@
       totalAdd || totalDel
         ? `<span class="agent-diff-stat"><span class="agent-diff-line-add">+${totalAdd}</span><span class="agent-diff-line-del">-${totalDel}</span></span>`
         : "";
+    const filesLabel = uniqueFiles.length === 1 ? "Изменён 1 файл" : `Изменено файлов: ${uniqueFiles.length}`;
     meta.innerHTML =
       `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
       `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>` +
-      `<span>Изменено файлов: ${uniqueFiles.length}</span>${totalStatHtml}`;
+      `<span>${filesLabel}</span>${totalStatHtml}`;
 
     const allUndone = mutating.every((s) => s.undone);
     const undoAllBtn = document.createElement("button");
@@ -3316,25 +3318,49 @@
         entry.stats.added || entry.stats.deleted
           ? ` (+${entry.stats.added}/-${entry.stats.deleted})`
           : "";
-      chip.textContent = `${String(s.target || s.desc)}${fileStat}`;
-      chip.title = s.detail ? "Нажми, чтобы посмотреть diff" : String(s.target || "");
+      const path = String(s.target || "");
+      const fileName = path.split(/[\\/]/).pop() || s.desc;
+      chip.textContent = `${fileName}${fileStat}`;
+      chip.title = path || fileName;
+      chip.setAttribute("aria-expanded", "false");
       chip.addEventListener("click", () => {
-        if (!s.detail) return;
         if (activeDiffTarget === s) {
           activeDiffTarget = null;
           diffBox.hidden = true;
           chip.classList.remove("is-active");
+          chip.setAttribute("aria-expanded", "false");
           return;
         }
-        filesRow.querySelectorAll(".agent-checkpoint-file-chip").forEach((c) => c.classList.remove("is-active"));
+        filesRow.querySelectorAll(".agent-checkpoint-file-chip").forEach((button) => {
+          button.classList.remove("is-active");
+          button.setAttribute("aria-expanded", "false");
+        });
         activeDiffTarget = s;
         chip.classList.add("is-active");
-        diffBox.innerHTML = formatDiffHtml(String(s.detail).slice(0, 8000));
+        chip.setAttribute("aria-expanded", "true");
+        diffBox.textContent = path;
+        if (s.detail) {
+          const diff = document.createElement("div");
+          diff.innerHTML = formatDiffHtml(String(s.detail).slice(0, 8000));
+          diffBox.appendChild(diff);
+        }
         diffBox.hidden = false;
       });
       wrap.appendChild(chip);
 
-      if (!androidBridge && agentCapabilities.openInOs && s.target && !String(s.target).includes("→")) {
+      if (androidBridge && s.openableFiles?.includes(path)) {
+        const share = document.createElement("button");
+        share.type = "button";
+        share.className = "agent-checkpoint-file-mini";
+        share.title = `Поделиться ${fileName}`;
+        share.setAttribute("aria-label", share.title);
+        share.innerHTML = '<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4m-6 8 6 4"/></svg>';
+        onBusyClick(share, async () => {
+          const absolutePath = await invoke("resolve_workspace_file_abs", { path });
+          if (absolutePath) androidBridge.shareFile(String(absolutePath));
+        });
+        wrap.appendChild(share);
+      } else if (!androidBridge && agentCapabilities.openInOs && s.target && !path.includes("→")) {
         const openMini = document.createElement("button");
         openMini.type = "button";
         openMini.className = "agent-checkpoint-file-mini";
@@ -6767,11 +6793,11 @@
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
     window.QChatProviders.sendChat = async function (params) {
+      if (isInternalUtilityChatCall(params)) return origSendChat(params);
       const expandedMessages = expandSkillTokensInMessages(params?.messages);
       const effectiveParams =
         expandedMessages === params?.messages ? params : { ...params, messages: expandedMessages };
       syncSkillTokenBackdrop(document.getElementById("promptInput"));
-      if (isInternalUtilityChatCall(effectiveParams)) return origSendChat(effectiveParams);
       if (!isAgentActive()) {
         if (agentEnabled || !hasAgentSources()) return origSendChat(effectiveParams);
         const systemPrompt = [
@@ -6927,7 +6953,7 @@
       }
     }
 
-    folderChip.hidden = !agentEnabled;
+    folderChip.hidden = !agentEnabled || !workspace;
     if (workspace && agentEnabled) {
       folderChip.dataset.active = "true";
       folderChipName.textContent = workspace.name;
@@ -6940,10 +6966,9 @@
       folderChip.querySelector(".desktop-folder-chip-btn")?.setAttribute("aria-label", "Выбрать рабочую папку");
     }
 
-    // Show GitHub chip always on Desktop & Android so GitHub Hub is 1 click away
     if (githubChip) {
       if (agentCapabilities.github) {
-        githubChip.hidden = false;
+        githubChip.hidden = !ghActive || !agentEnabled;
         if (ghActive) {
           const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
           githubChip.dataset.active = "true";
@@ -6993,6 +7018,7 @@
     if (!active) {
       if (folderMenuClearBtn) folderMenuClearBtn.hidden = true;
       trustBtn.hidden = true;
+      if (trustMenuBtn) trustMenuBtn.hidden = true;
       if (modeSegWrap) modeSegWrap.hidden = true;
       if (planModeBadge) planModeBadge.hidden = true;
       if (rulesBtn) rulesBtn.hidden = true;
@@ -7056,12 +7082,16 @@
       planModeBadge.hidden = agentMode !== "plan";
     }
 
-    trustBtn.hidden = false;
+    trustBtn.hidden = trustMode === "ask";
     const mode = TRUST_MODES.find((m) => m.id === trustMode) || TRUST_MODES[0];
     trustBtn.innerHTML = `${getTrustIconSvg(mode.id)}<span>${escHtml(mode.label)}</span>`;
     trustBtn.dataset.mode = mode.id;
     trustBtn.title = `Разрешения: ${mode.label} — нажми, чтобы сменить`;
     trustBtn.setAttribute("aria-label", `Разрешения: ${mode.label}`);
+    if (trustMenuBtn) {
+      trustMenuBtn.hidden = false;
+      trustMenuBtn.querySelector(".composer-menu-state").textContent = mode.label;
+    }
 
     if (composerBox) composerBox.classList.add("is-agent-mode");
     document.getElementById("composerMetaRow")?.classList.add("is-agent-mode");
@@ -7099,7 +7129,7 @@
     }
   }
 
-  function openTrustPopover() {
+  function openTrustPopover(anchor = trustBtn) {
     if (!trustPopover || !trustBtn) return;
     trustPopover.innerHTML = "";
     for (const mode of TRUST_MODES) {
@@ -7121,7 +7151,7 @@
       "Скрипты и команды запускаются с правами твоей учётной записи внутри выбранной папки.";
     if (agentCapabilities.terminal || agentCapabilities.scripts) trustPopover.appendChild(note);
     trustPopover.hidden = false;
-    const rect = trustBtn.getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
     const popW = trustPopover.offsetWidth || 240;
     const popH = trustPopover.offsetHeight || 180;
     const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
@@ -8867,7 +8897,7 @@
 
     settingsSkillsTabBtn.addEventListener("click", (e) => {
       e.stopImmediatePropagation();
-      document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((b) => {
+      document.querySelectorAll("#settingsModal .modal-inner > .m3-segmented-tabs > .m3-seg-tab").forEach((b) => {
         if (b.closest("#tabSkills")) return;
         const active = b === settingsSkillsTabBtn;
         b.classList.toggle("active", active);
@@ -8884,7 +8914,7 @@
     });
 
     // Hide our pane whenever any built-in settings tab is clicked
-    document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
+    document.querySelectorAll("#settingsModal .modal-inner > .m3-segmented-tabs > .m3-seg-tab").forEach((btn) => {
       if (btn === settingsSkillsTabBtn) return;
       btn.addEventListener("click", hideSettingsSkillsPane);
     });
@@ -9848,6 +9878,20 @@
       } else {
         menu.append(menuAgentDivider, modeMenuRow, rulesMenuBtn, skillsMenuBtn);
       }
+
+      trustMenuBtn = document.createElement("button");
+      trustMenuBtn.type = "button";
+      trustMenuBtn.className = "tool-chip composer-menu-item";
+      trustMenuBtn.hidden = true;
+      trustMenuBtn.innerHTML = `${getTrustIconSvg("ask")}<span class="tool-chip-label">Разрешения</span><span class="composer-menu-state"></span>`;
+      trustMenuBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const plus = document.getElementById("mobileToolsBtn");
+        menu.classList.remove("is-open");
+        plus.setAttribute("aria-expanded", "false");
+        openTrustPopover(plus);
+      });
+      modeMenuRow.after(trustMenuBtn);
     }
 
     // 2. Add compact folder / GitHub chips + trust mode pill + skills button inside .composer-active-chips
@@ -11644,7 +11688,11 @@
     return track;
   }
 
+  const localPanelRefreshTimers = new WeakMap();
+
   function renderAndroidLocalPanel(container, opts = {}) {
+    clearTimeout(localPanelRefreshTimers.get(container));
+    localPanelRefreshTimers.delete(container);
     const st = readAndroidLocalState();
     container.innerHTML = "";
     if (!st) {
@@ -11655,6 +11703,14 @@
     const storage = st.storage || {};
     const models = Array.isArray(st.models) ? st.models : [];
     const activeModel = String(opts.activeModel || "").trim();
+    const refreshAfterChoice = () => {
+      clearTimeout(localPanelRefreshTimers.get(container));
+      const delay = document.documentElement.dataset.motion === "off" ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 180;
+      localPanelRefreshTimers.set(container, setTimeout(() => {
+        if (container.isConnected) renderAndroidLocalPanel(container, opts);
+      }, delay));
+    };
 
     // Flat borderless settings strip (visually distinct from downloadable model cards below)
     const strip = document.createElement("div");
@@ -11668,6 +11724,7 @@
     const seg = document.createElement("div");
     seg.className = "local-backend-seg";
     const curPref = String(runtime.preferredBackend || "auto");
+    const backendButtons = new Map();
     for (const opt of [
       { id: "auto", label: "Авто" },
       { id: "npu", label: "NPU" },
@@ -11678,10 +11735,18 @@
       b.type = "button";
       b.className = `local-backend-btn${curPref === opt.id ? " is-active" : ""}`;
       b.textContent = opt.label;
+      b.setAttribute("aria-pressed", String(curPref === opt.id));
       b.addEventListener("click", () => {
         androidLocalBridge.setPreferredBackend(opt.id);
-        renderAndroidLocalPanel(container, opts);
+        const selected = readAndroidLocalState()?.runtime?.preferredBackend || opt.id;
+        for (const [id, button] of backendButtons) {
+          const active = id === selected;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", String(active));
+        }
+        refreshAfterChoice();
       });
+      backendButtons.set(opt.id, b);
       seg.appendChild(b);
     }
     backendRow.append(backendLabel, seg);
@@ -11696,6 +11761,7 @@
     const ctxSeg = document.createElement("div");
     ctxSeg.className = "local-backend-seg";
     const curCtx = Number(runtime.contextOverrideTokens || 0);
+    const contextButtons = new Map();
     for (const opt of [
       { val: 0, label: "Авто" },
       { val: 2048, label: "2K" },
@@ -11706,9 +11772,17 @@
       cb.type = "button";
       cb.className = `local-backend-btn${curCtx === opt.val ? " is-active" : ""}`;
       cb.textContent = opt.label;
+      contextButtons.set(opt.val, cb);
+      cb.setAttribute("aria-pressed", String(curCtx === opt.val));
       cb.addEventListener("click", () => {
         androidLocalBridge.setContextLimit?.(opt.val);
-        renderAndroidLocalPanel(container, opts);
+        const selected = Number(readAndroidLocalState()?.runtime?.contextOverrideTokens ?? opt.val);
+        for (const [tokens, button] of contextButtons) {
+          const active = tokens === selected;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-pressed", String(active));
+        }
+        refreshAfterChoice();
       });
       ctxSeg.appendChild(cb);
     }

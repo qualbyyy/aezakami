@@ -189,3 +189,106 @@ test('closeTopWebLayer closes agentDownloadModal before stopChatRun', () => {
   assert.equal(closed, true);
   assert.deepEqual(events, ['agentDownloadModal']);
 });
+
+test('first title uses one cloud request without tools and preserves a manual rename', async () => {
+  const start = appSrc.indexOf('  function makeChatTitle(');
+  const end = appSrc.indexOf('  let toastClearTimer', start);
+  const message = { role: 'user', content: 'Как оформить рекламу' };
+  const chat = { id: 'one', title: message.content };
+  const requests = [];
+  let finishRequest;
+  const ctx = vm.createContext({
+    AbortController, URL, setTimeout, clearTimeout,
+    chats: [chat], activeChatId: chat.id,
+    isLocalProviderId: (id) => id === 'local_llm' || id === 'ollama',
+    isLocalEndpoint: (url) => url?.includes('localhost'),
+    cloudChatAccount: () => 'same-account',
+    getRuntimeSettings: () => ({}),
+    stripThinkBlocks: (text) => text,
+    closeUnclosedThink: (text) => text,
+    updateHeaderStatus() {}, saveChats() {}, scheduleCloudChatSync() {}, renderChatList() {},
+    sendChat(options) {
+      requests.push(options);
+      return new Promise((resolve) => { finishRequest = resolve; });
+    },
+  });
+  vm.runInContext(appSrc.slice(start, end), ctx);
+  for (const config of [
+    { providerId: 'local_llm' },
+    { providerId: 'ollama', baseUrl: 'https://example.com' },
+    { providerId: 'custom', baseUrl: 'http://192.168.1.10:1234' },
+  ]) await ctx.generateFirstChatTitle(chat, message, config);
+  assert.equal(requests.length, 0);
+
+  const cloud = { providerId: 'qualby_builtin', activeProjectId: 'project' };
+  const first = ctx.generateFirstChatTitle(chat, message, cloud);
+  await ctx.generateFirstChatTitle(chat, message, cloud);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].skipDesktopAgent, true);
+  assert.equal(requests[0].settings.activeProjectId, '');
+  finishRequest({ text: '"Оформление рекламы"' });
+  await first;
+  assert.equal(chat.title, 'Оформление рекламы');
+
+  const renamed = { id: 'two', title: message.content };
+  ctx.chats.push(renamed);
+  const second = ctx.generateFirstChatTitle(renamed, message, { providerId: 'openai', baseUrl: 'https://api.openai.com' });
+  renamed.title = 'Моё название';
+  renamed.titleManuallySet = true;
+  finishRequest({ text: 'Автоматическое название' });
+  await second;
+  assert.equal(renamed.title, 'Моё название');
+});
+
+test('thinking text remains stable during idle updates and reflects the current phase', () => {
+  const markdownSrc = readFileSync(new URL('../markdown.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({
+    window: {},
+    document: {},
+    setInterval() { assert.fail('The thinking label must never start a phrase ticker'); },
+  });
+  vm.runInContext(markdownSrc, ctx);
+  const render = ctx.window.QChatMarkdown.renderMarkdown;
+  assert.match(render('', { streaming: true }), /Жду ответ…/);
+  assert.match(render('<think>Первая мысль', { streaming: true, elapsedSec: 9 }), /Размышляю…/);
+  assert.match(render('<think>Первая мысль', { streaming: true, elapsedSec: 16 }), /Размышляю…/);
+  assert.match(render('', { streaming: true, stalled: true }), /Давно нет ответа/);
+  assert.match(render('<think>Готово</think>Ответ'), /Размышления/);
+});
+
+test('custom accents keep links readable on light and OLED surfaces', () => {
+  const source = readFileSync(new URL('../theme-init.js', import.meta.url), 'utf8');
+  const colors = new Map();
+  const window = { matchMedia: () => ({ matches: false }) };
+  const ctx = vm.createContext({
+    window,
+    localStorage: { getItem: () => null },
+    document: {
+      documentElement: {
+        dataset: {},
+        style: {
+          setProperty: (role, value) => colors.set(role, value),
+          removeProperty: (role) => colors.delete(role),
+        },
+      },
+      querySelectorAll: () => [],
+    },
+  });
+  vm.runInContext(source, ctx);
+  function brightness(hex) {
+    return hex.slice(1).match(/../g).reduce((total, pair, index) => {
+      const value = parseInt(pair, 16) / 255;
+      const channel = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      return total + channel * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+  }
+  for (const [theme, themeAccent] of [['light', '#A9C7FF'], ['oled', '#000000']]) {
+    window.QChatAppearance.apply({ theme, themeAccent });
+    const ink = brightness(colors.get('--md-primary')) + 0.05;
+    for (const role of ['--md-surface', '--md-surface-container-highest']) {
+      const surface = brightness(colors.get(role)) + 0.05;
+      assert.ok(Math.max(ink, surface) / Math.min(ink, surface) >= 4.5, `${theme}: ${role}`);
+    }
+    if (theme === 'oled') assert.equal(colors.get('--md-surface'), '#000000');
+  }
+});

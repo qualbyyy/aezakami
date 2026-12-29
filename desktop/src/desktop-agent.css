@@ -3930,3 +3930,22 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   gap: 6px;
   margin-top: 2px;
 }
+
+.composer-active-chips .desktop-plan-badge {
+  width: 34px;
+  justify-content: center;
+  padding: 0;
+}
+
+.composer-active-chips .desktop-plan-badge > span {
+  display: none;
+}
+
+.agent-checkpoint-file-wrap .agent-checkpoint-file-chip {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-checkpoint-file-wrap .agent-checkpoint-file-mini {
+  flex-shrink: 0;
+}

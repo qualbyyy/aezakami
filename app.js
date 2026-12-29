@@ -26,6 +26,7 @@
     getPreset,
     normalizeBaseUrl,
     isLocalEndpoint,
+    isLocalProviderId,
     isTelegramMiniApp,
     fetchModels,
     testConnection,
@@ -54,7 +55,7 @@
     filterPremiumModelIds,
     sendChat,
   } = window.QChatProviders;
-  const { renderMarkdown, escapeHtml } = window.QChatMarkdown;
+  const { renderMarkdown, escapeHtml, stripThinkBlocks } = window.QChatMarkdown;
   const DEFAULT_CFG = window.QCHAT_DEFAULTS || {};
 
   const STORAGE_KEYS = {
@@ -189,6 +190,12 @@
     webApiUrl: normalizeBaseUrl(DEFAULT_CFG.webApiUrl || ""),
     webAccessToken: "",
     theme: "dark",
+    themePalette: "material",
+    themeAccent: "",
+    uiMotion: true,
+    uiHaptics: false,
+    restoreChat: true,
+    chatTextScale: 1,
     personaId: "default",
     reasoningEffort: "auto",
     systemPrompt: "",
@@ -1338,60 +1345,36 @@
     return String(settings.keysByProvider?.[providerId] || "").trim();
   }
 
-  function updateThemeColorMeta(mode) {
-    const dark =
-      mode === "dark" ||
-      (mode === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    const hex = dark ? "#0E1013" : "#F7F6F2";
-    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
-      if (mode === "auto") {
-        const media = m.dataset.origMedia || m.getAttribute("media") || "";
-        if (media) m.setAttribute("media", media);
-        if (m.dataset.origContent) {
-          m.setAttribute("content", m.dataset.origContent);
-        }
-      } else {
-        if (!m.dataset.origMedia) {
-          m.dataset.origMedia = m.getAttribute("media") || "";
-        }
-        if (!m.dataset.origContent) {
-          m.dataset.origContent = m.getAttribute("content") || "";
-        }
-        m.removeAttribute("media");
-        m.setAttribute("content", hex);
-      }
-    });
-  }
-
   function applyThinkBlur(enabled) {
     document.documentElement.dataset.thinkBlur = enabled === false ? "off" : "on";
   }
 
   function applyTheme(mode) {
-    const valid = mode === "light" || mode === "dark" ? mode : "auto";
+    const valid = ["light", "dark", "oled"].includes(mode) ? mode : "auto";
     settings.theme = valid;
     if (valid === "auto") {
-      const tmaScheme = window.Telegram?.WebApp?.colorScheme;
-      if (tmaScheme === "light" || tmaScheme === "dark") {
-        document.documentElement.dataset.theme = tmaScheme;
-      } else {
-        delete document.documentElement.dataset.theme;
-      }
       els.themeToggleBtn.title = "Тема: системная";
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>`;
     } else if (valid === "light") {
-      document.documentElement.dataset.theme = "light";
       els.themeToggleBtn.title = "Тема: светлая";
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`;
     } else {
-      document.documentElement.dataset.theme = "dark";
-      els.themeToggleBtn.title = "Тема: тёмная";
+      els.themeToggleBtn.title = valid === "oled" ? "Тема: OLED" : "Тема: тёмная";
       els.themeIcon.innerHTML =
         `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
     }
-    updateThemeColorMeta(valid);
+    window.QChatAppearance.apply(settings);
+    const tg = window.Telegram?.WebApp;
+    if (tg && isTelegramMiniApp()) {
+      const background = document.querySelector('meta[name="theme-color"]')?.content;
+      if (background) {
+        tg.setHeaderColor?.(background);
+        tg.setBackgroundColor?.(background);
+      }
+    }
+    syncAppearanceControls();
   }
 
   function cycleTheme() {
@@ -1404,7 +1387,7 @@
               (explicit !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
             return isDarkNow ? "light" : "dark";
           })()
-        : settings.theme === "dark"
+        : settings.theme === "dark" || settings.theme === "oled"
           ? "light"
           : "dark";
 
@@ -1419,7 +1402,7 @@
       document.documentElement.classList.remove("is-theme-switching");
     };
 
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const reduceMotion = settings.uiMotion === false || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     if (typeof document.startViewTransition !== "function" || reduceMotion) {
       commitTheme();
       requestAnimationFrame(() => requestAnimationFrame(releaseThemeLock));
@@ -1475,11 +1458,14 @@
     if (els.webSearchStateBadge) {
       els.webSearchStateBadge.textContent = webSearchActive ? "Вкл" : "Выкл";
     }
+    const sourcesPanel = $("composerSourcesPanel");
+    sourcesPanel.classList.toggle("is-open", webSearchActive);
+    sourcesPanel.inert = !webSearchActive;
+    sourcesPanel.setAttribute("aria-hidden", String(!webSearchActive));
     if (els.searchStatusChip) {
-      els.searchStatusChip.hidden = false;
       els.searchStatusChip.setAttribute("aria-pressed", String(webSearchActive));
       els.searchStatusChip.title = webSearchActive
-        ? `Поиск в сети включён (${count} ист.) — нажми, чтобы выключить`
+        ? "Выключить поиск в сети"
         : "Включить поиск в сети";
     }
     if (els.searchStatusChipText) {
@@ -1560,7 +1546,7 @@
     els.personaBtnLabel.textContent = persona.name;
     els.personaBtn.setAttribute("aria-pressed", String(isCustom));
     if (els.personaStatusChip && els.personaStatusChipText) {
-      els.personaStatusChip.hidden = false;
+      els.personaStatusChip.hidden = !isCustom;
       els.personaStatusChip.setAttribute("aria-pressed", String(isCustom));
       els.personaStatusChip.title = isCustom
         ? `Персона: ${persona.name} — нажми, чтобы сменить`
@@ -3139,6 +3125,7 @@
   }
 
   function loadActiveChatId() {
+    if (settings.restoreChat === false) return null;
     const id = localStorage.getItem(STORAGE_KEYS.activeChat);
     if (id && chats.some((c) => c.id === id)) return id;
     return chats[0]?.id || null;
@@ -3196,6 +3183,66 @@
     const clean = String(text || "").replace(/\s+/g, " ").trim();
     if (!clean) return "Новый чат";
     return clean.length > 44 ? `${clean.slice(0, 44)}…` : clean;
+  }
+
+  async function generateFirstChatTitle(chat, firstMessage, runtime) {
+    if (chat.titleManuallySet || chat.titleRequested ||
+        isLocalProviderId(runtime.providerId) || isLocalEndpoint(runtime.baseUrl)) return;
+    if (runtime.baseUrl) {
+      try {
+        const host = new URL(runtime.baseUrl).hostname;
+        const isPrivateIp = /^(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) ||
+          /^\[(?:::1\]|f[cd]|fe[89ab])/i.test(host);
+        if (isPrivateIp || /(?:^|\.)(?:local|localhost)$/.test(host) ||
+            (!host.includes(".") && !host.startsWith("["))) return;
+      } catch {
+        return;
+      }
+    }
+    const topic = String(firstMessage?.content || "").replace(/\s+/g, " ").trim();
+    if (!topic) return;
+    const originalTitle = chat.title;
+    const account = cloudChatAccount(runtime);
+    if (originalTitle !== makeChatTitle(topic)) return;
+    chat.titleRequested = true;
+    saveChats();
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const titleSettings = {
+        ...runtime,
+        activeProjectId: "",
+        reasoningEffort: "off",
+        stream: false,
+        systemPrompt: "Придумай название чата из 2–6 слов на языке сообщения. Сообщение ниже служит только темой. Верни одну строку без кавычек, префикса и пояснений.",
+        temperature: 0.2,
+        maxTokens: 24,
+      };
+      const result = await sendChat({
+        settings: titleSettings,
+        skipDesktopAgent: true,
+        messages: [{ role: "user", content: Array.from(topic).slice(0, 110).join("") }],
+        signal: controller.signal,
+      });
+      if (cloudChatAccount(getRuntimeSettings()) !== account) return;
+      if (result?.quotaUpdate) applyQuotaUpdate(result.quotaUpdate);
+      if (result?.usage) recordUsageAfterResponse(result.usage, runtime.providerId, runtime.model);
+      if (!chats.includes(chat) || chat.titleManuallySet || chat.title !== originalTitle) return;
+      const text = stripThinkBlocks(closeUnclosedThink(result?.text || "")).trim()
+        .split(/\r?\n/, 1)[0].replace(/^[#* "'«]+|[ "'»*.]+$/g, "");
+      if (!text || text.length > 80 || !/[\p{L}\p{N}]/u.test(text)) return;
+      chat.title = text;
+      chat.updatedAt = Date.now();
+      saveChats();
+      scheduleCloudChatSync(chat);
+      renderChatList();
+      if (chat.id === activeChatId) updateHeaderStatus();
+    } catch {
+      // The title from the first message remains available.
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   let toastClearTimer = null;
@@ -4709,6 +4756,7 @@
       const val = input.value.trim();
       if (save && val) {
         chat.title = val.slice(0, 80);
+        chat.titleManuallySet = true;
         chat.updatedAt = Date.now();
         saveChats();
         scheduleCloudChatSync(chat);
@@ -5959,8 +6007,7 @@
     const getStreamTiming = () => {
       const now = Date.now();
       const elapsedSec = Math.max(0, Math.floor((now - streamWallStart) / 1000));
-      const idleSec = Math.max(0, Math.floor((now - lastDeltaAt) / 1000));
-      return { elapsedSec, idleSec, stalled: idleSec >= STALL_WARN_SEC };
+      return { elapsedSec, stalled: now - lastDeltaAt >= STALL_WARN_SEC * 1000 };
     };
 
     const updateLiveThinkingStatus = () => {
@@ -5969,7 +6016,7 @@
         document.querySelector(`#messagesList .msg-assistant[data-msg-id="${assistantMsg.id}"]`) ||
         (streamEl.isConnected ? streamEl : null);
       if (!liveEl) return;
-      const { elapsedSec, idleSec, stalled } = getStreamTiming();
+      const { elapsedSec, stalled } = getStreamTiming();
       const hosts = liveEl.querySelectorAll(".think-block.is-thinking, .thinking-inline-wrap");
       hosts.forEach((host) => {
         const labelEl = host.querySelector('[data-thinking-live="1"]');
@@ -5978,13 +6025,14 @@
           host.classList.add("is-stalled");
           host.setAttribute("data-thinking-stalled", "1");
           if (labelEl) {
-            labelEl.textContent = `Долго нет ответа (${idleSec} сек) — возможно, зависло`;
+            labelEl.textContent = "Давно нет ответа";
           }
           if (timerEl) timerEl.hidden = true;
         } else {
           if (host.hasAttribute("data-thinking-stalled")) {
             host.classList.remove("is-stalled");
             host.removeAttribute("data-thinking-stalled");
+            if (labelEl) labelEl.textContent = host.classList.contains("think-block") ? "Размышляю…" : "Жду ответ…";
           }
           if (timerEl) {
             timerEl.hidden = elapsedSec < 3;
@@ -6072,7 +6120,6 @@
         openThinkIndices,
         openCodeIndices,
         stalled: timing.stalled,
-        idleSec: timing.idleSec,
         elapsedSec: timing.elapsedSec,
       });
       if (savedThinkScroll.size > 0) {
@@ -6229,6 +6276,10 @@
       if (result?.usage) {
         recordUsageAfterResponse(result.usage, runtime.providerId, runtime.model);
       }
+      if (historyForApi.length === 1 && historyForApi[0].role === "user" &&
+          stripThinkBlocks(assistantMsg.content).trim()) {
+        void generateFirstChatTitle(chat, historyForApi[0], runtime);
+      }
     } catch (err) {
       assistantMsg.content = closeUnclosedThink(assistantMsg.content);
       if (err?.name === "AbortError") {
@@ -6294,6 +6345,7 @@
     modalEl.classList.remove("active");
     modalEl.setAttribute("aria-hidden", "true");
     if (modalEl === els.settingsModal) {
+      setSettingsSubpage("");
       applyThinkBlur(settings.thinkBlur !== false);
     }
   }
@@ -6386,13 +6438,157 @@
       .join("");
   }
 
+  const APPEARANCE_ACCENTS = [
+    ["Голубой", "#A9C7FF"], ["Зелёный", "#9BD5BA"], ["Персиковый", "#F3B18F"],
+    ["Сиреневый", "#CFB1FB"], ["Розовый", "#F3AAC0"],
+  ];
+
+  function setSettingsSubpage(page) {
+    const modal = els.settingsModal;
+    if (!modal) return;
+    const previous = modal.dataset.preferencesPage || "";
+    if (previous === page) return;
+    modal.dataset.preferencesPage = page;
+    const heading = $("settingsModalTitle");
+    heading.textContent = page === "appearance" ? "Оформление" : page === "app" ? "Приложение" : "Настройки";
+    $("settingsBackBtn").hidden = !page;
+    $("settingsAppearancePage").hidden = page !== "appearance";
+    $("settingsAppPage").hidden = page !== "app";
+    if (page || previous) $("tabParams").hidden = Boolean(page);
+    if (page) {
+      syncAppearanceControls();
+      modal.querySelector(".modal-card").scrollTop = 0;
+      $("settingsBackBtn").focus({ preventScroll: true });
+    } else if (previous) {
+      modal.querySelector(`[data-settings-page="${previous}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function syncAppearanceControls() {
+    const palette = settings.themePalette || "material";
+    const accent = window.QChatAppearance.normalizeAccent(settings.themeAccent);
+    els.settingsModal.querySelectorAll("[data-appearance-mode], [data-appearance-palette], [data-appearance-accent], [data-text-scale]").forEach((button) => {
+      const { appearanceMode, appearancePalette, appearanceAccent, textScale } = button.dataset;
+      const active = appearanceMode === settings.theme || appearancePalette === palette ||
+        appearanceAccent === accent || Number(textScale) === (settings.chatTextScale || 1);
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    const reset = $("appearanceResetAccent");
+    if (reset) reset.hidden = !accent;
+    $("appMotionCheckbox").checked = settings.uiMotion !== false;
+    $("appHapticsCheckbox").checked = settings.uiHaptics === true;
+    $("appRestoreCheckbox").checked = settings.restoreChat !== false;
+    $("appHapticsRow").hidden = typeof window.AndroidAgentBridge?.performSettingsHaptic !== "function";
+  }
+
+  function bindAppearanceSettings() {
+    const saveAppearance = () => {
+      applyTheme(settings.theme);
+      saveSettingsToStorage();
+    };
+    els.settingsModal.querySelectorAll("[data-settings-page]").forEach((button) => {
+      button.addEventListener("click", () => setSettingsSubpage(button.dataset.settingsPage));
+    });
+    $("settingsBackBtn").addEventListener("click", () => setSettingsSubpage(""));
+    for (const [id, palette] of Object.entries(window.QChatAppearance.palettes)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "appearance-palette";
+      button.dataset.appearancePalette = id;
+      const preview = document.createElement("span");
+      preview.className = "appearance-palette-sample";
+      preview.style.setProperty("--palette-background", palette.dark[0]);
+      preview.style.setProperty("--palette-accent", palette.dark[1]);
+      preview.setAttribute("aria-hidden", "true");
+      button.append(preview, document.createTextNode(palette.name));
+      button.addEventListener("click", () => {
+        settings.themePalette = id;
+        settings.themeAccent = "";
+        saveAppearance();
+      });
+      $("appearancePaletteButtons").appendChild(button);
+    }
+    for (const [name, color] of APPEARANCE_ACCENTS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "appearance-color";
+      button.dataset.appearanceAccent = color;
+      button.style.setProperty("--swatch", color);
+      button.setAttribute("aria-label", name);
+      button.title = name;
+      button.addEventListener("click", () => {
+        settings.themeAccent = color;
+        saveAppearance();
+      });
+      $("appearanceAccentButtons").appendChild(button);
+    }
+    const form = $("appearanceCustomForm");
+    const custom = document.createElement("button");
+    custom.type = "button";
+    custom.className = "btn-secondary";
+    custom.textContent = "Свой";
+    custom.setAttribute("aria-expanded", "false");
+    custom.setAttribute("aria-controls", form.id);
+    custom.addEventListener("click", () => {
+      form.hidden = !form.hidden;
+      custom.setAttribute("aria-expanded", String(!form.hidden));
+      if (!form.hidden) {
+        $("appearanceHexInput").value = settings.themeAccent || "";
+        $("appearanceHexInput").focus();
+      }
+    });
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.id = "appearanceResetAccent";
+    reset.className = "btn-secondary";
+    reset.textContent = "Из темы";
+    reset.addEventListener("click", () => {
+      settings.themeAccent = "";
+      saveAppearance();
+    });
+    $("appearanceAccentButtons").append(custom, reset);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const accent = window.QChatAppearance.normalizeAccent("#" + $("appearanceHexInput").value.replace(/^#/, ""));
+      if (!accent) return;
+      settings.themeAccent = accent;
+      form.hidden = true;
+      custom.setAttribute("aria-expanded", "false");
+      saveAppearance();
+      custom.focus({ preventScroll: true });
+    });
+
+    els.settingsModal.querySelectorAll("[data-appearance-mode], [data-text-scale]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (button.dataset.appearanceMode) settings.theme = button.dataset.appearanceMode;
+        else settings.chatTextScale = Number(button.dataset.textScale);
+        saveAppearance();
+      });
+    });
+    for (const [control, preference] of [
+      ["appMotionCheckbox", "uiMotion"], ["appHapticsCheckbox", "uiHaptics"], ["appRestoreCheckbox", "restoreChat"],
+    ]) {
+      $(control).addEventListener("change", (event) => {
+        settings[preference] = event.currentTarget.checked;
+        saveAppearance();
+        if (preference === "uiHaptics" && settings.uiHaptics) window.AndroidAgentBridge?.performSettingsHaptic?.();
+      });
+    }
+    window.QChatAppearance.systemTheme.addEventListener("change", () => {
+      if (settings.theme === "auto") applyTheme("auto");
+    });
+    syncAppearanceControls();
+  }
+
   function switchSettingsTab(tabName) {
     closeAllM3Selects();
+    setSettingsSubpage("");
     if (tabName === "prices" && !isPremiumUser()) {
       tabName = "tariff";
     }
     syncPricesTabVisibility();
-    document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
+    document.querySelectorAll("#settingsModal .modal-inner > .m3-segmented-tabs > .m3-seg-tab").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
@@ -7381,6 +7577,7 @@
         els.requestPlusBtn.disabled = false;
       }
     });
+    bindAppearanceSettings();
     els.themeToggleBtn.addEventListener("click", cycleTheme);
     els.micBtn.addEventListener("click", toggleDictation);
     els.voiceCancelBtn.addEventListener("click", cancelDictation);
@@ -7389,6 +7586,11 @@
       els.composerSecondaryTools.classList.remove("is-open");
       els.mobileToolsBtn.setAttribute("aria-expanded", "false");
     };
+
+    const menu = els.composerSecondaryTools;
+    const syncMenuInteractivity = () => { menu.inert = !menu.classList.contains("is-open"); };
+    new MutationObserver(syncMenuInteractivity).observe(menu, { attributes: true, attributeFilter: ["class"] });
+    syncMenuInteractivity();
 
     document.addEventListener("submit", (e) => {
       if (e.target?.classList?.contains("secret-form")) {
@@ -7579,8 +7781,16 @@
         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--safe-top")) ||
         parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--android-inset-top")) ||
         0;
-      const avail = Math.max(160, Math.floor(btnRect.top - safeTop - 22));
-      els.composerSecondaryTools.style.maxHeight = `${Math.min(640, avail)}px`;
+      const viewport = window.visualViewport;
+      const viewportTop = viewport?.offsetTop || 0;
+      const viewportBottom = viewportTop + (viewport?.height || window.innerHeight);
+      const headerBottom = document.querySelector(".top-bar")?.getBoundingClientRect().bottom || 0;
+      const menuTop = Math.max(viewportTop + safeTop, headerBottom + 20) + 6;
+      const above = Math.floor(btnRect.top - menuTop - 12);
+      const below = Math.floor(viewportBottom - btnRect.bottom - 16);
+      const opensBelow = above < 104 && below > above;
+      els.composerSecondaryTools.classList.toggle("opens-below", opensBelow);
+      els.composerSecondaryTools.style.maxHeight = `${Math.max(0, Math.min(640, opensBelow ? below : above))}px`;
     };
 
     els.mobileToolsBtn.addEventListener("click", (e) => {
@@ -7590,17 +7800,19 @@
       els.reasoningPopover.hidden = true;
       const open = els.composerSecondaryTools.classList.toggle("is-open");
       els.mobileToolsBtn.setAttribute("aria-expanded", String(open));
+      syncMenuInteractivity();
       if (open) {
         positionComposerToolsMenu();
         els.composerSecondaryTools.scrollTop = 0;
       }
     });
 
-    window.addEventListener("resize", () => {
-      if (els.composerSecondaryTools.classList.contains("is-open")) {
-        positionComposerToolsMenu();
-      }
-    });
+    const repositionComposerMenu = () => {
+      if (els.composerSecondaryTools.classList.contains("is-open")) positionComposerToolsMenu();
+    };
+    window.addEventListener("resize", repositionComposerMenu);
+    window.visualViewport?.addEventListener("resize", repositionComposerMenu);
+    window.visualViewport?.addEventListener("scroll", repositionComposerMenu);
 
     document.addEventListener("click", (e) => {
       if (
@@ -7742,7 +7954,6 @@
 
     const toggleWebSearch = () => {
       const nextState = !webSearchActive;
-      closeMobileToolsDrawer();
       if (nextState) {
         const ready =
           typeof hasConfiguredWebSearch === "function"
@@ -7756,12 +7967,14 @@
           webSearchActive = false;
           syncSearchUI();
           showToast("Выбери поисковик в Настройки → Поиск (есть DuckDuckGo без ключа)");
+          closeMobileToolsDrawer();
           openSettingsModal("search");
           return;
         }
       }
       webSearchActive = nextState;
       syncSearchUI();
+      if (settings.uiHaptics) window.AndroidAgentBridge?.performSettingsHaptic?.();
     };
     els.webSearchToggleBtn.addEventListener("click", toggleWebSearch);
     if (els.compactChatBtn) {
@@ -7786,7 +7999,7 @@
       });
     }
 
-    document.querySelectorAll("#settingsModal .m3-seg-tab").forEach((btn) => {
+    document.querySelectorAll("#settingsModal .modal-inner > .m3-segmented-tabs > .m3-seg-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
     });
 
@@ -8272,7 +8485,8 @@
         return true;
       }
       if (els.settingsModal?.classList.contains("active")) {
-        closeModal(els.settingsModal);
+        if (els.settingsModal.dataset.preferencesPage) setSettingsSubpage("");
+        else closeModal(els.settingsModal);
         return true;
       }
       if (els.exportModal?.classList.contains("active")) {
@@ -8344,7 +8558,10 @@
       }
     });
 
-    els.sendBtn.addEventListener("click", () => sendMessage());
+    els.sendBtn.addEventListener("click", () => {
+      if (settings.uiHaptics) window.AndroidAgentBridge?.performSettingsHaptic?.();
+      sendMessage();
+    });
     els.stopBtn.addEventListener("click", () => {
       stopChatRun(activeChatId, { byUser: true });
     });
@@ -8356,15 +8573,8 @@
     try {
       tg.ready();
       tg.expand();
-      const effectiveDark =
-        settings.theme === "dark" ||
-        (settings.theme === "auto" && (tg.colorScheme === "dark" || window.matchMedia("(prefers-color-scheme: dark)").matches));
-      if (settings.theme === "auto" && (tg.colorScheme === "dark" || tg.colorScheme === "light")) {
-        document.documentElement.dataset.theme = tg.colorScheme;
-      }
-      const bgHex = effectiveDark ? "#0E1013" : "#F7F6F2";
-      if (typeof tg.setHeaderColor === "function") tg.setHeaderColor(bgHex);
-      if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor(bgHex);
+      applyTheme(settings.theme);
+      tg.onEvent?.("themeChanged", () => applyTheme(settings.theme));
     } catch {
       // игнорируем
     }
@@ -8523,12 +8733,12 @@
             [4096, "4K"],
             [8192, "8K"],
           ]
-            .map(([val, lbl]) => `<button type="button" class="usage-local-ctx-btn${ctxOverride === val ? " is-active" : ""}" data-ctx="${val}">${lbl}</button>`)
+            .map(([val, lbl]) => `<button type="button" class="usage-local-ctx-btn${ctxOverride === val ? " is-active" : ""}" data-ctx="${val}" aria-pressed="${ctxOverride === val}">${lbl}</button>`)
             .join("") +
           `</div></div>`
         : "";
 
-      els.usagePopover.innerHTML =
+      const statsHtml =
         localContextHtml +
         `<div class="usage-pop-head">` +
         `<span class="usage-pop-title">Локальная модель</span>` +
@@ -8539,25 +8749,28 @@
         statRow("Последний ответ", lastAnswerSub, lastAnswerVal) +
         statRow("За сегодня", `${todayReqs} запр.`, `${formatTokensCompact(todayTok)} ток.`) +
         statRow("Ускоритель", hwSub, backendVal) +
-        `</div>` +
-        ctxSelectorHtml +
-        `<div class="usage-pop-footer has-split">` +
-        (bridgeStats?.loadedModelId
-          ? `<button type="button" class="usage-pop-link is-muted" id="usageLocalUnloadBtn">Выгрузить из RAM</button>`
-          : `<span class="usage-pop-link is-muted">Temp ${Number(settings.temperature ?? 0.7).toFixed(1)}</span>`) +
-        `<button type="button" class="usage-pop-link" id="usageOpenLocalSettingsBtn">Модели и параметры</button>` +
         `</div>`;
-
-      const ctxSeg = $("usageLocalCtxSeg");
-      if (ctxSeg && typeof window.QChatLocalBridge?.setContextLimit === "function") {
-        ctxSeg.querySelectorAll(".usage-local-ctx-btn").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const val = Number(btn.dataset.ctx || 0);
-            window.QChatLocalBridge.setContextLimit(val);
-            renderUsagePopover();
-          });
+      const footerHtml = (bridgeStats?.loadedModelId
+        ? `<button type="button" class="usage-pop-link is-muted" id="usageLocalUnloadBtn">Выгрузить из RAM</button>`
+        : `<span class="usage-pop-link is-muted">Temp ${Number(settings.temperature ?? 0.7).toFixed(1)}</span>`) +
+        `<button type="button" class="usage-pop-link" id="usageOpenLocalSettingsBtn">Модели и параметры</button>`;
+      const usageStats = els.usagePopover.querySelector(".usage-local-stats");
+      if (usageStats && Boolean($("usageLocalCtxSeg")) === Boolean(ctxSelectorHtml)) {
+        usageStats.innerHTML = statsHtml;
+        els.usagePopover.querySelector(".usage-pop-footer").innerHTML = footerHtml;
+      } else {
+        els.usagePopover.innerHTML = `<div class="usage-local-stats">${statsHtml}</div>` + ctxSelectorHtml +
+          `<div class="usage-pop-footer has-split">${footerHtml}</div>`;
+        $("usageLocalCtxSeg")?.addEventListener("click", (event) => {
+          const option = event.target.closest(".usage-local-ctx-btn");
+          if (option) window.QChatLocalBridge?.setContextLimit?.(Number(option.dataset.ctx));
         });
       }
+      $("usageLocalCtxSeg")?.querySelectorAll(".usage-local-ctx-btn").forEach((option) => {
+        const selected = Number(option.dataset.ctx) === ctxOverride;
+        option.classList.toggle("is-active", selected);
+        option.setAttribute("aria-pressed", String(selected));
+      });
       const unloadBtn = $("usageLocalUnloadBtn");
       if (unloadBtn && typeof window.QChatLocalBridge?.unloadModel === "function") {
         unloadBtn.addEventListener("click", () => {

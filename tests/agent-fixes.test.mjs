@@ -263,7 +263,7 @@ test('skill slash tokens are detected and expanded cleanly without breaking inde
   assert.ok(!expanded.includes('/Конспект и шпаргалка'));
 });
 
-test('updateDesktopUI keeps GitHub chip accessible before connect and alongside active folder', () => {
+test('updateDesktopUI shows folder and GitHub chips only for active selections', () => {
   const folderChip = makeEl('desktopFolderChip');
   const folderChipName = makeEl();
   const githubChip = makeEl('desktopGithubChip');
@@ -282,8 +282,8 @@ test('updateDesktopUI keeps GitHub chip accessible before connect and alongside 
     trustBtn,
   });
   h.window.__testUpdateUI();
-  assert.equal(folderChip.hidden, false);
-  assert.equal(githubChip.hidden, false);
+  assert.equal(folderChip.hidden, true);
+  assert.equal(githubChip.hidden, true);
   assert.equal(githubChip.dataset.active, 'false');
 
   h.window.__testSetState({
