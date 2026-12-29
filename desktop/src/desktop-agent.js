@@ -5409,7 +5409,7 @@
       }
     }
 
-    if (useProxy && !hasCustomProxy && !isLocalTarget(targetUrl) && desktopFetch) {
+    if (useProxy && (!hasCustomProxy || isLocalTarget(targetUrl)) && desktopFetch) {
       return await desktopFetch(targetUrl, { ...init, headers });
     }
 
@@ -5604,10 +5604,18 @@
     const decoder = new TextDecoder();
     let buffer = "";
     let fullContent = "";
+    let fullReasoning = "";
+    let reasoningOpen = false;
     let usage = null;
     const toolMap = new Map();
     let streamedToUser = false;
     let suppressedStream = false;
+
+    const buildStreamPreview = () => {
+      if (!fullReasoning) return fullContent;
+      if (reasoningOpen) return `<think>${fullReasoning}`;
+      return `<think>${fullReasoning}</think>\n\n${fullContent}`;
+    };
 
     const flushLine = (rawLine) => {
       const line = rawLine.trim();
@@ -5619,6 +5627,9 @@
         chunk = JSON.parse(payload);
       } catch {
         return;
+      }
+      if (chunk?.error?.message || typeof chunk?.error === "string") {
+        throw new Error(String(chunk.error.message || chunk.error));
       }
       if (chunk?.usage) usage = chunk.usage;
       const delta = chunk?.choices?.[0]?.delta;
@@ -5640,16 +5651,31 @@
         }
       }
 
+      const reasoningDelta = delta.reasoning_content || delta.reasoning;
+      if (typeof reasoningDelta === "string" && reasoningDelta) {
+        if (!reasoningOpen && !fullContent) {
+          reasoningOpen = true;
+        }
+        fullReasoning += reasoningDelta;
+        if (!suppressedStream && typeof onStreamDelta === "function") {
+          streamedToUser = true;
+          onStreamDelta(buildStreamPreview());
+        }
+      }
+
       if (typeof delta.content === "string" && delta.content) {
+        if (reasoningOpen) {
+          reasoningOpen = false;
+        }
         fullContent += delta.content;
         if (!suppressedStream && typeof onStreamDelta === "function") {
           // Wait until we have enough characters to be sure it isn't XML/DSML tool markup
-          if (fullContent.length >= 18 || fullContent.includes("\n")) {
-            if (looksLikeToolMarkupStart(fullContent)) {
+          if (fullContent.length >= 18 || fullContent.includes("\n") || fullReasoning) {
+            if (!fullReasoning && looksLikeToolMarkupStart(fullContent)) {
               suppressedStream = true;
             } else {
               streamedToUser = true;
-              onStreamDelta(fullContent);
+              onStreamDelta(buildStreamPreview());
             }
           }
         }
@@ -5675,8 +5701,12 @@
       .sort((a, b) => a[0] - b[0])
       .map(([, v]) => v)
       .filter((tc) => tc.function?.name);
+    const finalText =
+      fullReasoning && toolCalls.length === 0
+        ? `<think>${fullReasoning}</think>${fullContent ? `\n\n${fullContent}` : ""}`
+        : fullContent;
     return {
-      content: fullContent,
+      content: finalText,
       toolCalls,
       usage,
       streamedToUser: streamedToUser && !suppressedStream && toolCalls.length === 0,
@@ -5712,14 +5742,30 @@
 
     const preset = getPreset(settings.providerId);
     const isSyncedTg = String(settings.providerId || "").startsWith("tg:");
-    const isBuiltinProvider = preset.type === "builtin" && !isSyncedTg;
+    const isLocalMode = preset.type === "local" || settings.providerId === "local_llm";
+    const isBuiltinProvider = preset.type === "builtin" && !isSyncedTg && !isLocalMode;
     const usesWebApi = isBuiltinProvider || isSyncedTg;
     const webApiUrl = normalizeBaseUrl(settings.webApiUrl || window.QCHAT_DEFAULTS?.webApiUrl || "");
-    const baseUrl = normalizeBaseUrl(settings.baseUrl || "");
-    const model = String(settings.model || "").trim();
+    let baseUrl = normalizeBaseUrl(settings.baseUrl || "");
+    let model = String(settings.model || "").trim();
+    let localApiKey = String(settings.apiKey || "").trim();
     const useProxy = !usesWebApi;
 
-    if (usesWebApi) {
+    if (isLocalMode) {
+      const bridge = window.QChatLocalBridge;
+      if (bridge && typeof bridge.resolveEndpoint === "function") {
+        const resolved = await bridge.resolveEndpoint(settings);
+        if (resolved?.baseUrl) baseUrl = normalizeBaseUrl(resolved.baseUrl);
+        if (resolved?.model) model = String(resolved.model).trim();
+        if (resolved?.apiKey !== undefined) localApiKey = String(resolved.apiKey || "").trim();
+      }
+      if (!baseUrl) {
+        throw new Error(
+          "Локальный движок не готов. Скачай модель на Android или запусти Ollama / LM Studio / llama.cpp на ПК."
+        );
+      }
+      if (!model) throw new Error("Выбери локальную модель в списке моделей.");
+    } else if (usesWebApi) {
       if (!webApiUrl) throw new Error("Встроенная модель не настроена");
     } else {
       if (!baseUrl) throw new Error("Укажи Base URL в настройках");
@@ -5738,8 +5784,8 @@
     if (usesWebApi) {
       const token = String(settings.webAccessToken || "").trim();
       if (token) headers["Authorization"] = `Bearer ${token}`;
-    } else if (settings.apiKey) {
-      headers["Authorization"] = `Bearer ${String(settings.apiKey).trim()}`;
+    } else if (localApiKey) {
+      headers["Authorization"] = `Bearer ${localApiKey}`;
     }
 
     let isExtended = !isBuiltinProvider || isSyncedTg || lastServerExtended;
@@ -5766,12 +5812,20 @@
       }
     }
 
-    const searchInfo = await prepareAgentWebSearch({
-      settings,
-      messages,
-      webSearch: Boolean(webSearch),
-      signal,
-    });
+    let searchInfo = { sources: [], searchQuery: "", contextText: "", useOpenRouterWebTool: false };
+    try {
+      searchInfo = await prepareAgentWebSearch({
+        settings,
+        messages,
+        webSearch: Boolean(webSearch),
+        signal,
+      });
+    } catch (searchErr) {
+      if (searchErr?.name === "AbortError") throw searchErr;
+      if (!isLocalMode && !isLocalTarget(baseUrl)) {
+        throw searchErr;
+      }
+    }
     if (searchInfo.contextText) {
       systemPrompt = [systemPrompt, searchInfo.contextText].filter(Boolean).join("\n\n");
     }
@@ -6234,12 +6288,20 @@
       }
     }
 
-    const searchInfo = await prepareAgentWebSearch({
-      settings,
-      messages,
-      webSearch: Boolean(webSearch),
-      signal,
-    });
+    let searchInfo = { sources: [], searchQuery: "", contextText: "", useOpenRouterWebTool: false };
+    try {
+      searchInfo = await prepareAgentWebSearch({
+        settings,
+        messages,
+        webSearch: Boolean(webSearch),
+        signal,
+      });
+    } catch (searchErr) {
+      if (searchErr?.name === "AbortError") throw searchErr;
+      if (!isLocalMode && !isLocalTarget(baseUrl)) {
+        throw searchErr;
+      }
+    }
     if (searchInfo.contextText) {
       systemPrompt = `${systemPrompt}\n\n${searchInfo.contextText}`;
     }
@@ -6424,6 +6486,7 @@
     try {
       const s = settingsOverride || JSON.parse(localStorage.getItem("qchat_settings_v1") || "{}");
       const pid = String(s?.providerId || "qualby_builtin").trim();
+      if (pid === "local_llm") return true;
       if (!pid || pid === "qualby_builtin" || pid.startsWith("tg:")) return false;
       if (String(s?.apiKey || "").trim()) return true;
       if (String(s?.keysByProvider?.[pid] || "").trim()) return true;
@@ -11161,6 +11224,629 @@
     });
   }
 
+  /* ============================================================
+     Локальные LLM (Этап 1): Android LiteRT-LM + ПК автопоиск
+     ============================================================ */
+  const androidLocalBridge =
+    typeof window !== "undefined" && window.AndroidLocalLlmBridge?.isAvailable?.()
+      ? window.AndroidLocalLlmBridge
+      : null;
+
+  let localAndroidState = null;
+  let localDesktopServers = [];
+  let localDesktopScanning = false;
+  let localDesktopLastScanAt = 0;
+  let localEventThrottleTimer = null;
+
+  function formatBytesRu(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return "0 Б";
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(0)} МБ`;
+    if (n >= 1024) return `${(n / 1024).toFixed(0)} КБ`;
+    return `${n} Б`;
+  }
+
+  function formatSpeedRu(bps) {
+    const n = Number(bps) || 0;
+    if (n <= 0) return "";
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} МБ/с`;
+    return `${Math.max(1, Math.round(n / 1024))} КБ/с`;
+  }
+
+  function emitLocalModelsUpdated() {
+    if (typeof window === "undefined") return;
+    try {
+      window.dispatchEvent(new CustomEvent("aezakami:local-models-updated"));
+    } catch {
+      // ignore
+    }
+  }
+
+  function readAndroidLocalState() {
+    if (!androidLocalBridge) return null;
+    try {
+      const raw = androidLocalBridge.getStateJson?.();
+      if (raw) localAndroidState = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return localAndroidState;
+  }
+
+  async function refreshDesktopLocalServers({ force = false } = {}) {
+    if (androidLocalBridge) {
+      readAndroidLocalState();
+      emitLocalModelsUpdated();
+      return localAndroidState;
+    }
+    if (localDesktopScanning) return localDesktopServers;
+    if (!force && localDesktopLastScanAt && Date.now() - localDesktopLastScanAt < 8000) {
+      return localDesktopServers;
+    }
+    localDesktopScanning = true;
+    emitLocalModelsUpdated();
+    try {
+      const res = await invoke("discover_local_llm_servers");
+      if (Array.isArray(res?.servers)) {
+        localDesktopServers = res.servers;
+      }
+      localDesktopLastScanAt = Date.now();
+    } catch {
+      // keep previous snapshot
+    } finally {
+      localDesktopScanning = false;
+      emitLocalModelsUpdated();
+    }
+    return localDesktopServers;
+  }
+
+  function getLocalModelEntries() {
+    if (androidLocalBridge) {
+      const st = readAndroidLocalState();
+      const models = Array.isArray(st?.models) ? st.models : [];
+      const loadedBackend = st?.runtime?.loadedBackend || "";
+      return models
+        .filter((m) => m?.downloaded && m.role === "chat")
+        .map((m) => ({
+          id: m.id,
+          label: m.name || m.id,
+          badge: "Локально",
+          subLabel: m.loaded && loadedBackend ? `${loadedBackend}` : "LiteRT-LM",
+          baseUrl: "",
+        }));
+    }
+    const entries = [];
+    for (const srv of localDesktopServers) {
+      if (!srv?.online || !Array.isArray(srv.models)) continue;
+      for (const modelId of srv.models) {
+        entries.push({
+          id: String(modelId),
+          label: String(modelId),
+          badge: "Локально",
+          subLabel: srv.name || "Локально",
+          baseUrl: srv.baseUrl || "",
+        });
+      }
+    }
+    return entries;
+  }
+
+  function formatLocalModelLabel(modelId) {
+    const clean = String(modelId || "").trim();
+    if (!clean) return "";
+    if (androidLocalBridge) {
+      const st = localAndroidState || readAndroidLocalState();
+      const found = (st?.models || []).find((m) => m.id === clean);
+      if (found?.name) return found.name;
+    }
+    return clean;
+  }
+
+  async function resolveLocalEndpoint(settings) {
+    if (androidLocalBridge) {
+      let info = null;
+      try {
+        info = JSON.parse(androidLocalBridge.getBridgeInfo?.() || "{}");
+      } catch {
+        info = null;
+      }
+      const st = readAndroidLocalState();
+      const downloadedChats = (st?.models || []).filter((m) => m?.downloaded && m.role === "chat");
+      let model = String(settings?.model || "").trim();
+      if (!model && downloadedChats.length > 0) {
+        model = downloadedChats[0].id;
+      }
+      return {
+        baseUrl: String(info?.baseUrl || "").trim(),
+        apiKey: String(info?.apiKey || "").trim(),
+        model,
+      };
+    }
+
+    if (localDesktopServers.length === 0) {
+      await refreshDesktopLocalServers({ force: true });
+    }
+    const desiredModel = String(settings?.model || "").trim();
+    const desiredBase = normalizeUrl(settings?.baseUrl || "");
+    if (desiredBase && desiredModel) {
+      return { baseUrl: desiredBase, apiKey: "", model: desiredModel };
+    }
+    for (const srv of localDesktopServers) {
+      if (!srv?.online) continue;
+      if (desiredModel && Array.isArray(srv.models) && srv.models.includes(desiredModel)) {
+        return { baseUrl: srv.baseUrl, apiKey: "", model: desiredModel };
+      }
+    }
+    const firstOnline = localDesktopServers.find((s) => s?.online && s.models?.length > 0);
+    if (firstOnline) {
+      return {
+        baseUrl: firstOnline.baseUrl,
+        apiKey: "",
+        model: desiredModel || firstOnline.models[0],
+      };
+    }
+    return { baseUrl: desiredBase, apiKey: "", model: desiredModel };
+  }
+
+  function renderAndroidLocalPanel(container, opts = {}) {
+    const st = readAndroidLocalState();
+    container.innerHTML = "";
+    if (!st) {
+      container.innerHTML = `<p class="modal-hint">Нативный движок LiteRT-LM инициализируется…</p>`;
+      return;
+    }
+    const runtime = st.runtime || {};
+    const storage = st.storage || {};
+    const models = Array.isArray(st.models) ? st.models : [];
+    const activeModel = String(opts.activeModel || "").trim();
+
+    // Runtime & Resource Status Card
+    const statusCard = document.createElement("div");
+    statusCard.className = "local-status-card";
+
+    const statusTop = document.createElement("div");
+    statusTop.className = "local-status-top";
+    const statusTitle = document.createElement("div");
+    statusTitle.className = "local-status-title";
+    statusTitle.innerHTML = `<span>LiteRT-LM на устройстве</span><span class="model-popover-badge is-local">Локально</span>`;
+
+    const hwMeta = document.createElement("div");
+    hwMeta.className = "local-status-meta";
+    const parts = [];
+    if (runtime.soc) parts.push(runtime.npuHardwareDetected ? `${runtime.soc} · Hexagon NPU` : runtime.soc);
+    if (runtime.thermalLabel) parts.push(`Нагрев: ${runtime.thermalLabel}`);
+    if (runtime.totalRamBytes > 0) {
+      parts.push(`RAM: свободно ${formatBytesRu(runtime.availRamBytes)} / ${formatBytesRu(runtime.totalRamBytes)}`);
+    }
+    hwMeta.textContent = parts.join(" · ");
+    statusTop.append(statusTitle, hwMeta);
+    statusCard.appendChild(statusTop);
+
+    // Storage indicator
+    const storageRow = document.createElement("div");
+    storageRow.className = "local-storage-row";
+    const usedBytes = Number(storage.usedModelsBytes) || 0;
+    const freeBytes = Number(storage.freeBytes) || 0;
+    const totalBytes = Math.max(1, Number(storage.totalBytes) || usedBytes + freeBytes);
+    const usedPct = Math.min(100, Math.max(usedBytes > 0 ? 2 : 0, Math.round((usedBytes / totalBytes) * 100)));
+    storageRow.innerHTML =
+      `<div class="local-storage-labels">` +
+      `<span>Модели: <strong>${escHtml(formatBytesRu(usedBytes))}</strong></span>` +
+      `<span>Свободно: ${escHtml(formatBytesRu(freeBytes))}</span>` +
+      `</div>` +
+      `<div class="local-progress-track"><div class="local-progress-fill" style="width:${usedPct}%"></div></div>`;
+    statusCard.appendChild(storageRow);
+
+    // Active loaded model + unload button
+    if (runtime.loadedModelId) {
+      const loadedSpec = models.find((m) => m.id === runtime.loadedModelId);
+      const loadedRow = document.createElement("div");
+      loadedRow.className = "local-loaded-row";
+      const info = document.createElement("div");
+      info.className = "local-loaded-info";
+      info.innerHTML = `В памяти: <strong>${escHtml(loadedSpec?.name || runtime.loadedModelId)}</strong> · ${escHtml(runtime.loadedBackend || "CPU")} · контекст ${escHtml(String(runtime.loadedContextTokens || 0))}`;
+      const unloadBtn = document.createElement("button");
+      unloadBtn.type = "button";
+      unloadBtn.className = "btn-secondary local-compact-btn";
+      unloadBtn.textContent = "Выгрузить";
+      unloadBtn.addEventListener("click", () => {
+        androidLocalBridge.unloadModel();
+        renderAndroidLocalPanel(container, opts);
+      });
+      loadedRow.append(info, unloadBtn);
+      statusCard.appendChild(loadedRow);
+    }
+
+    // Backend selector (Auto / NPU / GPU / CPU)
+    const backendRow = document.createElement("div");
+    backendRow.className = "local-backend-row";
+    const backendLabel = document.createElement("span");
+    backendLabel.className = "local-backend-label";
+    backendLabel.textContent = "Ускоритель";
+    const seg = document.createElement("div");
+    seg.className = "local-backend-seg";
+    const curPref = String(runtime.preferredBackend || "auto");
+    for (const opt of [
+      { id: "auto", label: "Авто" },
+      { id: "npu", label: "NPU" },
+      { id: "gpu", label: "GPU" },
+      { id: "cpu", label: "CPU" },
+    ]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `local-backend-btn${curPref === opt.id ? " is-active" : ""}`;
+      b.textContent = opt.label;
+      b.addEventListener("click", () => {
+        androidLocalBridge.setPreferredBackend(opt.id);
+        renderAndroidLocalPanel(container, opts);
+      });
+      seg.appendChild(b);
+    }
+    backendRow.append(backendLabel, seg);
+    statusCard.appendChild(backendRow);
+    container.appendChild(statusCard);
+
+    // Model cards
+    const listEl = document.createElement("div");
+    listEl.className = "local-models-list";
+
+    for (const m of models) {
+      const isSelected = Boolean(m.downloaded && activeModel === m.id);
+      const card = document.createElement("div");
+      card.className = `local-model-card${isSelected ? " is-selected" : ""}`;
+
+      const head = document.createElement("div");
+      head.className = "local-model-head";
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "local-model-title-wrap";
+      const nameEl = document.createElement("div");
+      nameEl.className = "local-model-name";
+      nameEl.textContent = m.name || m.id;
+      titleWrap.appendChild(nameEl);
+      if (m.badge) {
+        const b = document.createElement("span");
+        b.className = `local-model-badge${m.recommended ? " is-rec" : ""}`;
+        b.textContent = m.badge;
+        titleWrap.appendChild(b);
+      }
+      const sizeEl = document.createElement("span");
+      sizeEl.className = "local-model-size";
+      sizeEl.textContent = formatBytesRu(m.sizeBytes);
+      head.append(titleWrap, sizeEl);
+
+      const desc = document.createElement("div");
+      desc.className = "local-model-desc";
+      desc.textContent = m.shortDesc || "";
+
+      const caps = document.createElement("div");
+      caps.className = "local-model-caps";
+      const capItems = [];
+      if (m.ramMb) capItems.push(`~${(m.ramMb / 1024).toFixed(1)} ГБ RAM`);
+      if (m.supportsVision) capItems.push("Фото");
+      if (m.supportsThinking) capItems.push("Размышления");
+      if (m.supportsTools) capItems.push("Агент");
+      if (m.gated) capItems.push("Нужен HF-токен");
+      caps.textContent = capItems.join(" · ");
+
+      card.append(head, desc, caps);
+
+      const dl = m.download;
+      if (dl && (dl.status === "downloading" || dl.status === "paused")) {
+        const progWrap = document.createElement("div");
+        progWrap.className = "local-dl-progress";
+        const speedTxt = formatSpeedRu(dl.speedBps);
+        progWrap.innerHTML =
+          `<div class="local-storage-labels">` +
+          `<span>${dl.status === "paused" ? "На паузе" : "Загрузка"}: ${dl.percent}%${speedTxt ? ` · ${escHtml(speedTxt)}` : ""}</span>` +
+          `<span>${escHtml(formatBytesRu(dl.downloadedBytes))} / ${escHtml(formatBytesRu(dl.totalBytes))}</span>` +
+          `</div>` +
+          `<div class="local-progress-track"><div class="local-progress-fill is-active" style="width:${dl.percent}%"></div></div>`;
+        card.appendChild(progWrap);
+      } else if (dl && dl.status === "error" && dl.error) {
+        const errEl = document.createElement("div");
+        errEl.className = "local-dl-error";
+        errEl.textContent = dl.error;
+        card.appendChild(errEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "local-model-actions";
+
+      if (m.downloaded) {
+        if (m.role === "chat") {
+          const selectBtn = document.createElement("button");
+          selectBtn.type = "button";
+          selectBtn.className = isSelected ? "save-btn local-compact-btn" : "btn-secondary local-compact-btn";
+          selectBtn.textContent = isSelected ? "Выбрана" : "Использовать";
+          selectBtn.disabled = isSelected;
+          selectBtn.addEventListener("click", () => {
+            if (typeof opts.onSelectModel === "function") opts.onSelectModel(m.id, "");
+            renderAndroidLocalPanel(container, { ...opts, activeModel: m.id });
+          });
+          actions.appendChild(selectBtn);
+        } else {
+          const readySpan = document.createElement("span");
+          readySpan.className = "local-ready-label";
+          readySpan.textContent = "Скачана (поиск/память)";
+          actions.appendChild(readySpan);
+        }
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-secondary btn-danger local-compact-btn";
+        delBtn.textContent = "Удалить";
+        delBtn.addEventListener("click", () => {
+          const overlay = document.createElement("div");
+          overlay.className = "agent-confirm-overlay";
+          overlay.setAttribute("role", "dialog");
+          overlay.setAttribute("aria-modal", "true");
+          const modalCard = document.createElement("div");
+          modalCard.className = "agent-confirm-card";
+          const h = document.createElement("h3");
+          h.className = "agent-confirm-title";
+          h.textContent = `Удалить ${m.name || m.id}?`;
+          const p = document.createElement("p");
+          p.className = "modal-hint";
+          p.style.margin = "0";
+          p.textContent = `Файл модели (${formatBytesRu(m.sizeBytes)}) будет удалён с устройства. Позже её можно будет скачать снова.`;
+          const act = document.createElement("div");
+          act.className = "agent-confirm-actions";
+          const cancelB = document.createElement("button");
+          cancelB.type = "button";
+          cancelB.className = "btn-secondary";
+          cancelB.textContent = "Отмена";
+          const okB = document.createElement("button");
+          okB.type = "button";
+          okB.className = "btn-secondary btn-danger";
+          okB.textContent = "Удалить";
+          const closeDlg = () => {
+            document.removeEventListener("keydown", onEsc);
+            overlay.remove();
+          };
+          const onEsc = (ev) => {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+              closeDlg();
+            }
+          };
+          cancelB.addEventListener("click", closeDlg);
+          okB.addEventListener("click", () => {
+            closeDlg();
+            androidLocalBridge.deleteModel(m.id);
+            renderAndroidLocalPanel(container, opts);
+          });
+          overlay.addEventListener("click", (ev) => {
+            if (ev.target === overlay) closeDlg();
+          });
+          document.addEventListener("keydown", onEsc);
+          act.append(cancelB, okB);
+          modalCard.append(h, p, act);
+          overlay.appendChild(modalCard);
+          document.body.appendChild(overlay);
+        });
+        actions.appendChild(delBtn);
+      } else if (dl && dl.status === "downloading") {
+        const pauseBtn = document.createElement("button");
+        pauseBtn.type = "button";
+        pauseBtn.className = "btn-secondary local-compact-btn";
+        pauseBtn.textContent = "Пауза";
+        pauseBtn.addEventListener("click", () => {
+          androidLocalBridge.pauseDownload(m.id);
+        });
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn-secondary btn-danger local-compact-btn";
+        cancelBtn.textContent = "Отменить";
+        cancelBtn.addEventListener("click", () => {
+          androidLocalBridge.cancelDownload(m.id);
+        });
+        actions.append(pauseBtn, cancelBtn);
+      } else {
+        const hasPartial = Number(m.partialBytes) > 0 || dl?.status === "paused";
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "save-btn local-compact-btn";
+        dlBtn.textContent = hasPartial ? "Продолжить загрузку" : "Скачать";
+        dlBtn.addEventListener("click", () => {
+          androidLocalBridge.startDownload(m.id);
+        });
+        actions.appendChild(dlBtn);
+        if (hasPartial) {
+          const dropPartBtn = document.createElement("button");
+          dropPartBtn.type = "button";
+          dropPartBtn.className = "btn-secondary local-compact-btn";
+          dropPartBtn.textContent = "Сбросить";
+          dropPartBtn.addEventListener("click", () => {
+            androidLocalBridge.cancelDownload(m.id);
+          });
+          actions.appendChild(dropPartBtn);
+        }
+      }
+
+      card.appendChild(actions);
+      listEl.appendChild(card);
+    }
+    container.appendChild(listEl);
+
+    // Optional HuggingFace token for gated models
+    const hfBox = document.createElement("details");
+    hfBox.className = "m3-advanced";
+    const hfSum = document.createElement("summary");
+    hfSum.textContent = st.hasHfToken
+      ? "Токен Hugging Face (сохранён)"
+      : "Токен Hugging Face (для Gemma 3 1B NPU и FunctionGemma)";
+    const hfBody = document.createElement("div");
+    hfBody.className = "m3-advanced-body";
+    const hfHint = document.createElement("p");
+    hfHint.className = "modal-hint";
+    hfHint.style.margin = "0 0 8px";
+    hfHint.textContent =
+      "Gemma 4 E2B, Gemma 4 E4B и EmbeddingGemma качаются без токена. Для защищённых лицензией моделей вставь read-токен с huggingface.co/settings/tokens.";
+    const hfRow = document.createElement("div");
+    hfRow.className = "setup-row";
+    const hfInp = document.createElement("input");
+    hfInp.type = "password";
+    hfInp.className = "text-input";
+    hfInp.placeholder = st.hasHfToken ? "Токен сохранён (введи новый чтобы заменить)" : "hf_...";
+    hfInp.autocomplete = "off";
+    const hfSaveBtn = document.createElement("button");
+    hfSaveBtn.type = "button";
+    hfSaveBtn.className = "btn-secondary";
+    hfSaveBtn.textContent = "Сохранить";
+    hfSaveBtn.addEventListener("click", () => {
+      androidLocalBridge.setHfToken(hfInp.value.trim());
+      hfInp.value = "";
+      notifySavedToast("Токен Hugging Face обновлён");
+      renderAndroidLocalPanel(container, opts);
+    });
+    hfRow.append(hfInp, hfSaveBtn);
+    hfBody.append(hfHint, hfRow);
+    hfBox.append(hfSum, hfBody);
+    container.appendChild(hfBox);
+  }
+
+  function renderDesktopLocalPanel(container, opts = {}) {
+    container.innerHTML = "";
+    const activeModel = String(opts.activeModel || "").trim();
+    const activeBase = normalizeUrl(opts.activeBaseUrl || "");
+
+    const headCard = document.createElement("div");
+    headCard.className = "local-status-card";
+    const headRow = document.createElement("div");
+    headRow.className = "local-desktop-head";
+    const titleBox = document.createElement("div");
+    titleBox.innerHTML =
+      `<div class="local-status-title"><span>Локальные серверы на ПК</span><span class="model-popover-badge is-local">Локально</span></div>` +
+      `<div class="local-status-meta">Автообнаружение Ollama, LM Studio, llama.cpp и vLLM без ключей и интернета</div>`;
+    const scanBtn = document.createElement("button");
+    scanBtn.type = "button";
+    scanBtn.className = "btn-secondary local-compact-btn";
+    scanBtn.disabled = localDesktopScanning;
+    scanBtn.textContent = localDesktopScanning ? "Ищу…" : "Найти серверы";
+    scanBtn.addEventListener("click", () => {
+      refreshDesktopLocalServers({ force: true });
+    });
+    headRow.append(titleBox, scanBtn);
+    headCard.appendChild(headRow);
+    container.appendChild(headCard);
+
+    if (!localDesktopLastScanAt && !localDesktopScanning) {
+      refreshDesktopLocalServers({ force: true });
+    }
+
+    const listEl = document.createElement("div");
+    listEl.className = "local-models-list";
+
+    const servers = localDesktopServers.length > 0
+      ? localDesktopServers
+      : [
+          { id: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", online: false, models: [] },
+          { id: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1", online: false, models: [] },
+          { id: "llamacpp", name: "llama.cpp", baseUrl: "http://127.0.0.1:8080/v1", online: false, models: [] },
+        ];
+
+    for (const srv of servers) {
+      const card = document.createElement("div");
+      card.className = `local-model-card${srv.online ? " is-online" : ""}`;
+
+      const head = document.createElement("div");
+      head.className = "local-model-head";
+      const left = document.createElement("div");
+      left.className = "local-model-title-wrap";
+      left.innerHTML =
+        `<div class="local-model-name">${escHtml(srv.name)}</div>` +
+        `<span class="local-srv-pill ${srv.online ? "is-online" : "is-offline"}">${srv.online ? "Запущен" : "Не найден"}</span>`;
+      const urlSpan = document.createElement("span");
+      urlSpan.className = "local-model-size";
+      urlSpan.textContent = srv.baseUrl.replace(/^http:\/\//, "");
+      head.append(left, urlSpan);
+      card.appendChild(head);
+
+      if (srv.online && Array.isArray(srv.models) && srv.models.length > 0) {
+        const chipsWrap = document.createElement("div");
+        chipsWrap.className = "local-srv-models";
+        for (const modelId of srv.models) {
+          const selected = activeModel === modelId && (!activeBase || activeBase === normalizeUrl(srv.baseUrl));
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `settings-model-chip${selected ? " active" : ""}`;
+          btn.textContent = modelId;
+          btn.title = `Подключить ${modelId} (${srv.name})`;
+          btn.addEventListener("click", () => {
+            if (typeof opts.onSelectModel === "function") {
+              opts.onSelectModel(modelId, srv.baseUrl);
+            }
+            notifySavedToast(`Локальная модель: ${modelId}`);
+            renderDesktopLocalPanel(container, { ...opts, activeModel: modelId, activeBaseUrl: srv.baseUrl });
+          });
+          chipsWrap.appendChild(btn);
+        }
+        card.appendChild(chipsWrap);
+      } else if (srv.online) {
+        const empty = document.createElement("div");
+        empty.className = "local-model-desc";
+        empty.textContent = "Сервер отвечает, но загруженных моделей пока нет.";
+        card.appendChild(empty);
+      }
+      listEl.appendChild(card);
+    }
+
+    container.appendChild(listEl);
+  }
+
+  window.__AEZAKAMI_LOCAL_LLM_EVENT__ = (eventName) => {
+    readAndroidLocalState();
+    const isProgress = String(eventName || "") === "download_progress";
+    if (isProgress) {
+      if (localEventThrottleTimer) return;
+      localEventThrottleTimer = setTimeout(() => {
+        localEventThrottleTimer = null;
+        emitLocalModelsUpdated();
+      }, 280);
+    } else {
+      if (localEventThrottleTimer) {
+        clearTimeout(localEventThrottleTimer);
+        localEventThrottleTimer = null;
+      }
+      emitLocalModelsUpdated();
+    }
+  };
+
+  window.QChatLocalBridge = {
+    platform: androidLocalBridge ? "android" : "desktop",
+    isAvailable: () => true,
+    refresh: (opts) => refreshDesktopLocalServers(opts),
+    getModelEntries: () => getLocalModelEntries(),
+    formatModelLabel: (id) => formatLocalModelLabel(id),
+    resolveEndpoint: (settings) => resolveLocalEndpoint(settings),
+    listModels: async () => {
+      await refreshDesktopLocalServers({ force: true });
+      return getLocalModelEntries().map((e) => e.id);
+    },
+    testConnection: async () => {
+      await refreshDesktopLocalServers({ force: true });
+      const models = getLocalModelEntries().map((e) => e.id);
+      return { ok: models.length > 0, count: models.length, models };
+    },
+    renderSettingsPanel: (container, opts) => {
+      if (!container) return;
+      if (androidLocalBridge) {
+        renderAndroidLocalPanel(container, opts);
+      } else {
+        renderDesktopLocalPanel(container, opts);
+      }
+    },
+  };
+
+  if (androidLocalBridge) {
+    readAndroidLocalState();
+  } else if (typeof setTimeout === "function") {
+    setTimeout(() => {
+      refreshDesktopLocalServers({ force: true }).catch(() => {});
+    }, 800);
+  }
+
   // Expose pure parser/stripper helpers for automated tests
   window.__AEZAKAMI_AGENT_TOOLS__ = {
     parseXmlToolCalls,
@@ -11168,6 +11854,8 @@
     formatNormalizedToolCalls,
     findSkillTokenRanges,
     expandSkillTokensInText,
+    hasByokProviderConfigured,
+    canUseDesktopAgent,
   };
 
   hookSendChat();

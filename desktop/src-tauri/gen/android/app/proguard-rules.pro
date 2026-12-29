@@ -3,4 +3,17 @@
 -keepclassmembers class ru.qualby.aezakamiai.AndroidAgentBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class ru.qualby.aezakamiai.AndroidLocalLlmBridge { *; }
+-keepclassmembers class ru.qualby.aezakamiai.AndroidLocalLlmBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keep class ru.qualby.aezakamiai.AgentForegroundService { *; }
+
+# Keep LiteRT-LM JNI classes, callbacks, and tool reflection metadata
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep interface com.google.ai.edge.litertlm.** { *; }
+-keepclassmembers class com.google.ai.edge.litertlm.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-dontwarn com.google.ai.edge.litertlm.**
+-dontwarn com.qualcomm.qti.**
+-dontwarn org.slf4j.**

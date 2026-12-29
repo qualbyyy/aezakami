@@ -73,6 +73,27 @@ android {
             )
         }
     }
+    packaging {
+        jniLibs {
+            pickFirsts.add("**/liblitertlm_jni.so")
+            // Keep Hexagon HTP core + V75/V79/V81 (SM8650/SM8750 Galaxy S25/SM8850);
+            // strip unused legacy DSP/CPU/GPU QNN payloads to keep APK lean.
+            excludes.addAll(
+                listOf(
+                    "**/libQnnCpu.so",
+                    "**/libQnnGpu.so",
+                    "**/libQnnSaver.so",
+                    "**/libQnnDsp*",
+                    "**/libQnnHtpV68*",
+                    "**/libQnnHtpV69*",
+                    "**/libQnnHtpV73*",
+                    "**/libQnnHtpNetRunExtensions.so",
+                    "**/libQnnHtpOptraceProfilingReader.so",
+                    "**/libQnnHtpProfilingReader.so",
+                )
+            )
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
@@ -98,6 +119,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.5.0")
+    implementation("com.qualcomm.qti:qnn-runtime:2.53.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

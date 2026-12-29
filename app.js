@@ -325,6 +325,7 @@
     settingsModalActions: $("settingsModalActions"),
     providerSelect: $("providerSelect"),
     builtinApiNote: $("builtinApiNote"),
+    localProviderPanel: $("localProviderPanel"),
     apiKeyFieldGroup: $("apiKeyFieldGroup"),
     modelFieldGroup: $("modelFieldGroup"),
     settingsModelsList: $("settingsModelsList"),
@@ -891,6 +892,7 @@
     const pid = String(cfg?.providerId || "").trim();
     if (!pid || pid === "default") return true;
     if (pid === "qualby_builtin") return false;
+    if (pid === "local_llm") return false;
     if (pid.startsWith("tg:")) {
       return !(Boolean(String(cfg?.webAccessToken || "").trim()) || isTelegramMiniApp());
     }
@@ -1228,6 +1230,18 @@
 
   function isBuiltinMode(providerId = settings.providerId) {
     return providerId === "qualby_builtin";
+  }
+
+  function isLocalProviderMode(providerId = settings.providerId) {
+    return providerId === "local_llm";
+  }
+
+  function isAnyLocalMode(providerId = settings.providerId, baseUrl = settings.baseUrl) {
+    return (
+      providerId === "local_llm" ||
+      providerId === "ollama" ||
+      isLocalEndpoint(normalizeBaseUrl(baseUrl || ""))
+    );
   }
 
   function isSyncedProviderMode(providerId = settings.providerId) {
@@ -2835,6 +2849,9 @@
     if (isBuiltinMode()) {
       return Boolean(settings.webApiUrl || DEFAULT_CFG.webApiUrl);
     }
+    if (isLocalProviderMode()) {
+      return Boolean(String(settings.model || "").trim());
+    }
     if (isSyncedProviderMode()) {
       return (Boolean(settings.webAccessToken) || isTelegramMiniApp()) && Boolean(settings.webApiUrl || DEFAULT_CFG.webApiUrl);
     }
@@ -3357,10 +3374,13 @@
     }
 
     const isPremSelected = isPremiumProviderMode() || (isPremium && builtin);
+    const isLocalSelected = isAnyLocalMode();
     els.modelDot.classList.toggle("ready", ready);
     els.modelDot.classList.toggle("is-premium", isPremSelected);
+    els.modelDot.classList.toggle("is-local", isLocalSelected && !isPremSelected);
     if (els.modelPillBtn) {
       els.modelPillBtn.classList.toggle("is-premium", isPremSelected);
+      els.modelPillBtn.classList.toggle("is-local", isLocalSelected && !isPremSelected);
     }
     els.setupBanner.hidden = ready;
 
@@ -3373,6 +3393,12 @@
         formatModelName(activePremModel) || "Премиум";
     } else if (builtin) {
       els.modelPillText.textContent = "Встроенная";
+    } else if (isLocalProviderMode() && ready) {
+      const localLabel =
+        window.QChatLocalBridge?.formatModelLabel?.(settings.model) ||
+        formatModelName(settings.model) ||
+        settings.model;
+      els.modelPillText.textContent = localLabel;
     } else if (ready) {
       els.modelPillText.textContent =
         formatModelName(settings.model) || getPreset(settings.providerId).label;
@@ -4148,10 +4174,17 @@
   function getUnifiedModelEntries() {
     const entries = [];
     const seen = new Set();
-    const pushEntry = (modelId, providerId, group, isBuiltin = false, customLabel = "") => {
+    const pushEntry = (
+      modelId,
+      providerId,
+      group,
+      isBuiltin = false,
+      customLabel = "",
+      extra = null
+    ) => {
       const cleanId = String(modelId || "").trim();
       if (!cleanId) return;
-      const key = `${providerId}::${cleanId}`;
+      const key = `${providerId}::${extra?.baseUrl || ""}::${cleanId}`;
       if (seen.has(key)) return;
       seen.add(key);
       entries.push({
@@ -4159,6 +4192,10 @@
         providerId,
         group: group || "Модели",
         isBuiltin,
+        isLocal: Boolean(extra?.isLocal),
+        badge: extra?.badge || "",
+        subLabel: extra?.subLabel || "",
+        baseUrl: extra?.baseUrl || "",
         label: customLabel || formatModelName(cleanId) || cleanId,
       });
     };
@@ -4176,7 +4213,38 @@
     }
 
     const builtinId = webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
-    pushEntry(builtinId, "qualby_builtin", "Встроенная", true, "Встроенная");
+    pushEntry(builtinId, "qualby_builtin", "Встроенная", true, "Встроенная", { badge: "Без ключа" });
+
+    // Секция «Локально» (Android LiteRT-LM модели на устройстве или ПК Ollama / LM Studio / llama.cpp)
+    const localBridgeEntries =
+      typeof window.QChatLocalBridge?.getModelEntries === "function"
+        ? window.QChatLocalBridge.getModelEntries()
+        : [];
+    if (Array.isArray(localBridgeEntries)) {
+      for (const item of localBridgeEntries) {
+        if (!item?.id) continue;
+        pushEntry(item.id, "local_llm", "Локально", false, item.label || item.id, {
+          isLocal: true,
+          badge: item.badge || "Локально",
+          subLabel: item.subLabel || "",
+          baseUrl: item.baseUrl || "",
+        });
+      }
+    }
+    if (isLocalProviderMode() && settings.model) {
+      pushEntry(
+        settings.model,
+        "local_llm",
+        "Локально",
+        false,
+        window.QChatLocalBridge?.formatModelLabel?.(settings.model) || formatModelName(settings.model) || settings.model,
+        {
+          isLocal: true,
+          badge: "Локально",
+          baseUrl: settings.baseUrl || "",
+        }
+      );
+    }
 
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
     for (const p of syncedProviders) {
@@ -4187,12 +4255,14 @@
       for (const mId of cached) pushEntry(mId, provKey, groupName, false);
     }
 
-    const localProv = isBuiltinMode() || isSyncedProviderMode() ? null : settings.providerId;
+    const localProv =
+      isBuiltinMode() || isSyncedProviderMode() || isLocalProviderMode() ? null : settings.providerId;
     if (localProv) {
       const groupName = getPreset(localProv).label || "Свой ключ";
       const localList = modelsCache[localProv] || getPreset(localProv).suggestedModels || [];
-      if (settings.model) pushEntry(settings.model, localProv, groupName, false);
-      for (const mId of localList) pushEntry(mId, localProv, groupName, false);
+      const extraLocal = localProv === "ollama" ? { isLocal: true, badge: "Локально" } : null;
+      if (settings.model) pushEntry(settings.model, localProv, groupName, false, "", extraLocal);
+      for (const mId of localList) pushEntry(mId, localProv, groupName, false, "", extraLocal);
     } else {
       for (const [pid, keyVal] of Object.entries(settings.keysByProvider || {})) {
         if (!String(keyVal || "").trim()) continue;
@@ -4211,6 +4281,8 @@
     settings.model = entry.id;
     if (entry.isBuiltin || String(entry.providerId).startsWith("tg:")) {
       settings.baseUrl = "";
+    } else if (entry.providerId === "local_llm") {
+      settings.baseUrl = entry.baseUrl || "";
     } else if (prevProvider !== entry.providerId || !settings.baseUrl) {
       settings.baseUrl = getPreset(entry.providerId).baseUrl;
     }
@@ -4275,23 +4347,60 @@
     let lastGroup = "";
     for (const entry of filtered) {
       const isPremEntry = entry.providerId === "tg:premium-exclusive";
+      const isLocalEntry = Boolean(entry.isLocal || entry.providerId === "local_llm");
       if (entry.group !== lastGroup) {
         lastGroup = entry.group;
         const sec = document.createElement("div");
-        sec.className = `model-popover-section${isPremEntry ? " is-premium" : ""}`;
+        sec.className = `model-popover-section${isPremEntry ? " is-premium" : ""}${isLocalEntry ? " is-local" : ""}`;
         sec.textContent = entry.group;
         els.modelPopoverList.appendChild(sec);
       }
       const isActive =
         (entry.isBuiltin && isBuiltinMode()) ||
-        (!entry.isBuiltin && settings.providerId === entry.providerId && settings.model === entry.id);
+        (!entry.isBuiltin &&
+          settings.providerId === entry.providerId &&
+          settings.model === entry.id &&
+          (!entry.baseUrl || !settings.baseUrl || normalizeBaseUrl(entry.baseUrl) === normalizeBaseUrl(settings.baseUrl)));
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `model-popover-item${isPremEntry ? " is-premium" : ""}${isActive ? " active" : ""}`;
-      btn.title = entry.id;
-      btn.innerHTML = `<span>${escapeHtml(entry.label)}</span>${isActive ? "<span>✓</span>" : ""}`;
+      btn.className = `model-popover-item${isPremEntry ? " is-premium" : ""}${isLocalEntry ? " is-local" : ""}${isActive ? " active" : ""}`;
+      btn.title = entry.subLabel ? `${entry.id} (${entry.subLabel})` : entry.id;
+      const rightMeta = entry.badge && !isActive && !entry.isBuiltin
+        ? `<span class="model-popover-badge${isLocalEntry ? " is-local" : ""}">${escapeHtml(entry.subLabel || entry.badge)}</span>`
+        : isActive
+          ? "<span>✓</span>"
+          : "";
+      btn.innerHTML = `<span class="model-popover-item-label">${escapeHtml(entry.label)}</span>${rightMeta}`;
       btn.addEventListener("click", () => applyModelSelection(entry));
       els.modelPopoverList.appendChild(btn);
+    }
+
+    if (!q && window.QChatLocalBridge) {
+      const hasLocalEntries = all.some((e) => e.providerId === "local_llm");
+      if (!hasLocalEntries) {
+        const sec = document.createElement("div");
+        sec.className = "model-popover-section is-local";
+        sec.textContent = "Локально";
+        els.modelPopoverList.appendChild(sec);
+      }
+      const manageBtn = document.createElement("button");
+      manageBtn.type = "button";
+      manageBtn.className = "model-popover-item is-local model-popover-local-action";
+      const isAndroidLocal = window.QChatLocalBridge.platform === "android";
+      const actionLabel = isAndroidLocal
+        ? (hasLocalEntries ? "Управление локальными моделями…" : "Скачать локальную модель…")
+        : (hasLocalEntries ? "Обновить локальные серверы…" : "Найти Ollama / LM Studio / llama.cpp…");
+      manageBtn.innerHTML = `<span class="model-popover-item-label">${escapeHtml(actionLabel)}</span><span class="model-popover-badge is-local">Локально</span>`;
+      manageBtn.addEventListener("click", () => {
+        closeModelPopover();
+        openSettingsModal("connection");
+        if (providerSelectCtrl) {
+          providerSelectCtrl.setValue("local_llm", { silent: true });
+          els.providerSelect.dataset.prev = "local_llm";
+          loadProviderIntoForm("local_llm");
+        }
+      });
+      els.modelPopoverList.appendChild(manageBtn);
     }
 
     const hasExact = filtered.some(
@@ -4345,7 +4454,16 @@
       );
     }
 
-    if (!isBuiltinMode() && !isSyncedProviderMode()) {
+    if (typeof window.QChatLocalBridge?.refresh === "function") {
+      try {
+        await window.QChatLocalBridge.refresh({ force: true });
+        totalLoaded += (window.QChatLocalBridge.getModelEntries?.() || []).length;
+      } catch {
+        // игнорируем
+      }
+    }
+
+    if (!isBuiltinMode() && !isSyncedProviderMode() && !isLocalProviderMode()) {
       const models = await fetchModels(runtime);
       saveModelsCache(settings.providerId, models);
       totalLoaded += models.length;
@@ -6136,6 +6254,11 @@
       items.push({ value: builtinPreset.id, label: builtinPreset.label, badge: "Без ключа" });
     }
 
+    const localPreset = PRESETS.find((p) => p.type === "local");
+    if (localPreset) {
+      items.push({ value: localPreset.id, label: localPreset.label, badge: "Локально" });
+    }
+
     if (isPremiumUser()) {
       items.push({
         value: "tg:premium-exclusive",
@@ -6154,8 +6277,8 @@
     }
 
     for (const preset of PRESETS) {
-      if (preset.type === "builtin") continue;
-      items.push({ value: preset.id, label: preset.label });
+      if (preset.type === "builtin" || preset.type === "local") continue;
+      items.push({ value: preset.id, label: preset.label, badge: preset.badge || "" });
     }
 
     if (
@@ -6203,6 +6326,7 @@
 
   function loadProviderIntoForm(providerId) {
     const isBuiltin = isBuiltinMode(providerId);
+    const isLocal = isLocalProviderMode(providerId);
     const isSynced = String(providerId || "").startsWith("tg:");
     const syncedList = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
     const syncedObj = isSynced ? syncedList.find((p) => `tg:${p.id}` === providerId) : null;
@@ -6212,11 +6336,42 @@
 
     const isCustomProvider = providerId === "custom";
     els.builtinApiNote.hidden = !isBuiltin;
-    els.apiKeyFieldGroup.hidden = isBuiltin || isSynced;
-    els.modelFieldGroup.hidden = isBuiltin;
-    els.advancedConnectionBox.hidden = isBuiltin || isSynced;
+    if (els.localProviderPanel) {
+      els.localProviderPanel.hidden = !isLocal;
+      if (isLocal) {
+        if (typeof window.QChatLocalBridge?.renderSettingsPanel === "function") {
+          window.QChatLocalBridge.renderSettingsPanel(els.localProviderPanel, {
+            activeModel: isCurrent ? settings.model : "",
+            activeBaseUrl: isCurrent ? settings.baseUrl : "",
+            onSelectModel: (modelId, baseUrl = "") => {
+              els.modelInput.value = modelId;
+              els.baseUrlInput.value = baseUrl;
+              draftModels.local_llm = modelId;
+              draftBaseUrls.local_llm = baseUrl;
+              settings.providerId = "local_llm";
+              settings.model = modelId;
+              settings.baseUrl = baseUrl;
+              saveSettingsToStorage();
+              updateReasoningUI();
+              updateHeaderStatus();
+              updateComposerState();
+              renderModelPopoverList();
+            },
+          });
+        } else {
+          els.localProviderPanel.innerHTML =
+            `<div class="local-web-fallback-note">` +
+            `<strong>Локальные модели офлайн</strong>` +
+            `<p class="modal-hint" style="margin:6px 0 0">На Android и ПК в приложении <strong>aezakami agent</strong> локальные модели работают без интернета и без ключей (LiteRT-LM на NPU/GPU телефона или автопоиск Ollama, LM Studio и llama.cpp на компьютере). В браузере можно выбрать «Локальный Ollama».</p>` +
+            `</div>`;
+        }
+      }
+    }
+    els.apiKeyFieldGroup.hidden = isBuiltin || isSynced || isLocal;
+    els.modelFieldGroup.hidden = isBuiltin || isLocal;
+    els.advancedConnectionBox.hidden = isBuiltin || isSynced || isLocal;
     if (els.baseUrlFieldGroup) {
-      els.baseUrlFieldGroup.hidden = isBuiltin || isSynced;
+      els.baseUrlFieldGroup.hidden = isBuiltin || isSynced || isLocal;
       if (isCustomProvider && els.apiKeyFieldGroup?.parentNode) {
         els.apiKeyFieldGroup.parentNode.insertBefore(els.baseUrlFieldGroup, els.apiKeyFieldGroup);
       } else if (els.advancedConnectionBody && els.baseUrlFieldGroup.parentNode !== els.advancedConnectionBody) {
@@ -6224,14 +6379,18 @@
       }
     }
     if (els.byokPricingBox) {
-      els.byokPricingBox.hidden = isBuiltin || isSynced;
+      els.byokPricingBox.hidden = isBuiltin || isSynced || isLocal;
     }
-    els.persistKeyRow.hidden = isBuiltin || isSynced;
+    els.persistKeyRow.hidden = isBuiltin || isSynced || isLocal;
 
     if (isSynced) {
       els.baseUrlInput.value = "";
       els.modelInput.value =
         draftModels[providerId] ?? (isCurrent ? settings.model : syncedObj?.defaultModel || "");
+      els.apiKeyInput.value = "";
+    } else if (isLocal) {
+      els.baseUrlInput.value = draftBaseUrls[providerId] ?? (isCurrent ? settings.baseUrl : "");
+      els.modelInput.value = draftModels[providerId] ?? (isCurrent ? settings.model : "");
       els.apiKeyInput.value = "";
     } else {
       els.baseUrlInput.value =
@@ -6245,7 +6404,7 @@
     els.healthStatus.textContent = "";
     els.healthStatus.className = "health-status";
 
-    if (isBuiltin) {
+    if (isBuiltin || isLocal) {
       updateDatalist([]);
     } else if (Array.isArray(modelsCache[providerId]) && modelsCache[providerId].length > 0) {
       updateDatalist(modelsCache[providerId]);
@@ -6256,7 +6415,7 @@
     } else {
       updateDatalist([]);
     }
-    if (!isBuiltin && !isSynced) {
+    if (!isBuiltin && !isSynced && !isLocal) {
       syncByokPriceInputs(providerId, els.modelInput.value.trim());
     }
   }
@@ -6443,8 +6602,9 @@
   function handleSaveSettings() {
     const form = collectFormSettings();
     const isBuiltin = isBuiltinMode(form.providerId);
+    const isLocal = isLocalProviderMode(form.providerId);
     const isSynced = String(form.providerId || "").startsWith("tg:");
-    if (!isBuiltin && !isSynced && !form.baseUrl) {
+    if (!isBuiltin && !isSynced && !isLocal && !form.baseUrl) {
       switchSettingsTab("connection");
       els.healthStatus.textContent =
         form.providerId === "custom"
@@ -6453,14 +6613,26 @@
       els.healthStatus.className = "health-status error";
       return;
     }
-    if (!isBuiltin && !isSynced && form.proxyMode === "custom" && !form.customProxyUrl) {
+    if (isLocal && !form.model) {
+      const localEntries = window.QChatLocalBridge?.getModelEntries?.() || [];
+      if (localEntries.length > 0) {
+        form.model = localEntries[0].id;
+        form.baseUrl = localEntries[0].baseUrl || "";
+      } else {
+        switchSettingsTab("connection");
+        els.healthStatus.textContent = "Сначала скачай или выбери локальную модель.";
+        els.healthStatus.className = "health-status error";
+        return;
+      }
+    }
+    if (!isBuiltin && !isSynced && !isLocal && form.proxyMode === "custom" && !form.customProxyUrl) {
       switchSettingsTab("connection");
       if (els.advancedConnectionBox) els.advancedConnectionBox.open = true;
       els.healthStatus.textContent = "Укажи URL своего CORS-прокси или выбери Cloudflare / Yandex.";
       els.healthStatus.className = "health-status error";
       return;
     }
-    if (!isBuiltin && !isSynced) {
+    if (!isBuiltin && !isSynced && !isLocal) {
       const preset = getPreset(form.providerId);
       if (preset.requiresKey && !isLocalEndpoint(form.baseUrl) && !form.apiKey) {
         switchSettingsTab("connection");
@@ -6470,7 +6642,7 @@
       }
     }
 
-    if (!isBuiltin && !isSynced) {
+    if (!isBuiltin && !isSynced && !isLocal) {
       draftKeys[form.providerId] = form.apiKey;
     }
     settings = {
@@ -6567,10 +6739,11 @@
   async function handleTestConnection() {
     const form = collectFormSettings();
     const isBuiltin = isBuiltinMode(form.providerId);
+    const isLocal = isLocalProviderMode(form.providerId);
     const isSynced = String(form.providerId || "").startsWith("tg:");
     switchSettingsTab("connection");
     els.testConnectionBtn.disabled = true;
-    els.healthStatus.textContent = "Проверяю подключение…";
+    els.healthStatus.textContent = isLocal ? "Проверяю локальные модели…" : "Проверяю подключение…";
     els.healthStatus.className = "health-status";
 
     try {
@@ -6580,6 +6753,13 @@
           ? "Связь есть. Встроенная модель доступна."
           : "Встроенная модель сейчас недоступна.";
         els.healthStatus.className = st?.available ? "health-status success" : "health-status error";
+      } else if (isLocal) {
+        const result = await testConnection(form);
+        els.healthStatus.textContent =
+          result.count > 0
+            ? `Локальный режим готов. Доступно моделей: ${result.count}.`
+            : "Локальные модели не найдены. Скачай модель или запусти локальный сервер.";
+        els.healthStatus.className = result.count > 0 ? "health-status success" : "health-status error";
       } else if (isSynced) {
         const models = await fetchWebSyncedModels(getRuntimeSettings(), form.providerId.slice(3));
         saveModelsCache(form.providerId, models);
@@ -7340,6 +7520,21 @@
     });
     els.setupBanner.addEventListener("click", () => openSettingsModal("connection"));
     els.closeSettingsBtn.addEventListener("click", () => closeModal(els.settingsModal));
+
+    window.addEventListener("aezakami:local-models-updated", () => {
+      updateHeaderStatus();
+      if (els.modelPopover && !els.modelPopover.hidden) {
+        renderModelPopoverList();
+      }
+      if (
+        els.localProviderPanel &&
+        !els.localProviderPanel.hidden &&
+        providerSelectCtrl?.getValue() === "local_llm" &&
+        typeof window.QChatLocalBridge?.renderSettingsPanel === "function"
+      ) {
+        loadProviderIntoForm("local_llm");
+      }
+    });
 
     const toggleWebSearch = () => {
       const nextState = !webSearchActive;

@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
 const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
+const MAX_LOCAL_REQUEST_BYTES: usize = 12 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 12;
 const REQUEST_TIMEOUT_SECS: u64 = 120;
@@ -370,9 +371,18 @@ pub async fn http_proxy_stream(
         );
     }
 
+    let is_local_loopback = url
+        .host_str()
+        .map(|h| url.scheme() == "http" && is_loopback_host(h))
+        .unwrap_or(false);
+    let max_body_limit = if is_local_loopback {
+        MAX_LOCAL_REQUEST_BYTES
+    } else {
+        MAX_REQUEST_BYTES
+    };
     let body_bytes = if let Some(b) = req.body {
-        if b.len() > MAX_REQUEST_BYTES {
-            return Err("Тело запроса превышает допустимый лимит (2 МБ).".to_string());
+        if b.len() > max_body_limit {
+            return Err("Тело запроса превышает допустимый лимит.".to_string());
         }
         Some(b)
     } else {

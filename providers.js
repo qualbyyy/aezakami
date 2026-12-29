@@ -17,6 +17,17 @@
       defaultModel: String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free"),
       keyPlaceholder: "Ключ не нужен",
       requiresKey: false,
+      badge: "Без ключа",
+    },
+    {
+      id: "local_llm",
+      label: "Локальные модели",
+      type: "local",
+      baseUrl: "",
+      defaultModel: "",
+      keyPlaceholder: "Ключ не нужен (работает офлайн)",
+      requiresKey: false,
+      badge: "Локально",
     },
     {
       id: "openrouter",
@@ -111,6 +122,7 @@
       defaultModel: "llama3.2",
       keyPlaceholder: "Не нужен (можно оставить пустым)",
       requiresKey: false,
+      badge: "Локально",
     },
     {
       id: "custom",
@@ -333,11 +345,21 @@
     return chars;
   }
 
-  function finalizeUsageStats({ rawUsage, model, inputChars, outputChars }) {
+  function finalizeUsageStats({ rawUsage, model, inputChars, outputChars, isLocal = false }) {
     const estimated = !rawUsage;
     const promptTokens = rawUsage ? rawUsage.promptTokens : estimateTokensFromChars(inputChars);
     const completionTokens = rawUsage ? rawUsage.completionTokens : estimateTokensFromChars(outputChars);
     const cacheReadTokens = rawUsage ? rawUsage.cacheReadTokens : 0;
+    if (isLocal) {
+      return {
+        promptTokens,
+        completionTokens,
+        cacheReadTokens,
+        costRub: 0,
+        priced: true,
+        estimated,
+      };
+    }
     const price = lookupModelPriceRub(model);
     let costRub = 0;
     let priced = false;
@@ -362,6 +384,10 @@
 
   function getPreset(id) {
     return PRESETS.find((p) => p.id === id) || PRESETS[0];
+  }
+
+  function isLocalProviderId(providerId) {
+    return providerId === "local_llm" || providerId === "ollama";
   }
 
   function normalizeBaseUrl(url) {
@@ -520,7 +546,7 @@
         ? Boolean(normalizeBaseUrl(settings.customProxyUrl || ""))
         : !proxyMode && Boolean(normalizeBaseUrl(settings.customProxyUrl || ""));
     const desktopFetch = getDesktopDirectFetch();
-    if (desktopFetch && !hasCustomProxy && !isLocalEndpoint(targetUrl)) {
+    if (desktopFetch && (!hasCustomProxy || isLocalEndpoint(targetUrl))) {
       const headers = buildHeaders(settings, hasBody);
       try {
         return await desktopFetch(targetUrl, { ...init, headers });
@@ -567,9 +593,22 @@
   }
 
   async function fetchModels(settings) {
+    const preset = getPreset(settings.providerId);
+    if (preset.type === "local") {
+      const bridge = typeof window !== "undefined" ? window.QChatLocalBridge : null;
+      if (bridge && typeof bridge.listModels === "function") {
+        return await bridge.listModels(settings);
+      }
+      const localUrl = normalizeBaseUrl(settings.baseUrl);
+      if (!localUrl) return [];
+      const res = await fetchViaProxy(`${localUrl}/models`, settings, { method: "GET" }, false);
+      if (!res.ok) throw new Error(await extractErrorMessage(res));
+      const data = await res.json();
+      const list = Array.isArray(data?.data) ? data.data : [];
+      return Array.from(new Set(list.map((i) => String(i.id || i.name || "")).filter(Boolean))).sort();
+    }
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
     if (!baseUrl) throw new Error("Укажи Base URL");
-    const preset = getPreset(settings.providerId);
     const res = await fetchViaProxy(`${baseUrl}/models`, settings, { method: "GET" }, false);
 
     if (!res.ok) {
@@ -591,10 +630,18 @@
   }
 
   async function testConnection(settings) {
+    const preset = getPreset(settings.providerId);
+    if (preset.type === "local") {
+      const bridge = typeof window !== "undefined" ? window.QChatLocalBridge : null;
+      if (bridge && typeof bridge.testConnection === "function") {
+        return await bridge.testConnection(settings);
+      }
+      const models = await fetchModels(settings);
+      return { ok: true, count: models.length, models };
+    }
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
     if (!baseUrl) throw new Error("Укажи Base URL");
 
-    const preset = getPreset(settings.providerId);
     if (preset.requiresKey && !String(settings.apiKey || "").trim() && !isLocalEndpoint(baseUrl)) {
       throw new Error("Введи API-ключ");
     }
@@ -1743,14 +1790,24 @@
           ) {
             useOpenRouterWebTool = true;
           } else {
-            sources = await runWebSearch({
-              settings,
-              query: searchQueryUsed,
-              maxResults: settings.searchMaxResults || 5,
-              signal,
-            });
-            const ctx = formatSearchContext(sources, searchQueryUsed);
-            systemPrompt = [baseSystemPrompt, ctx].filter(Boolean).join("\n\n");
+            try {
+              sources = await runWebSearch({
+                settings,
+                query: searchQueryUsed,
+                maxResults: settings.searchMaxResults || 5,
+                signal,
+              });
+              const ctx = formatSearchContext(sources, searchQueryUsed);
+              systemPrompt = [baseSystemPrompt, ctx].filter(Boolean).join("\n\n");
+            } catch (searchErr) {
+              if (searchErr?.name === "AbortError") throw searchErr;
+              if (preset.type === "local" || isLocalEndpoint(normalizeBaseUrl(settings.baseUrl))) {
+                sources = [];
+                searchQueryUsed = "";
+              } else {
+                throw searchErr;
+              }
+            }
           }
         }
       }
@@ -1777,6 +1834,47 @@
         quotaUpdate: result.quotaUpdate,
         usage: result.usage,
       };
+    }
+
+    if (preset.type === "local") {
+      const bridge = typeof window !== "undefined" ? window.QChatLocalBridge : null;
+      const resolved =
+        bridge && typeof bridge.resolveEndpoint === "function"
+          ? await bridge.resolveEndpoint(settings)
+          : {
+              baseUrl: normalizeBaseUrl(settings.baseUrl),
+              apiKey: String(settings.apiKey || "").trim(),
+              model: String(settings.model || "").trim(),
+            };
+      if (!resolved?.baseUrl) {
+        throw new Error(
+          "Локальный движок не готов. Скачай модель на Android или запусти Ollama / LM Studio / llama.cpp на ПК."
+        );
+      }
+      if (!resolved?.model) {
+        throw new Error("Выбери локальную модель в списке моделей.");
+      }
+      const localSettings = {
+        ...settings,
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey || "",
+        model: resolved.model,
+      };
+      const result = await sendOpenAI({
+        baseUrl: normalizeBaseUrl(resolved.baseUrl),
+        settings: localSettings,
+        model: resolved.model,
+        systemPrompt,
+        messages,
+        temperature,
+        maxTokens,
+        stream,
+        signal,
+        onDelta,
+        sources,
+        useOpenRouterWebTool: false,
+      });
+      return { text: result.text, sources, searchQuery: searchQueryUsed, usage: result.usage };
     }
 
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
@@ -2307,6 +2405,7 @@
         model,
         inputChars,
         outputChars: text.length,
+        isLocal: isLocalProviderId(settings.providerId) || isLocalEndpoint(baseUrl),
       });
       return { text, usage };
     }
@@ -2318,6 +2417,7 @@
       model,
       inputChars,
       outputChars: text.length,
+      isLocal: isLocalProviderId(settings.providerId) || isLocalEndpoint(baseUrl),
     });
     return { text, usage };
   }
@@ -2493,6 +2593,7 @@
     getPreset,
     normalizeBaseUrl,
     isLocalEndpoint,
+    isLocalProviderId,
     isTelegramMiniApp,
     fetchModels,
     testConnection,

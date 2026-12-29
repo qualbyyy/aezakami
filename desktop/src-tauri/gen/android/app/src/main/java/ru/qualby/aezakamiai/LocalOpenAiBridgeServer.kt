@@ -1,0 +1,513 @@
+package ru.qualby.aezakamiai
+
+import android.content.Context
+import android.util.Log
+import com.google.ai.edge.litertlm.ToolCall
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Lightweight loopback-only (127.0.0.1) OpenAI-compatible HTTP/SSE server
+ * exposing LiteRT-LM models to the shared AezakamiAI chat & agent harness.
+ */
+class LocalOpenAiBridgeServer(private val appContext: Context) {
+  companion object {
+    private const val TAG = "AezakamiLocalBridge"
+    private const val MAX_BODY_BYTES = 16 * 1024 * 1024
+  }
+
+  val authToken: String = generateToken()
+  @Volatile private var serverSocket: ServerSocket? = null
+  @Volatile private var boundPort: Int = 0
+  private val running = AtomicBoolean(false)
+  private val workers = Executors.newCachedThreadPool()
+
+  fun start(): Boolean {
+    if (running.get() && boundPort > 0) return true
+    return try {
+      val ss = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+      serverSocket = ss
+      boundPort = ss.localPort
+      running.set(true)
+      workers.execute { acceptLoop(ss) }
+      true
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to start local OpenAI bridge", e)
+      false
+    }
+  }
+
+  fun stop() {
+    running.set(false)
+    try {
+      serverSocket?.close()
+    } catch (_: Exception) {
+    }
+    serverSocket = null
+    boundPort = 0
+  }
+
+  fun getBaseUrl(): String {
+    if (boundPort <= 0) start()
+    return if (boundPort > 0) "http://127.0.0.1:$boundPort/v1" else ""
+  }
+
+  private fun acceptLoop(ss: ServerSocket) {
+    while (running.get()) {
+      try {
+        val client = ss.accept()
+        workers.execute { handleClient(client) }
+      } catch (_: Exception) {
+        if (!running.get()) break
+      }
+    }
+  }
+
+  private fun handleClient(socket: Socket) {
+    socket.use { sock ->
+      try {
+        sock.soTimeout = 15_000
+        val input = BufferedInputStream(sock.getInputStream())
+        val output = BufferedOutputStream(sock.getOutputStream())
+
+        val requestLine = readLineAscii(input) ?: return
+        val parts = requestLine.split(' ')
+        if (parts.size < 2) {
+          sendJson(output, 400, "Bad Request", JSONObject().put("error", "Malformed request"))
+          return
+        }
+        val method = parts[0].uppercase()
+        val rawPath = parts[1].substringBefore('?')
+
+        val headers = mutableMapOf<String, String>()
+        while (true) {
+          val line = readLineAscii(input) ?: break
+          if (line.isEmpty()) break
+          val idx = line.indexOf(':')
+          if (idx > 0) {
+            headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+          }
+        }
+
+        if (method == "OPTIONS") {
+          sendCorsPreflight(output)
+          return
+        }
+
+        val authHeader = headers["authorization"] ?: ""
+        if (authHeader != "Bearer $authToken") {
+          sendJson(
+            output,
+            401,
+            "Unauthorized",
+            JSONObject().put("error", JSONObject().put("message", "Unauthorized local bridge request")),
+          )
+          return
+        }
+
+        if (method == "GET" && (rawPath == "/v1/models" || rawPath == "/models")) {
+          handleModels(output)
+          return
+        }
+
+        if (method == "POST" && (rawPath == "/v1/chat/completions" || rawPath == "/chat/completions")) {
+          val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
+          if (contentLen <= 0 || contentLen > MAX_BODY_BYTES) {
+            sendJson(output, 413, "Payload Too Large", JSONObject().put("error", "Invalid body size"))
+            return
+          }
+          val bodyBytes = readExactBytes(input, contentLen)
+          sock.soTimeout = 0 // disable read timeout while streaming response
+          handleChatCompletions(sock, output, String(bodyBytes, Charsets.UTF_8))
+          return
+        }
+
+        sendJson(output, 404, "Not Found", JSONObject().put("error", "Endpoint not found"))
+      } catch (e: Exception) {
+        Log.w(TAG, "Bridge client error: ${e.message}")
+      }
+    }
+  }
+
+  private fun handleModels(output: OutputStream) {
+    val models = LocalModelCatalog.getDownloadedChatModels(appContext)
+    val dataArr = JSONArray()
+    val nowSec = System.currentTimeMillis() / 1000L
+    for (m in models) {
+      dataArr.put(
+        JSONObject()
+          .put("id", m.id)
+          .put("object", "model")
+          .put("created", nowSec)
+          .put("owned_by", "litert-lm")
+      )
+    }
+    sendJson(
+      output,
+      200,
+      "OK",
+      JSONObject()
+        .put("object", "list")
+        .put("data", dataArr),
+    )
+  }
+
+  private fun handleChatCompletions(socket: Socket, output: OutputStream, bodyStr: String) {
+    val reqJson = try {
+      JSONObject(bodyStr)
+    } catch (_: Exception) {
+      sendJson(output, 400, "Bad Request", JSONObject().put("error", JSONObject().put("message", "Invalid JSON")))
+      return
+    }
+
+    val modelId = reqJson.optString("model", "").trim()
+    val messages = reqJson.optJSONArray("messages") ?: JSONArray()
+    val tools = reqJson.optJSONArray("tools")
+    val stream = reqJson.optBoolean("stream", true)
+    val temperature = if (reqJson.has("temperature") && !reqJson.isNull("temperature")) {
+      reqJson.optDouble("temperature", 0.7)
+    } else {
+      null
+    }
+    val maxTokens = if (reqJson.has("max_tokens") && !reqJson.isNull("max_tokens")) {
+      reqJson.optInt("max_tokens", 0).takeIf { it > 0 }
+    } else {
+      null
+    }
+    val reasoningEffort = reqJson.optString("reasoning_effort", "").ifBlank { null }
+
+    val chatReq = OpenAiChatRequest(
+      modelId = modelId,
+      messages = messages,
+      tools = tools,
+      temperature = temperature,
+      maxTokens = maxTokens,
+      reasoningEffort = reasoningEffort,
+      stream = stream,
+    )
+
+    val completionId = "chatcmpl-${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val created = System.currentTimeMillis() / 1000L
+    val cancelled = AtomicBoolean(false)
+
+    if (!stream) {
+      try {
+        val collectedCalls = mutableListOf<ToolCall>()
+        val result = LiteRtLocalEngine.runChatCompletion(
+          appContext,
+          chatReq,
+          cancelled,
+          object : LocalStreamSink {
+            override fun onReasoningDelta(delta: String) {}
+            override fun onContentDelta(delta: String) {}
+            override fun onToolCalls(toolCalls: List<ToolCall>) {
+              collectedCalls.addAll(toolCalls)
+            }
+          },
+        )
+        val msgObj = JSONObject()
+          .put("role", "assistant")
+          .put("content", result.optString("content", ""))
+        val reasoning = result.optString("reasoning", "")
+        if (reasoning.isNotEmpty()) {
+          msgObj.put("reasoning_content", reasoning)
+        }
+        if (collectedCalls.isNotEmpty()) {
+          msgObj.put("tool_calls", buildToolCallsJson(collectedCalls))
+        }
+        val resp = JSONObject()
+          .put("id", completionId)
+          .put("object", "chat.completion")
+          .put("created", created)
+          .put("model", modelId)
+          .put(
+            "choices",
+            JSONArray().put(
+              JSONObject()
+                .put("index", 0)
+                .put("message", msgObj)
+                .put("finish_reason", result.optString("finishReason", "stop"))
+            )
+          )
+        sendJson(output, 200, "OK", resp)
+      } catch (e: Exception) {
+        sendJson(
+          output,
+          500,
+          "Internal Server Error",
+          JSONObject().put("error", JSONObject().put("message", e.message ?: "Ошибка локальной модели")),
+        )
+      }
+      return
+    }
+
+    // Streaming SSE response
+    var headersSent = false
+    val writeLock = Any()
+
+    fun ensureSseHeaders() {
+      if (headersSent) return
+      headersSent = true
+      val hdr = buildString {
+        append("HTTP/1.1 200 OK\r\n")
+        append("Content-Type: text/event-stream; charset=utf-8\r\n")
+        append("Cache-Control: no-cache\r\n")
+        append("Connection: close\r\n")
+        append("Access-Control-Allow-Origin: *\r\n")
+        append("\r\n")
+      }
+      output.write(hdr.toByteArray(Charsets.UTF_8))
+      output.flush()
+    }
+
+    fun writeSseEvent(json: JSONObject) {
+      synchronized(writeLock) {
+        if (cancelled.get()) return
+        try {
+          ensureSseHeaders()
+          output.write("data: ${json}\n\n".toByteArray(Charsets.UTF_8))
+          output.flush()
+        } catch (_: Exception) {
+          cancelled.set(true)
+          LiteRtLocalEngine.cancelActiveGeneration()
+        }
+      }
+    }
+
+    try {
+      // Send initial role chunk immediately once model starts so clients know stream is alive
+      val toolIndexCounter = intArrayOf(0)
+      val result = LiteRtLocalEngine.runChatCompletion(
+        appContext,
+        chatReq,
+        cancelled,
+        object : LocalStreamSink {
+          override fun onReasoningDelta(delta: String) {
+            writeSseEvent(
+              buildSseChunk(
+                completionId,
+                created,
+                modelId,
+                JSONObject().put("reasoning_content", delta),
+                null,
+              )
+            )
+          }
+
+          override fun onContentDelta(delta: String) {
+            writeSseEvent(
+              buildSseChunk(
+                completionId,
+                created,
+                modelId,
+                JSONObject().put("content", delta),
+                null,
+              )
+            )
+          }
+
+          override fun onToolCalls(toolCalls: List<ToolCall>) {
+            val arr = JSONArray()
+            for (tc in toolCalls) {
+              val idx = toolIndexCounter[0]++
+              arr.put(
+                JSONObject()
+                  .put("index", idx)
+                  .put("id", "call_local_${idx}_${System.nanoTime() % 100000}")
+                  .put("type", "function")
+                  .put(
+                    "function",
+                    JSONObject()
+                      .put("name", tc.name)
+                      .put("arguments", mapToJsonObject(tc.arguments).toString())
+                  )
+              )
+            }
+            writeSseEvent(
+              buildSseChunk(
+                completionId,
+                created,
+                modelId,
+                JSONObject().put("tool_calls", arr),
+                null,
+              )
+            )
+          }
+        },
+      )
+
+      if (!cancelled.get()) {
+        writeSseEvent(
+          buildSseChunk(
+            completionId,
+            created,
+            modelId,
+            JSONObject(),
+            result.optString("finishReason", "stop"),
+          )
+        )
+        synchronized(writeLock) {
+          ensureSseHeaders()
+          output.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
+          output.flush()
+        }
+      }
+    } catch (e: Exception) {
+      if (!headersSent) {
+        sendJson(
+          output,
+          500,
+          "Internal Server Error",
+          JSONObject().put("error", JSONObject().put("message", e.message ?: "Ошибка локальной модели")),
+        )
+      } else if (!cancelled.get()) {
+        writeSseEvent(
+          JSONObject().put("error", JSONObject().put("message", e.message ?: "Ошибка генерации"))
+        )
+        try {
+          output.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
+          output.flush()
+        } catch (_: Exception) {
+        }
+      }
+    } finally {
+      try {
+        if (!socket.isClosed) socket.shutdownOutput()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun buildSseChunk(
+    id: String,
+    created: Long,
+    model: String,
+    delta: JSONObject,
+    finishReason: String?,
+  ): JSONObject {
+    return JSONObject()
+      .put("id", id)
+      .put("object", "chat.completion.chunk")
+      .put("created", created)
+      .put("model", model)
+      .put(
+        "choices",
+        JSONArray().put(
+          JSONObject()
+            .put("index", 0)
+            .put("delta", delta)
+            .put("finish_reason", finishReason ?: JSONObject.NULL)
+        )
+      )
+  }
+
+  private fun buildToolCallsJson(calls: List<ToolCall>): JSONArray {
+    val arr = JSONArray()
+    calls.forEachIndexed { idx, tc ->
+      arr.put(
+        JSONObject()
+          .put("id", "call_local_${idx}_${System.nanoTime() % 100000}")
+          .put("type", "function")
+          .put(
+            "function",
+            JSONObject()
+              .put("name", tc.name)
+              .put("arguments", mapToJsonObject(tc.arguments).toString())
+          )
+      )
+    }
+    return arr
+  }
+
+  private fun mapToJsonObject(map: Map<String, Any?>): JSONObject {
+    val obj = JSONObject()
+    for ((k, v) in map) {
+      obj.put(k, kotlinValueToJson(v))
+    }
+    return obj
+  }
+
+  private fun kotlinValueToJson(v: Any?): Any = when (v) {
+    null -> JSONObject.NULL
+    is Map<*, *> -> {
+      val obj = JSONObject()
+      for ((k, mv) in v) {
+        if (k != null) obj.put(k.toString(), kotlinValueToJson(mv))
+      }
+      obj
+    }
+    is Iterable<*> -> {
+      val arr = JSONArray()
+      for (item in v) arr.put(kotlinValueToJson(item))
+      arr
+    }
+    else -> v
+  }
+
+  private fun sendCorsPreflight(output: OutputStream) {
+    val resp = buildString {
+      append("HTTP/1.1 204 No Content\r\n")
+      append("Access-Control-Allow-Origin: *\r\n")
+      append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+      append("Access-Control-Allow-Headers: Authorization, Content-Type\r\n")
+      append("Connection: close\r\n\r\n")
+    }
+    output.write(resp.toByteArray(Charsets.UTF_8))
+    output.flush()
+  }
+
+  private fun sendJson(output: OutputStream, status: Int, reason: String, body: JSONObject) {
+    val bytes = body.toString().toByteArray(Charsets.UTF_8)
+    val hdr = buildString {
+      append("HTTP/1.1 $status $reason\r\n")
+      append("Content-Type: application/json; charset=utf-8\r\n")
+      append("Content-Length: ${bytes.size}\r\n")
+      append("Access-Control-Allow-Origin: *\r\n")
+      append("Connection: close\r\n\r\n")
+    }
+    output.write(hdr.toByteArray(Charsets.UTF_8))
+    output.write(bytes)
+    output.flush()
+  }
+
+  private fun readLineAscii(input: BufferedInputStream): String? {
+    val baos = ByteArrayOutputStream(128)
+    var b = input.read()
+    if (b == -1) return null
+    while (b != -1) {
+      if (b == '\n'.code) break
+      if (b != '\r'.code) baos.write(b)
+      if (baos.size() > 16 * 1024) break
+      b = input.read()
+    }
+    return baos.toString("UTF-8")
+  }
+
+  private fun readExactBytes(input: BufferedInputStream, length: Int): ByteArray {
+    val out = ByteArray(length)
+    var readTotal = 0
+    while (readTotal < length) {
+      val n = input.read(out, readTotal, length - readTotal)
+      if (n < 0) break
+      readTotal += n
+    }
+    return if (readTotal == length) out else out.copyOf(readTotal)
+  }
+
+  private fun generateToken(): String {
+    val bytes = ByteArray(24)
+    SecureRandom().nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it) }
+  }
+}

@@ -162,7 +162,7 @@ jobs:
         run: |
           $conf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
           $ver = [string]$conf.version
-          if ($ver -match '^(\d+\.\d+\.\d+)-([A-Za-z]+)\.?(\d*)$') {
+          if ($ver -match '^(\d+\.\d+\.\d+)-([A-Za-z0-9.-]*?)(\d*)$') {
             $base = $Matches[1]
             $num = if ($Matches[3]) { [int]$Matches[3] } else { 1 }
             npx --yes @tauri-apps/cli@2 build --bundles nsis
@@ -411,6 +411,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
+          prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-') }}
           fail_on_unmatched_files: true
           files: |
             release-files/*

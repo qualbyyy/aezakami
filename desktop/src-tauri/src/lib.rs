@@ -1,6 +1,7 @@
 mod documents;
 mod github;
 mod http_proxy;
+mod local_llm;
 mod mcp;
 mod window_chrome;
 
@@ -4079,6 +4080,7 @@ pub fn run() {
             github::detect_workspace_github_repo,
             github::github_clone_repo,
             github::check_app_update,
+            local_llm::discover_local_llm_servers,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {

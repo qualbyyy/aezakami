@@ -35,6 +35,8 @@ import java.io.File
 
 class MainActivity : TauriActivity() {
   private var attachedWebView: WebView? = null
+  private lateinit var localBridgeServer: LocalOpenAiBridgeServer
+  private lateinit var localDownloader: LocalModelDownloader
   @Volatile private var lastTopDp: Float = 0f
   @Volatile private var lastBottomDp: Float = 0f
   @Volatile private var lastLeftDp: Float = 0f
@@ -44,6 +46,7 @@ class MainActivity : TauriActivity() {
   private val stopReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AgentForegroundService.ACTION_STOP_REQUESTED) {
+        LiteRtLocalEngine.cancelActiveGeneration()
         attachedWebView?.post {
           attachedWebView?.evaluateJavascript(
             "try{if(window.__AEZAKAMI_ANDROID_STOP_AGENT__)window.__AEZAKAMI_ANDROID_STOP_AGENT__();}catch(_){}",
@@ -54,9 +57,28 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun notifyLocalLlmEvent(eventName: String) {
+    val wv = attachedWebView ?: return
+    val escaped = JSONObject.quote(eventName)
+    wv.post {
+      wv.evaluateJavascript(
+        "try{if(window.__AEZAKAMI_LOCAL_LLM_EVENT__)window.__AEZAKAMI_LOCAL_LLM_EVENT__($escaped);}catch(_){}",
+        null
+      )
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    localBridgeServer = LocalOpenAiBridgeServer(applicationContext)
+    localBridgeServer.start()
+    localDownloader = LocalModelDownloader(applicationContext) { ev ->
+      notifyLocalLlmEvent(ev)
+    }
+    LiteRtLocalEngine.setStateListener { ev ->
+      notifyLocalLlmEvent(ev)
+    }
     syncSystemBarsAppearance(isSystemNightMode())
 
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -103,7 +125,18 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    LiteRtLocalEngine.onTrimMemory(level)
+  }
+
   override fun onDestroy() {
+    LiteRtLocalEngine.setStateListener(null)
+    LiteRtLocalEngine.cancelActiveGeneration()
+    LiteRtLocalEngine.unload("activity_destroy")
+    if (::localBridgeServer.isInitialized) {
+      localBridgeServer.stop()
+    }
     try {
       unregisterReceiver(stopReceiver)
     } catch (_: Exception) {
@@ -153,6 +186,10 @@ class MainActivity : TauriActivity() {
     webView.isHorizontalScrollBarEnabled = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
     webView.addJavascriptInterface(AndroidAgentBridge(this), "AndroidAgentBridge")
+    webView.addJavascriptInterface(
+      AndroidLocalLlmBridge(this, localDownloader, localBridgeServer),
+      "AndroidLocalLlmBridge"
+    )
 
     ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
       val density = v.resources.displayMetrics.density.coerceAtLeast(1f)
