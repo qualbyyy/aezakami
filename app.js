@@ -164,7 +164,7 @@
       "- Поддерживается GFM Markdown (заголовки, списки, таблицы, блоки кода ```lang); избегай сырого HTML вне блоков кода.",
       "- Презентации и .pptx: когда просят презентацию или слайды, НЕ делай HTML и НЕ пиши Python-код (python-pptx) — выдавай слайды в одном блоке ```slides (разделитель ---, заголовок #, тезисы - ...); интерфейс сам откроет предпросмотр и скачает готовый .pptx.",
       "- Документы и .docx: когда просят текстовый документ, реферат, отчёт или .docx, НЕ делай HTML и НЕ пиши Python-код (python-docx) — выдавай готовый документ в одном блоке ```markdown; интерфейс сам покажет предпросмотр и скачает готовый .docx.",
-      "- Таблицы: выдавай в блоке ```csv. Самодостаточный ```html используй только для сайтов, интерфейсов, игр, квизов, калькуляторов и интерактивных приложений.",
+      "- Используй блок ```csv, когда пользователь просит CSV или таблицу. Перечень файлов выводи обычным списком. Самодостаточный ```html используй только для сайтов, интерфейсов, игр, квизов, калькуляторов и интерактивных приложений.",
     ];
     const sections = [`<base_instructions>\n${baseLines.join("\n")}\n</base_instructions>`];
     const roleText = String(persona?.prompt || "").trim();
@@ -3167,7 +3167,6 @@
     editingMsgId = null;
     pendingAttachments = [];
     renderAttachmentTray();
-    webSearchActive = Boolean(settings.webSearchDefault);
     syncSearchUI();
     setActiveChatId(null);
     setStreamingUI(false);
@@ -7194,8 +7193,8 @@
       if (
         els.usagePopover &&
         !els.usagePopover.hidden &&
-        !els.usagePopover.contains(e.target) &&
-        !els.quotaRingBtn?.contains(e.target)
+        !e.composedPath().includes(els.usagePopover) &&
+        !e.composedPath().includes(els.quotaRingBtn)
       ) {
         closeUsagePopover();
       }

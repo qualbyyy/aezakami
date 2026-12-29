@@ -1241,77 +1241,49 @@ input[type="number"] {
   filter: brightness(0.93);
 }
 
-/* Material 3 Expressive Connected Button Group (bases-compare.html: 3px gap, 8px inner / pill outer) */
+/* Keep the seams shallow and give the visible group rounded outer edges. */
 .chat-header-group {
-  background: transparent;
-  border-radius: 0;
-  padding: 0;
-  gap: 3px;
-  box-shadow: none;
+  gap: 2px;
 }
 
 .chat-header-group .m3-group-btn {
   width: 38px;
-  height: 38px;
-  border-radius: 8px;
-  background: var(--md-surface-container-high);
-  color: var(--md-on-surface-variant);
+  height: 36px;
+  border-radius: 4px;
   padding: 0;
 }
 
 .chat-header-group .m3-group-btn:first-child {
-  border-radius: 19px 8px 8px 19px;
+  border-radius: 18px 4px 4px 18px;
 }
 
 .chat-header-group .m3-group-btn:last-child {
-  border-radius: 8px 19px 19px 8px;
+  border-radius: 4px 18px 18px 4px;
 }
 
-.chat-header-group .m3-group-btn:hover {
-  background: var(--md-surface-container-highest);
-  color: var(--md-on-surface);
+.chat-header-group .m3-group-btn > svg {
+  width: 18px;
+  height: 18px;
 }
 
 .chat-header-group .m3-group-btn[hidden] {
   display: none;
 }
 
-.chat-header-group.is-single {
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
 .chat-header-group.is-single .m3-group-btn {
-  width: 40px;
-  height: 40px;
   border-radius: var(--shape-pill);
-  background: var(--md-surface-container-high);
+  width: 36px;
 }
 
-.chat-header-group.is-single .m3-group-btn:hover {
-  background: var(--md-surface-container-highest);
+@media (min-width: 781px) {
+  .app-shell:not(.sidebar-collapsed) .chat-header-group .m3-group-btn:nth-last-child(2) {
+    border-radius: 4px 18px 18px 4px;
+  }
 }
 
 @media (max-width: 520px) {
   .header-actions {
     gap: 5px;
-  }
-
-  .chat-header-group {
-    padding: 2px;
-    gap: 1px;
-  }
-
-  .chat-header-group .m3-group-btn {
-    width: 32px;
-    height: 32px;
-  }
-
-  .chat-header-group.is-single .m3-group-btn,
-  .top-new-chat-btn {
-    width: 36px;
-    height: 36px;
   }
 }
 

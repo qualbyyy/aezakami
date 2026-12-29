@@ -110,6 +110,8 @@ function createHarness({ androidSaveResult = 'Download/report.pdf', withAndroid 
         if (opts.trustBtn !== undefined) trustBtn = opts.trustBtn;
       };
       window.__testUpdateUI = () => updateDesktopUI();
+      window.__testGetTools = () => getToolDefs(false, false, true);
+      window.__testExecuteTool = (name, args) => executeTool(name, args, [], undefined);
     })();`,
     env
   );
@@ -293,4 +295,65 @@ test('updateDesktopUI keeps GitHub chip accessible before connect and alongside 
   assert.equal(folderChip.dataset.active, 'true');
   assert.equal(githubChip.hidden, false);
   assert.equal(githubChip.dataset.active, 'true');
+});
+
+test('Android gives write and read tools priority in short contexts, respecting plan mode', () => {
+  const h = createHarness();
+  h.window.__testSetState({ ws: { name: 'Тест' } });
+  const defs = () => Array.from(h.window.__testGetTools(), (item) => item.function);
+  const essential = defs().slice(0, 3);
+  assert.deepEqual(essential.map((tool) => tool.name), ['edit_file', 'read_file', 'list_dir']);
+  // LiteRT keeps only the parameter types and caps descriptions at 64 chars on 2K.
+  const cost = essential.reduce((total, { name, description, parameters }) => {
+    const { type, properties, required } = parameters;
+    const types = Object.fromEntries(Object.entries(properties).map(([key, param]) => [key, { type: param.type }]));
+    const compact = { name, description, parameters: { type, properties: types, required } };
+    return total + Math.ceil(JSON.stringify(compact).length / 2) + 14;
+  }, 0);
+  const toolBudget = Math.floor((2048 - Math.floor(2048 / 3) - 220) * 0.34);
+  assert.ok(cost <= toolBudget, `Essential tools cost ${cost} of ${toolBudget} tokens`);
+  const getNames = () => defs().map((tool) => tool.name);
+  h.window.__testSetState({ mode: 'plan' });
+  assert.ok(getNames().includes('read_file'));
+  assert.ok(!getNames().includes('edit_file'));
+});
+
+test('switching agent mode off hides the selected folder until re-enabled', () => {
+  const h = createHarness();
+  const folderChip = makeEl();
+  const folderChipName = makeEl();
+  h.window.__testSetState({
+    ws: { name: 'Тест', path: '/projects/Тест' },
+    folderChip,
+    folderChipName,
+    trustBtn: makeEl(),
+  });
+  const agent = h.window.__AEZAKAMI_AGENT_TOOLS__;
+  agent.setAgentEnabled(false);
+  assert.equal(agent.isAgentActive(), false);
+  assert.equal(folderChip.hidden, true);
+  assert.equal(folderChip.dataset.active, 'false');
+  agent.setAgentEnabled(true);
+  assert.equal(agent.isAgentActive(), true);
+  assert.equal(folderChip.hidden, false);
+  assert.equal(folderChipName.textContent, 'Тест');
+});
+
+test('replacement retries a mistaken root label only for a specific file and skips approval with zero matches', async () => {
+  const h = createHarness({
+    invokeImpl: async (name, args) => {
+      assert.equal(name, 'replace_in_files');
+      assert.equal(args.dryRun, true);
+      if (args.path === 'Тест') throw new Error('Путь не найден (Тест): No such file or directory');
+      assert.equal(args.path, 'beta2-test.txt');
+      return { filesChanged: 0, totalReplacements: 0, items: [], truncated: false };
+    },
+  });
+  h.window.__testSetState({ ws: { name: 'Тест' } });
+  const result = JSON.parse(await h.window.__testExecuteTool('replace_in_files', {
+    target: '123', replacement: '456', path: 'Тест', file_pattern: 'beta2-test.txt',
+  }));
+  assert.equal(result.total_replacements, 0);
+  assert.match(result.message, /Совпадений не найдено/);
+  assert.equal(h.invokeCalls.length, 2);
 });
