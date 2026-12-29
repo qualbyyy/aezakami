@@ -9292,6 +9292,10 @@ button.sidebar-download-desktop {
   scrollbar-gutter: stable;
 }
 
+#settingsModal .modal-inner > * {
+  flex-shrink: 0;
+}
+
 #settingsModal #settingsModalActions {
   margin-top: auto;
   padding-top: 16px;
