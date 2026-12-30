@@ -5558,6 +5558,8 @@ button.badge:active {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   font-size: 13px;
   color: var(--md-on-surface-variant);
 }
@@ -5720,8 +5722,10 @@ button.badge:active {
 
 .tariff-token-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 #tariffTokenExpiryHint {
@@ -9657,10 +9661,17 @@ button.sidebar-download-desktop {
 #settingsModal .modal-body {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding-bottom: 14px;
+}
+
+#settingsModal .tab-panel {
+  min-width: 0;
+  max-width: 100%;
 }
 
 #settingsModal .settings-modal-footer {
