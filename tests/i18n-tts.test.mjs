@@ -73,4 +73,58 @@ test("i18n switches languages and falls back cleanly", async () => {
   assert.equal(i18n.t("dl.queued"), "En cola");
   await i18n.setLanguage("de");
   assert.equal(i18n.t("settings.tab_appearance"), "Darstellung");
+  await i18n.setLanguage("ru");
+  assert.equal(i18n.t("tier.guest"), "Гость");
+});
+
+test("index.html has zero untagged Cyrillic UI elements and all keys exist in locales", () => {
+  const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "");
+
+  const ru = JSON.parse(fs.readFileSync(path.join(ROOT, "locales/ru.json"), "utf8"));
+  const keyRe = /data-i18n(?:-[a-z-]+)?="([^"]+)"/g;
+  let m;
+  let keyCount = 0;
+  while ((m = keyRe.exec(html))) {
+    keyCount += 1;
+    assert.ok(Object.prototype.hasOwnProperty.call(ru, m[1]), `Missing key in locales/ru.json: ${m[1]}`);
+  }
+  assert.ok(keyCount >= 200, `Expected >=200 data-i18n* bindings in index.html, got ${keyCount}`);
+
+  const tagRe = /<([a-zA-Z0-9-]+)([^>]*)>/g;
+  while ((m = tagRe.exec(html))) {
+    const attrs = m[2];
+    for (const [attr, i18nAttr] of [
+      ["placeholder", "data-i18n-placeholder"],
+      ["title", "data-i18n-title"],
+      ["aria-label", "data-i18n-aria-label"],
+      ["alt", "data-i18n-alt"],
+      ["content", "data-i18n-content"],
+    ]) {
+      const am = attrs.match(new RegExp(`${attr}="([^"]*[А-Яа-яЁё][^"]*)"`));
+      if (am) {
+        assert.ok(attrs.includes(`${i18nAttr}=`), `Untagged Cyrillic ${attr}="${am[1]}" on <${m[1]}>`);
+      }
+    }
+  }
+
+  const elemTextRe = /<([a-zA-Z0-9-]+)([^>]*)>([^<]*[А-Яа-яЁё][^<]*)<\/\1>/g;
+  while ((m = elemTextRe.exec(html))) {
+    assert.ok(m[2].includes("data-i18n="), `Untagged Cyrillic text "${m[3].trim()}" in <${m[1]}>`);
+  }
+});
+
+test("i18n phrase translator translates dynamic agent chrome and templates cleanly", async () => {
+  const i18n = loadI18n();
+  await i18n.init();
+  await i18n.setLanguage("en");
+  assert.equal(i18n.translatePhrase("Режим агента"), "Agent mode");
+  assert.equal(i18n.translatePhrase("MCP · подключено 3"), "MCP · 3 connected");
+  assert.equal(i18n.translatePhrase("Выполнено шагов: 2 из 5"), "Completed 2 of 5 steps");
+  await i18n.setLanguage("de");
+  assert.equal(i18n.translatePhrase("Отменить все правки"), "Alle Änderungen rückgängig");
+  await i18n.setLanguage("ru");
+  assert.equal(i18n.translatePhrase("Режим агента"), null);
 });

@@ -495,11 +495,11 @@
     <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
       <div class="modal-inner">
         <div class="modal-header">
-          <button type="button" class="icon-btn close-modal-btn settings-back-btn" id="settingsBackBtn" aria-label="Назад к общим настройкам" hidden>
+          <button type="button" class="icon-btn close-modal-btn settings-back-btn" id="settingsBackBtn" aria-label="Назад к общим настройкам" data-i18n-aria-label="settings.back_to_general" hidden>
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6M8 12h12"/></svg>
           </button>
-          <h2 class="modal-title" id="settingsModalTitle">Настройки</h2>
-          <button class="icon-btn close-modal-btn" id="closeSettingsBtn" type="button" aria-label="Закрыть">
+          <h2 class="modal-title" id="settingsModalTitle" data-i18n="app.settings">Настройки</h2>
+          <button class="icon-btn close-modal-btn" id="closeSettingsBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -510,9 +510,9 @@
         <nav class="m3-segmented-tabs" role="tablist">
           <button type="button" class="m3-seg-tab active" id="settingsTabTariff" data-tab="tariff" role="tab" aria-selected="true" aria-controls="tabTariff" data-i18n="settings.tab_tariff">Тариф</button>
           <button type="button" class="m3-seg-tab" id="settingsTabConnection" data-tab="connection" role="tab" aria-selected="false" aria-controls="tabConnection">API</button>
-          <button type="button" class="m3-seg-tab" id="settingsTabSearch" data-tab="search" role="tab" aria-selected="false" aria-controls="tabSearch">Поиск</button>
-          <button type="button" class="m3-seg-tab" id="settingsTabParams" data-tab="params" role="tab" aria-selected="false" aria-controls="tabParams">Общие</button>
-          <button type="button" class="m3-seg-tab" id="settingsTabPrices" data-tab="prices" role="tab" aria-selected="false" aria-controls="tabPrices" hidden>Цены</button>
+          <button type="button" class="m3-seg-tab" id="settingsTabSearch" data-tab="search" role="tab" aria-selected="false" aria-controls="tabSearch" data-i18n="app.search_chip">Поиск</button>
+          <button type="button" class="m3-seg-tab" id="settingsTabParams" data-tab="params" role="tab" aria-selected="false" aria-controls="tabParams" data-i18n="settings.tab_general">Общие</button>
+          <button type="button" class="m3-seg-tab" id="settingsTabPrices" data-tab="prices" role="tab" aria-selected="false" aria-controls="tabPrices" data-i18n="settings.tab_prices" hidden>Цены</button>
         </nav>
 
         <div class="modal-body">
@@ -522,9 +522,9 @@
               <div class="tariff-status-head">
                 <div class="tariff-status-title-wrap">
                   <span class="tariff-pill" id="tariffPlanBadge" data-i18n="tier.guest">Гость</span>
-                  <span class="tariff-status-meta" id="tariffPlanMeta">Встроенная модель</span>
+                  <span class="tariff-status-meta" id="tariffPlanMeta" data-i18n="tier.builtin_model">Встроенная модель</span>
                 </div>
-                <button type="button" class="icon-btn m3-icon-circle tariff-refresh-btn" id="refreshTariffBtn" title="Обновить статус и лимиты" aria-label="Обновить статус">
+                <button type="button" class="icon-btn m3-icon-circle tariff-refresh-btn" id="refreshTariffBtn" title="Обновить статус и лимиты" aria-label="Обновить статус" data-i18n-title="tier.refresh_title" data-i18n-aria-label="tier.refresh_aria">
                   <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
                     <path d="M21 3v5h-5"/>
@@ -537,27 +537,27 @@
               <div class="tariff-quotas">
                 <div class="tariff-quota-row">
                   <div class="tariff-quota-head">
-                    <span>Запросы сегодня · <span class="tariff-quota-sub" id="quotaRpmText">3 / мин</span></span>
+                    <span><span data-i18n="tier.requests_today">Запросы сегодня</span> · <span class="tariff-quota-sub" id="quotaRpmText" data-i18n="tier.rpm_default">3 / мин</span></span>
                     <span class="tariff-quota-num" id="quotaDayText">0 / 15</span>
                   </div>
                   <div class="tariff-bar-track"><div class="tariff-bar-fill" id="quotaDayFill" style="width: 0%"></div></div>
                 </div>
                 <div class="tariff-quota-row">
                   <div class="tariff-quota-head">
-                    <span>Картинки сегодня</span>
+                    <span data-i18n="tier.images_today">Картинки сегодня</span>
                     <span class="tariff-quota-num" id="quotaImgText">0 / 0</span>
                   </div>
                   <div class="tariff-bar-track"><div class="tariff-bar-fill" id="quotaImgFill" style="width: 0%"></div></div>
                 </div>
               </div>
 
-              <button type="button" class="btn-secondary tariff-use-builtin-btn" id="useBuiltinBtn" hidden>Переключиться на встроенную модель</button>
+              <button type="button" class="btn-secondary tariff-use-builtin-btn" id="useBuiltinBtn" data-i18n="tier.use_builtin" hidden>Переключиться на встроенную модель</button>
             </div>
 
             <div class="tariff-plus-banner" id="tariffPlusBanner">
               <div class="tariff-plus-head">
-                <span class="tariff-plus-title">Тариф Plus</span>
-                <span class="tariff-plus-price">150 ₽ / мес</span>
+                <span class="tariff-plus-title" data-i18n="tier.plus_title">Тариф Plus</span>
+                <span class="tariff-plus-price" data-i18n="tier.plus_price">150 ₽ / мес</span>
               </div>
               <p class="tariff-plus-perks" data-i18n="tier.plus_perks">15/мин · 150 запросов и 15 картинок в день · 5 блокнотов · агент и файлы на встроенной модели</p>
               <div class="tariff-cta-row">
@@ -565,11 +565,11 @@
                   <svg class="tg-star-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
                     <path d="M11.43 2.18 Q11.69 1.95 11.95 1.97 Q12.20 1.99 12.44 2.21 Q12.67 2.42 13.75 5.02 Q14.83 7.62 15.09 7.96 Q15.36 8.30 15.67 8.41 Q15.97 8.53 18.83 8.74 Q21.68 8.95 21.93 9.05 Q22.19 9.15 22.33 9.41 Q22.46 9.66 22.22 10.12 Q21.98 10.57 20.05 12.21 Q18.11 13.84 17.77 14.24 Q17.43 14.65 17.42 15.11 Q17.41 15.57 18.06 18.22 Q18.72 20.86 18.68 21.22 Q18.65 21.58 18.43 21.76 Q18.22 21.95 17.81 21.88 Q17.40 21.81 14.70 20.23 Q12.00 18.66 11.59 18.78 Q11.18 18.90 8.69 20.41 Q6.19 21.91 5.84 21.86 Q5.49 21.81 5.35 21.64 Q5.21 21.48 5.20 21.17 Q5.18 20.86 5.60 19.23 Q6.02 17.60 6.36 17.04 Q6.71 16.48 7.21 16.11 Q7.72 15.74 10.47 14.42 Q13.22 13.09 13.36 12.75 Q13.50 12.41 13.26 12.12 Q13.02 11.83 12.71 11.82 Q12.41 11.80 9.55 12.30 Q6.70 12.81 6.04 12.81 Q5.38 12.81 4.61 12.49 Q3.85 12.17 2.64 11.07 Q1.44 9.96 1.49 9.66 Q1.54 9.35 1.83 9.15 Q2.12 8.95 4.51 8.79 Q6.91 8.63 7.67 8.48 Q8.43 8.33 8.70 8.02 Q8.97 7.72 10.06 5.07 Q11.16 2.42 11.43 2.18 Z"/>
                   </svg>
-                  <span id="buyPlusStarsLabel">Оплатить Stars</span>
+                  <span id="buyPlusStarsLabel" data-i18n="tier.pay_stars">Оплатить Stars</span>
                 </button>
-                <button type="button" class="btn-secondary tariff-request-btn" id="requestPlusBtn">Запросить Plus</button>
+                <button type="button" class="btn-secondary tariff-request-btn" id="requestPlusBtn" data-i18n="tier.request_plus">Запросить Plus</button>
                 <a class="btn-secondary tariff-contact-btn" href="https://t.me/qualbyy" target="_blank" rel="noopener noreferrer">
-                  <span>Написать админу</span>
+                  <span data-i18n="tier.write_admin">Написать админу</span>
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                     <polyline points="15 3 21 3 21 9"/>
@@ -581,9 +581,9 @@
 
             <div class="tariff-link-section" id="tariffLinkSection">
               <div class="tariff-link-head">
-                <label class="field-label" for="webTokenInput">Вход через бота</label>
+                <label class="field-label" for="webTokenInput" data-i18n="tier.bot_login">Вход через бота</label>
                 <a class="tariff-bot-link" id="openBotWebBtn" href="https://t.me/aezakamiaibot?start=web" target="_blank" rel="noopener noreferrer">
-                  <span>Получить код</span>
+                  <span data-i18n="tier.get_code">Получить код</span>
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                     <polyline points="15 3 21 3 21 9"/>
@@ -594,8 +594,8 @@
               <div class="tariff-token-row">
                 <form class="secret-form" autocomplete="off">
                   <div class="input-with-btn">
-                    <input type="password" id="webTokenInput" name="qchat-web-token" class="text-input" placeholder="Вставь код qweb_..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                    <button type="button" class="btn-secondary icon-only-secondary" id="toggleWebTokenBtn" title="Показать или скрыть код" aria-label="Показать или скрыть код">
+                    <input type="password" id="webTokenInput" name="qchat-web-token" class="text-input" placeholder="Вставь код qweb_..." data-i18n-placeholder="tier.code_placeholder" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                    <button type="button" class="btn-secondary icon-only-secondary" id="toggleWebTokenBtn" title="Показать или скрыть код" aria-label="Показать или скрыть код" data-i18n-title="tier.toggle_code" data-i18n-aria-label="tier.toggle_code">
                       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
                         <circle cx="12" cy="12" r="3"/>
@@ -604,15 +604,15 @@
                   </div>
                 </form>
                 <div class="tariff-token-actions">
-                  <button type="button" class="btn-secondary" id="linkWebTokenBtn">Привязать</button>
-                  <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере">
+                  <button type="button" class="btn-secondary" id="linkWebTokenBtn" data-i18n="tier.link_btn">Привязать</button>
+                  <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере" data-i18n-title="tier.revoke_title">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="9"/>
                       <path d="m5.6 5.6 12.8 12.8"/>
                     </svg>
-                    <span>Отозвать</span>
+                    <span data-i18n="tier.revoke_btn">Отозвать</span>
                   </button>
-                  <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере">
+                  <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере" data-i18n-title="tier.unlink_title">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
                       <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
@@ -621,7 +621,7 @@
                       <line x1="16" y1="19" x2="16" y2="22"/>
                       <line x1="19" y1="16" x2="22" y2="16"/>
                     </svg>
-                    <span>Отвязать</span>
+                    <span data-i18n="tier.unlink_btn">Отвязать</span>
                   </button>
                 </div>
               </div>
@@ -632,21 +632,21 @@
 
           <!-- Tab: Connection -->
           <div class="tab-panel" id="tabConnection" role="tabpanel" aria-labelledby="settingsTabConnection" hidden>
-            <label class="field-label" id="providerSelectLabel">Провайдер</label>
+            <label class="field-label" id="providerSelectLabel" data-i18n="conn.provider">Провайдер</label>
             <div class="m3-select" id="providerSelect" data-aria-labelledby="providerSelectLabel"></div>
 
             <p class="modal-hint builtin-api-note" id="builtinApiNote" hidden>
-              <strong>Встроенная</strong> модель работает без ключа. Выбери другого провайдера выше, чтобы подключить свой API-ключ.
+              <strong data-i18n="conn.builtin_note_strong">Встроенная</strong> <span data-i18n="conn.builtin_note_rest">модель работает без ключа. Выбери другого провайдера выше, чтобы подключить свой API-ключ.</span>
             </p>
 
             <div class="local-provider-panel" id="localProviderPanel" hidden></div>
 
             <div id="apiKeyFieldGroup">
-              <label class="field-label" for="apiKeyInput">API-ключ</label>
+              <label class="field-label" for="apiKeyInput" data-i18n="conn.api_key">API-ключ</label>
               <form class="secret-form" autocomplete="off">
                 <div class="input-with-btn">
-                  <input type="password" id="apiKeyInput" name="qchat-api-key" class="text-input" placeholder="Вставь свой API-ключ" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                  <button type="button" class="btn-secondary icon-only-secondary" id="toggleKeyVisibilityBtn" title="Показать или скрыть ключ" aria-label="Показать или скрыть ключ">
+                  <input type="password" id="apiKeyInput" name="qchat-api-key" class="text-input" placeholder="Вставь свой API-ключ" data-i18n-placeholder="conn.api_key_placeholder" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                  <button type="button" class="btn-secondary icon-only-secondary" id="toggleKeyVisibilityBtn" title="Показать или скрыть ключ" aria-label="Показать или скрыть ключ" data-i18n-title="conn.toggle_key" data-i18n-aria-label="conn.toggle_key">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
                       <circle cx="12" cy="12" r="3"/>
@@ -657,34 +657,34 @@
             </div>
 
             <div id="modelFieldGroup">
-              <label class="field-label" for="modelInput">Модель</label>
+              <label class="field-label" for="modelInput" data-i18n="conn.model">Модель</label>
               <div class="setup-row">
-                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" placeholder="Введи ID модели или выбери ниже" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                <button type="button" class="btn-secondary" id="fetchModelsBtn">Список</button>
+                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" placeholder="Введи ID модели или выбери ниже" data-i18n-placeholder="conn.model_placeholder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                <button type="button" class="btn-secondary" id="fetchModelsBtn" data-i18n="conn.list_btn">Список</button>
               </div>
               <div class="settings-models-list" id="settingsModelsList" hidden></div>
             </div>
 
             <details class="m3-advanced" id="advancedConnectionBox">
-              <summary>Расширенные настройки</summary>
+              <summary data-i18n="conn.advanced">Расширенные настройки</summary>
               <div class="m3-advanced-body" id="advancedConnectionBody">
                 <div id="baseUrlFieldGroup">
                   <label class="field-label" for="baseUrlInput">Base URL</label>
                   <input type="url" id="baseUrlInput" name="qchat-base-url" class="text-input" placeholder="https://..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
                 </div>
 
-                <label class="field-label" id="proxyModeLabel">CORS-прокси</label>
+                <label class="field-label" id="proxyModeLabel" data-i18n="conn.cors_proxy">CORS-прокси</label>
                 <div class="m3-select" id="proxyModeSelect" data-aria-labelledby="proxyModeLabel"></div>
                 <p class="modal-hint" id="proxyModeHint" style="margin:6px 0 8px"></p>
 
                 <div id="customProxyFieldGroup" hidden>
-                  <label class="field-label" for="customProxyInput">URL своего CORS-прокси</label>
+                  <label class="field-label" for="customProxyInput" data-i18n="conn.custom_proxy_url">URL своего CORS-прокси</label>
                   <input type="url" id="customProxyInput" name="qchat-proxy-url" class="text-input" placeholder="https://your-proxy.example.com/proxy" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
 
                   <label class="switch-card" id="useCustomProxyForBuiltinRow" for="useCustomProxyForBuiltinCheckbox" style="margin-top:10px">
                     <span class="switch-meta">
-                      <span class="switch-label">Использовать свой прокси для встроенной модели</span>
-                      <span class="switch-sub">Прокси должен пропускать сервер приложения и получит доступ к токену входа</span>
+                      <span class="switch-label" data-i18n="conn.custom_proxy_builtin">Использовать свой прокси для встроенной модели</span>
+                      <span class="switch-sub" data-i18n="conn.custom_proxy_builtin_sub">Прокси должен пропускать сервер приложения и получит доступ к токену входа</span>
                     </span>
                     <span class="toggle-wrap">
                       <input type="checkbox" id="useCustomProxyForBuiltinCheckbox" class="toggle-input">
@@ -702,20 +702,20 @@
             </details>
 
             <details class="m3-advanced" id="byokPricingBox">
-              <summary>Свои цены API (₽ за 1 млн токенов)</summary>
+              <summary data-i18n="conn.byok_pricing_title">Свои цены API (₽ за 1 млн токенов)</summary>
               <div class="m3-advanced-body">
-                <p class="modal-hint" style="margin:0 0 6px">Укажи тариф для текущего ключа или модели, и расходы в ₽ будут считаться автоматически.</p>
+                <p class="modal-hint" style="margin:0 0 6px" data-i18n="conn.byok_pricing_hint">Укажи тариф для текущего ключа или модели, и расходы в ₽ будут считаться автоматически.</p>
                 <div class="byok-pricing-grid">
                   <div class="byok-pricing-field">
-                    <label class="field-label" for="byokPriceInput">Вход (₽/1M)</label>
-                    <input type="text" inputmode="decimal" id="byokPriceInput" class="text-input" placeholder="напр. 150" autocomplete="off">
+                    <label class="field-label" for="byokPriceInput" data-i18n="conn.price_input">Вход (₽/1M)</label>
+                    <input type="text" inputmode="decimal" id="byokPriceInput" class="text-input" placeholder="напр. 150" data-i18n-placeholder="conn.eg_150" autocomplete="off">
                   </div>
                   <div class="byok-pricing-field">
-                    <label class="field-label" for="byokPriceOutput">Выход (₽/1M)</label>
-                    <input type="text" inputmode="decimal" id="byokPriceOutput" class="text-input" placeholder="напр. 600" autocomplete="off">
+                    <label class="field-label" for="byokPriceOutput" data-i18n="conn.price_output">Выход (₽/1M)</label>
+                    <input type="text" inputmode="decimal" id="byokPriceOutput" class="text-input" placeholder="напр. 600" data-i18n-placeholder="conn.eg_600" autocomplete="off">
                   </div>
                   <div class="byok-pricing-field">
-                    <label class="field-label" for="byokPriceCache">Кэш (₽/1M)</label>
+                    <label class="field-label" for="byokPriceCache" data-i18n="conn.price_cache">Кэш (₽/1M)</label>
                     <input type="text" inputmode="decimal" id="byokPriceCache" class="text-input" placeholder="0" autocomplete="off">
                   </div>
                 </div>
@@ -724,8 +724,8 @@
 
             <label class="switch-card" id="persistKeyRow" for="persistKeyCheckbox">
               <span class="switch-meta">
-                <span class="switch-label">Запоминать ключ</span>
-                <span class="switch-sub">Выключи, чтобы хранить только до закрытия вкладки</span>
+                <span class="switch-label" data-i18n="conn.remember_key">Запоминать ключ</span>
+                <span class="switch-sub" data-i18n="conn.remember_key_sub">Выключи, чтобы хранить только до закрытия вкладки</span>
               </span>
               <span class="toggle-wrap">
                 <input type="checkbox" id="persistKeyCheckbox" class="toggle-input" checked>
@@ -745,13 +745,13 @@
           <!-- Tab: Web Search -->
           <div class="tab-panel" id="tabSearch" role="tabpanel" aria-labelledby="settingsTabSearch" hidden>
             <p class="modal-hint" id="searchProviderHint">
-              Включи кнопку <strong>«Поиск»</strong> в поле ввода. Выбери любой поисковик: <strong>DuckDuckGo</strong> работает сразу без API-ключа, а <strong>Tavily</strong>, <strong>Brave</strong>, <strong>Exa</strong>, <strong>Serper</strong> и <strong>SearXNG</strong> дают расширенную выдачу.
+              <span data-i18n="search.hint_p1">Включи кнопку</span> <strong data-i18n="search.hint_btn">«Поиск»</strong> <span data-i18n="search.hint_p2">в поле ввода. Выбери любой поисковик:</span> <strong>DuckDuckGo</strong> <span data-i18n="search.hint_p3">работает сразу без API-ключа, а</span> <strong>Tavily</strong>, <strong>Brave</strong>, <strong>Exa</strong>, <strong>Serper</strong> <span data-i18n="search.hint_and">и</span> <strong>SearXNG</strong> <span data-i18n="search.hint_p4">дают расширенную выдачу.</span>
             </p>
 
             <label class="switch-card" for="webSearchDefaultCheckbox">
               <span class="switch-meta">
-                <span class="switch-label">Поиск в интернете</span>
-                <span class="switch-sub">Добавлять свежие результаты и ссылки к запросам</span>
+                <span class="switch-label" data-i18n="search.web_search">Поиск в интернете</span>
+                <span class="switch-sub" data-i18n="search.web_search_sub">Добавлять свежие результаты и ссылки к запросам</span>
               </span>
               <span class="toggle-wrap">
                 <input type="checkbox" id="webSearchDefaultCheckbox" class="toggle-input">
@@ -765,17 +765,17 @@
               </span>
             </label>
 
-            <label class="field-label" id="searchProviderLabel">Провайдер поиска</label>
+            <label class="field-label" id="searchProviderLabel" data-i18n="search.provider_label">Провайдер поиска</label>
             <div class="m3-select" id="searchProviderSelect" data-aria-labelledby="searchProviderLabel"></div>
             <p class="modal-hint" id="searchProviderDesc"></p>
 
             <div id="searchKeyFieldGroup" hidden>
-              <label class="field-label" id="searchKeyLabel" for="tavilyKeyInput">Tavily API-ключ</label>
+              <label class="field-label" id="searchKeyLabel" for="tavilyKeyInput" data-i18n="search.tavily_key_label">Tavily API-ключ</label>
               <form class="secret-form" autocomplete="off">
                 <div class="setup-row">
                   <input type="password" id="tavilyKeyInput" name="qchat-tavily-key" class="text-input" placeholder="tvly-..." autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
                   <a class="btn-secondary tavily-link-btn" id="searchKeyLinkBtn" href="https://app.tavily.com/home" target="_blank" rel="noopener noreferrer">
-                    <span>Получить</span>
+                    <span data-i18n="search.get_key">Получить</span>
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                       <polyline points="15 3 21 3 21 9"/>
@@ -787,14 +787,14 @@
             </div>
 
             <div id="searchUrlFieldGroup" hidden>
-              <label class="field-label" for="searxngUrlInput">URL инстанса SearXNG</label>
+              <label class="field-label" for="searxngUrlInput" data-i18n="search.searxng_url_label">URL инстанса SearXNG</label>
               <input type="url" id="searxngUrlInput" class="text-input" placeholder="https://searx.be" autocomplete="off" spellcheck="false">
             </div>
 
             <div class="search-sources-head">
-              <label class="field-label" for="searchMaxResultsInput">Сколько источников добавлять</label>
+              <label class="field-label" for="searchMaxResultsInput" data-i18n="search.max_results_label">Сколько источников добавлять</label>
               <div class="search-sources-control">
-                <input type="text" inputmode="numeric" id="searchMaxResultsNumInput" class="stepper-input search-sources-num-input" value="5" aria-label="Количество источников поиска" autocomplete="off">
+                <input type="text" inputmode="numeric" id="searchMaxResultsNumInput" class="stepper-input search-sources-num-input" value="5" aria-label="Количество источников поиска" data-i18n-aria-label="search.sources_count_aria" autocomplete="off">
                 <span class="search-sources-max" id="searchMaxResultsValue">/ 14</span>
               </div>
             </div>
@@ -806,19 +806,19 @@
             <div class="settings-entry-list">
               <button type="button" class="settings-entry" data-settings-page="appearance">
                 <span class="settings-entry-icon"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 1.5-3.3 1.4 1.4 0 0 1 1.1-2.3h2a3.4 3.4 0 0 0 3.4-3.5A9 9 0 0 0 12 3ZM7 11h.01M9.5 7.5h.01M14 7h.01M17.5 10h.01"/></svg></span>
-                <span class="switch-meta"><span class="switch-label">Оформление</span><span class="switch-sub">Фон, темы и цвет акцента</span></span>
+                <span class="switch-meta"><span class="switch-label" data-i18n="settings.appearance_entry">Оформление</span><span class="switch-sub" data-i18n="settings.appearance_entry_sub">Фон, темы и цвет акцента</span></span>
                 <svg class="icon-xs settings-entry-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
               </button>
               <button type="button" class="settings-entry" data-settings-page="app">
                 <span class="settings-entry-icon"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 15h2"/></svg></span>
-                <span class="switch-meta"><span class="switch-label">Приложение</span><span class="switch-sub">Размер текста, анимации и запуск</span></span>
+                <span class="switch-meta"><span class="switch-label" data-i18n="settings.app_entry">Приложение</span><span class="switch-sub" data-i18n="settings.app_entry_sub">Размер текста, анимации и запуск</span></span>
                 <svg class="icon-xs settings-entry-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
               </button>
             </div>
-            <h3 class="field-label settings-chat-heading">Чат</h3>
+            <h3 class="field-label settings-chat-heading" data-i18n="params.chat_heading">Чат</h3>
 
-            <label class="field-label" for="systemPromptInput">Системный промпт</label>
-            <textarea id="systemPromptInput" class="text-input textarea-input" rows="4" placeholder="Например: Отвечай коротко, по делу и на русском языке."></textarea>
+            <label class="field-label" for="systemPromptInput" data-i18n="params.system_prompt">Системный промпт</label>
+            <textarea id="systemPromptInput" class="text-input textarea-input" rows="4" placeholder="Например: Отвечай коротко, по делу и на русском языке." data-i18n-placeholder="params.system_prompt_placeholder"></textarea>
 
             <div class="field-grid">
               <div>
@@ -826,13 +826,13 @@
                 <input type="range" id="temperatureInput" class="range-input" min="0" max="2" step="0.1" value="0.7">
               </div>
               <div>
-                <label class="field-label" for="maxTokensInput">Макс. токенов</label>
+                <label class="field-label" for="maxTokensInput" data-i18n="params.max_tokens">Макс. токенов</label>
                 <div class="m3-number-stepper">
-                  <button type="button" class="stepper-btn" id="tokensDecBtn" aria-label="Уменьшить">
+                  <button type="button" class="stepper-btn" id="tokensDecBtn" aria-label="Уменьшить" data-i18n-aria-label="common.decrease">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
                   </button>
-                  <input type="text" inputmode="numeric" id="maxTokensInput" class="stepper-input" placeholder="Авто" autocomplete="off">
-                  <button type="button" class="stepper-btn" id="tokensIncBtn" aria-label="Увеличить">
+                  <input type="text" inputmode="numeric" id="maxTokensInput" class="stepper-input" placeholder="Авто" data-i18n-placeholder="common.auto" autocomplete="off">
+                  <button type="button" class="stepper-btn" id="tokensIncBtn" aria-label="Увеличить" data-i18n-aria-label="common.increase">
                     <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                   </button>
                 </div>
@@ -841,8 +841,8 @@
 
             <label class="switch-card" for="streamCheckbox">
               <span class="switch-meta">
-                <span class="switch-label">Стримить ответ (SSE)</span>
-                <span class="switch-sub">Показывать текст по мере генерации</span>
+                <span class="switch-label" data-i18n="params.stream_sse">Стримить ответ (SSE)</span>
+                <span class="switch-sub" data-i18n="params.stream_sse_sub">Показывать текст по мере генерации</span>
               </span>
               <span class="toggle-wrap">
                 <input type="checkbox" id="streamCheckbox" class="toggle-input" checked>
@@ -858,43 +858,43 @@
 
             <div class="danger-zone">
               <div>
-                <div class="setup-title">Сброс данных</div>
-                <p class="setup-hint">Удалит ключи, настройки и историю чатов.</p>
+                <div class="setup-title" data-i18n="params.reset_data">Сброс данных</div>
+                <p class="setup-hint" data-i18n="params.reset_data_sub">Удалит ключи, настройки и историю чатов.</p>
               </div>
-              <button type="button" class="btn-secondary btn-danger" id="resetAllBtn">Сбросить</button>
+              <button type="button" class="btn-secondary btn-danger" id="resetAllBtn" data-i18n="dl.reset">Сбросить</button>
             </div>
           </div>
 
           <!-- Tab: Prices (Premium only) -->
           <div class="tab-panel" id="tabPrices" role="tabpanel" aria-labelledby="settingsTabPrices" hidden>
             <div class="prices-toolbar">
-              <input type="search" id="pricesSearchInput" name="qchat-prices-search" class="text-input prices-search" placeholder="Поиск модели…" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
-              <div class="prices-chips" id="pricesVendorChips" role="group" aria-label="Фильтр по издателю"></div>
+              <input type="search" id="pricesSearchInput" name="qchat-prices-search" class="text-input prices-search" placeholder="Поиск модели…" data-i18n-placeholder="prices.search_placeholder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+              <div class="prices-chips" id="pricesVendorChips" role="group" aria-label="Фильтр по издателю" data-i18n-aria-label="prices.vendor_filter"></div>
             </div>
-            <p class="prices-note">Цены в ₽ за 1M токенов (вход · выход · кэш). Справа указана примерная цена одного сообщения (~2 тыс. вход + 600 выход).</p>
+            <p class="prices-note" data-i18n="prices.note">Цены в ₽ за 1M токенов (вход · выход · кэш). Справа указана примерная цена одного сообщения (~2 тыс. вход + 600 выход).</p>
             <div class="prices-list" id="pricesList"></div>
           </div>
 
           <div class="settings-preference-page" id="settingsAppearancePage" hidden>
             <section class="settings-preference-group" aria-labelledby="appearanceBackground">
-              <h3 class="field-label" id="appearanceBackground">Фон</h3>
+              <h3 class="field-label" id="appearanceBackground" data-i18n="appearance.background">Фон</h3>
               <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appearanceBackground">
-                <button type="button" class="m3-seg-tab" data-appearance-mode="auto">Системный</button>
-                <button type="button" class="m3-seg-tab" data-appearance-mode="light">Светлый</button>
-                <button type="button" class="m3-seg-tab" data-appearance-mode="dark">Тёмный</button>
+                <button type="button" class="m3-seg-tab" data-appearance-mode="auto" data-i18n="appearance.bg_system">Системный</button>
+                <button type="button" class="m3-seg-tab" data-appearance-mode="light" data-i18n="appearance.bg_light">Светлый</button>
+                <button type="button" class="m3-seg-tab" data-appearance-mode="dark" data-i18n="appearance.bg_dark">Тёмный</button>
                 <button type="button" class="m3-seg-tab" data-appearance-mode="oled">OLED</button>
               </div>
             </section>
             <section class="settings-preference-group" aria-labelledby="appearancePalettes">
-              <h3 class="field-label" id="appearancePalettes">Готовые темы</h3>
+              <h3 class="field-label" id="appearancePalettes" data-i18n="appearance.palettes">Готовые темы</h3>
               <div class="appearance-palettes" id="appearancePaletteButtons"></div>
             </section>
             <section class="settings-preference-group" aria-labelledby="appearanceAccent">
-              <h3 class="field-label" id="appearanceAccent">Акцентный цвет</h3>
+              <h3 class="field-label" id="appearanceAccent" data-i18n="appearance.accent">Акцентный цвет</h3>
               <div class="appearance-accents" id="appearanceAccentButtons"></div>
               <form class="appearance-custom" id="appearanceCustomForm" hidden>
-                <input type="text" class="text-input" id="appearanceHexInput" aria-label="HEX-цвет" maxlength="7" pattern="#?[A-Fa-f0-9]{6}" placeholder="#F3AAC0" required autocomplete="off">
-                <button type="submit" class="btn-secondary">Применить</button>
+                <input type="text" class="text-input" id="appearanceHexInput" aria-label="HEX-цвет" data-i18n-aria-label="appearance.hex_color" maxlength="7" pattern="#?[A-Fa-f0-9]{6}" placeholder="#F3AAC0" required autocomplete="off">
+                <button type="submit" class="btn-secondary" data-i18n="common.apply">Применить</button>
               </form>
             </section>
             <section class="settings-preference-group" id="uiLanguageSection" aria-labelledby="uiLanguageLabel">
@@ -909,8 +909,8 @@
             </section>
             <label class="switch-card" for="thinkBlurCheckbox">
               <span class="switch-meta">
-                <span class="switch-label">Блюр в размышлениях</span>
-                <span class="switch-sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
+                <span class="switch-label" data-i18n="appearance.think_blur">Блюр в размышлениях</span>
+                <span class="switch-sub" data-i18n="appearance.think_blur_sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
               </span>
               <span class="toggle-wrap">
                 <input type="checkbox" id="thinkBlurCheckbox" class="toggle-input" checked>
@@ -924,31 +924,31 @@
               </span>
             </label>
             <section class="settings-preference-group appearance-preview" aria-labelledby="appearancePreview">
-              <h3 class="field-label" id="appearancePreview">Предпросмотр чата</h3>
+              <h3 class="field-label" id="appearancePreview" data-i18n="appearance.preview">Предпросмотр чата</h3>
               <div class="appearance-preview-frame" aria-hidden="true">
                 <div class="appearance-preview-bar">
                   <span class="appearance-preview-brand">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8c1.3 0 2.3.8 3.2 1.4.9.5 2.1.5 3.1 1.2 1 .7 1.4 1.9 1.9 2.9.6 1 1.4 1.9 1.4 3.2 0 1.3-.8 2.3-1.4 3.2-.5.9-.5 2.1-1.2 3.1-.7 1-1.9 1.4-2.9 1.9-1 .6-1.9 1.4-3.2 1.4-1.3 0-2.3-.8-3.2-1.4-.9-.5-2.1-.5-3.1-1.2-1-.7-1.4-1.9-1.9-2.9-.6-1-1.4-1.9-1.4-3.2 0-1.3.8-2.3 1.4-3.2.5-.9.5-2.1 1.2-3.1.7-1 1.9-1.4 2.9-1.9 1-.6 1.9-1.4 3.2-1.4Z"/></svg>
                     <span>a</span>
                   </span>
-                  <span class="appearance-preview-title">Планирование поездки</span>
-                  <span class="appearance-preview-badge">Поиск</span>
+                  <span class="appearance-preview-title" data-i18n="appearance.preview_title">Планирование поездки</span>
+                  <span class="appearance-preview-badge" data-i18n="app.search_chip">Поиск</span>
                 </div>
                 <div class="appearance-preview-thread">
-                  <p class="appearance-bubble">Собери короткий список вещей в ручную кладь на 3 дня</p>
+                  <p class="appearance-bubble" data-i18n="appearance.preview_q">Собери короткий список вещей в ручную кладь на 3 дня</p>
                   <div class="appearance-answer">
                     <span class="appearance-avatar">a</span>
                     <div class="appearance-answer-body">
-                      <p>Готово! Вот базовый набор без лишнего веса: документы, зарядка <code>USB-C</code>, сменная одежда и мини-аптечка.</p>
+                      <p><span data-i18n="appearance.preview_a1">Готово! Вот базовый набор без лишнего веса: документы, зарядка</span> <code>USB-C</code><span data-i18n="appearance.preview_a2">, сменная одежда и мини-аптечка.</span></p>
                       <div class="appearance-answer-chips">
-                        <span class="appearance-chip is-accent">Чек-лист.md</span>
-                        <span class="appearance-chip">4 источника</span>
+                        <span class="appearance-chip is-accent" data-i18n="appearance.preview_file">Чек-лист.md</span>
+                        <span class="appearance-chip" data-i18n="appearance.preview_sources">4 источника</span>
                       </div>
                     </div>
                   </div>
                 </div>
                 <div class="appearance-preview-composer">
-                  <span class="appearance-preview-placeholder">Спроси что угодно…</span>
+                  <span class="appearance-preview-placeholder" data-i18n="app.prompt_placeholder">Спроси что угодно…</span>
                   <span class="appearance-preview-send">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                   </span>
@@ -959,35 +959,35 @@
 
           <div class="settings-preference-page" id="settingsAppPage" hidden>
             <section class="settings-preference-group" aria-labelledby="appTextScale">
-              <h3 class="field-label" id="appTextScale">Размер текста</h3>
+              <h3 class="field-label" id="appTextScale" data-i18n="app_prefs.text_size">Размер текста</h3>
               <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appTextScale">
-                <button type="button" class="m3-seg-tab" data-text-scale="0.9">Меньше</button>
-                <button type="button" class="m3-seg-tab" data-text-scale="1">Обычный</button>
-                <button type="button" class="m3-seg-tab" data-text-scale="1.18">Крупнее</button>
+                <button type="button" class="m3-seg-tab" data-text-scale="0.9" data-i18n="app_prefs.text_small">Меньше</button>
+                <button type="button" class="m3-seg-tab" data-text-scale="1" data-i18n="app_prefs.text_normal">Обычный</button>
+                <button type="button" class="m3-seg-tab" data-text-scale="1.18" data-i18n="app_prefs.text_large">Крупнее</button>
               </div>
-              <p class="appearance-sample-text">Так будут выглядеть сообщения в чате.</p>
+              <p class="appearance-sample-text" data-i18n="app_prefs.text_sample">Так будут выглядеть сообщения в чате.</p>
             </section>
               <label class="switch-card" for="appMotionCheckbox">
-                <span class="switch-meta"><span class="switch-label">Анимации</span><span class="switch-sub">Плавное открытие меню и панелей</span></span>
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.animations">Анимации</span><span class="switch-sub" data-i18n="app_prefs.animations_sub">Плавное открытие меню и панелей</span></span>
                 <span class="toggle-wrap"><input type="checkbox" id="appMotionCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
               </label>
               <label class="switch-card" for="appHapticsCheckbox" id="appHapticsRow" hidden>
-                <span class="switch-meta"><span class="switch-label">Виброотклик</span><span class="switch-sub">Короткая вибрация при важных нажатиях</span></span>
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.haptics">Виброотклик</span><span class="switch-sub" data-i18n="app_prefs.haptics_sub">Короткая вибрация при важных нажатиях</span></span>
                 <span class="toggle-wrap"><input type="checkbox" id="appHapticsCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
               </label>
               <label class="switch-card" for="appRestoreCheckbox">
-                <span class="switch-meta"><span class="switch-label">Открывать последний чат</span><span class="switch-sub">Возвращаться к нему при запуске</span></span>
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.restore_chat">Открывать последний чат</span><span class="switch-sub" data-i18n="app_prefs.restore_chat_sub">Возвращаться к нему при запуске</span></span>
                 <span class="toggle-wrap"><input type="checkbox" id="appRestoreCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
               </label>
               <section id="androidDictationSettings" hidden>
                 <label class="switch-card" for="localDictationCheckbox">
-                  <span class="switch-meta"><span class="switch-label">Офлайн-диктовка</span><span class="switch-sub">Распознаёт речь на устройстве с TinyASR</span></span>
+                  <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.offline_dictation">Офлайн-диктовка</span><span class="switch-sub" data-i18n="app_prefs.offline_dictation_sub">Распознаёт речь на устройстве с TinyASR</span></span>
                   <span class="toggle-wrap"><input type="checkbox" id="localDictationCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
                 </label>
                 <div id="localDictationLanguageRow" class="settings-preference-group" hidden>
-                  <label class="field-label" id="localDictationLanguageLabel">Язык диктовки</label>
+                  <label class="field-label" id="localDictationLanguageLabel" data-i18n="app_prefs.dictation_lang">Язык диктовки</label>
                   <div class="m3-select" id="localDictationLanguage" data-aria-labelledby="localDictationLanguageLabel"></div>
-                  <button type="button" class="btn-secondary" id="localDictationDownload">Скачать языковой пакет</button>
+                  <button type="button" class="btn-secondary" id="localDictationDownload" data-i18n="app_prefs.download_lang_pack">Скачать языковой пакет</button>
                 </div>
               </section>
           </div>
@@ -995,11 +995,11 @@
 
         <div class="settings-modal-footer" id="settingsModalFooter">
           <div class="modal-actions" id="settingsModalActions" hidden>
-            <button class="btn-secondary" id="testConnectionBtn" type="button">Проверить</button>
-            <button class="save-btn" id="saveSettingsBtn" type="button">Сохранить</button>
+            <button class="btn-secondary" id="testConnectionBtn" type="button" data-i18n="conn.test_btn">Проверить</button>
+            <button class="save-btn" id="saveSettingsBtn" type="button" data-i18n="app.save">Сохранить</button>
           </div>
 
-          <footer class="settings-credits" aria-label="О проекте">
+          <footer class="settings-credits" aria-label="О проекте" data-i18n-aria-label="settings.about">
             <span>αezαkαmi</span>
             <span class="settings-credits-dot" aria-hidden="true">·</span>
             <a class="settings-credits-link" href="https://qualby.ru" target="_blank" rel="noopener noreferrer">qualby.ru</a>
@@ -1016,8 +1016,8 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
       <div class="modal-inner">
         <div class="modal-header">
-          <h2 class="modal-title" id="exportModalTitle">Экспорт чата</h2>
-          <button class="icon-btn close-modal-btn" id="closeExportBtn" type="button" aria-label="Закрыть">
+          <h2 class="modal-title" id="exportModalTitle" data-i18n="export.title">Экспорт чата</h2>
+          <button class="icon-btn close-modal-btn" id="closeExportBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1025,11 +1025,11 @@
           </button>
         </div>
         <div class="modal-body">
-          <p class="modal-hint">Сохрани текущий диалог файлом или скопируй текст.</p>
+          <p class="modal-hint" data-i18n="export.hint">Сохрани текущий диалог файлом или скопируй текст.</p>
           <div class="export-actions">
-            <button type="button" class="btn-secondary export-btn-item" id="exportMdBtn">Скачать Markdown (.md)</button>
-            <button type="button" class="btn-secondary export-btn-item" id="exportJsonBtn">Скачать JSON (.json)</button>
-            <button type="button" class="btn-secondary export-btn-item" id="copyChatMdBtn">Скопировать текст диалога</button>
+            <button type="button" class="btn-secondary export-btn-item" id="exportMdBtn" data-i18n="export.download_md">Скачать Markdown (.md)</button>
+            <button type="button" class="btn-secondary export-btn-item" id="exportJsonBtn" data-i18n="export.download_json">Скачать JSON (.json)</button>
+            <button type="button" class="btn-secondary export-btn-item" id="copyChatMdBtn" data-i18n="export.copy_text">Скопировать текст диалога</button>
           </div>
         </div>
       </div>
@@ -1048,10 +1048,10 @@
             </svg>
           </span>
           <div class="artifact-title-stack">
-            <h2 class="modal-title" id="artifactModalTitle">Превью</h2>
+            <h2 class="modal-title" id="artifactModalTitle" data-i18n="artifact.preview">Превью</h2>
             <span class="artifact-modal-subtitle" id="artifactModalSubtitle"></span>
           </div>
-          <button class="icon-btn close-modal-btn artifact-close-mobile" id="closeArtifactBtn" type="button" aria-label="Закрыть">
+          <button class="icon-btn close-modal-btn artifact-close-mobile" id="closeArtifactBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1059,15 +1059,15 @@
           </button>
         </div>
         <div class="artifact-header-actions">
-          <div class="artifact-viewport-toggle" id="artifactViewportToggle" role="group" aria-label="Размер экрана">
-            <button type="button" class="artifact-vp-btn active" id="artifactVpDesktopBtn" title="Десктоп" aria-label="Десктоп" aria-pressed="true">
+          <div class="artifact-viewport-toggle" id="artifactViewportToggle" role="group" aria-label="Размер экрана" data-i18n-aria-label="artifact.screen_size">
+            <button type="button" class="artifact-vp-btn active" id="artifactVpDesktopBtn" title="Десктоп" aria-label="Десктоп" data-i18n-title="artifact.desktop" data-i18n-aria-label="artifact.desktop" aria-pressed="true">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="2" y="3" width="20" height="14" rx="2"/>
                 <line x1="8" y1="21" x2="16" y2="21"/>
                 <line x1="12" y1="17" x2="12" y2="21"/>
               </svg>
             </button>
-            <button type="button" class="artifact-vp-btn" id="artifactVpMobileBtn" title="Телефон" aria-label="Телефон" aria-pressed="false">
+            <button type="button" class="artifact-vp-btn" id="artifactVpMobileBtn" title="Телефон" aria-label="Телефон" data-i18n-title="artifact.mobile" data-i18n-aria-label="artifact.mobile" aria-pressed="false">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="5" y="2" width="14" height="20" rx="2.5"/>
                 <line x1="12" y1="18" x2="12.01" y2="18"/>
@@ -1075,28 +1075,28 @@
             </button>
           </div>
           <div class="artifact-tool-group">
-            <button type="button" class="artifact-tool-btn" id="artifactNewTabBtn" title="Открыть в новой вкладке" aria-label="Открыть в новой вкладке">
+            <button type="button" class="artifact-tool-btn" id="artifactNewTabBtn" title="Открыть в новой вкладке" aria-label="Открыть в новой вкладке" data-i18n-title="artifact.open_new_tab" data-i18n-aria-label="artifact.open_new_tab">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
                 <polyline points="15 3 21 3 21 9"/>
                 <line x1="10" y1="14" x2="21" y2="3"/>
               </svg>
             </button>
-            <button type="button" class="artifact-tool-btn" id="artifactDownloadBtn" title="Скачать файл" aria-label="Скачать файл">
+            <button type="button" class="artifact-tool-btn" id="artifactDownloadBtn" title="Скачать файл" aria-label="Скачать файл" data-i18n-title="artifact.download_file" data-i18n-aria-label="artifact.download_file">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="7 10 12 15 17 10"/>
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
             </button>
-            <button type="button" class="artifact-tool-btn" id="artifactCopyBtn" title="Копировать" aria-label="Копировать">
+            <button type="button" class="artifact-tool-btn" id="artifactCopyBtn" title="Копировать" aria-label="Копировать" data-i18n-title="app.copy" data-i18n-aria-label="app.copy">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="9" y="9" width="13" height="13" rx="2.5"/>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
               </svg>
             </button>
           </div>
-          <button class="icon-btn close-modal-btn artifact-close-desktop" id="closeArtifactDesktopBtn" type="button" aria-label="Закрыть">
+          <button class="icon-btn close-modal-btn artifact-close-desktop" id="closeArtifactDesktopBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1105,21 +1105,21 @@
         </div>
       </div>
       <div class="artifact-frame-wrap" id="artifactFrameWrap">
-        <iframe id="artifactFrame" class="artifact-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" title="Превью файла"></iframe>
+        <iframe id="artifactFrame" class="artifact-frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" title="Превью файла" data-i18n-title="artifact.file_preview"></iframe>
         <div id="artifactRichView" class="artifact-rich-view" hidden></div>
       </div>
     </div>
   </div>
 
   <!-- Лайтбокс для картинок -->
-  <div class="modal-overlay lightbox-overlay" id="lightboxModal" role="dialog" aria-modal="true" aria-label="Просмотр изображения" aria-hidden="true">
-    <button class="icon-btn close-modal-btn lightbox-close" id="closeLightboxBtn" type="button" aria-label="Закрыть">
+  <div class="modal-overlay lightbox-overlay" id="lightboxModal" role="dialog" aria-modal="true" aria-label="Просмотр изображения" data-i18n-aria-label="lightbox.view_image" aria-hidden="true">
+    <button class="icon-btn close-modal-btn lightbox-close" id="closeLightboxBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <line x1="18" y1="6" x2="6" y2="18"/>
         <line x1="6" y1="6" x2="18" y2="18"/>
       </svg>
     </button>
-    <img id="lightboxImg" class="lightbox-img" alt="Просмотр изображения">
+    <img id="lightboxImg" class="lightbox-img" alt="Просмотр изображения" data-i18n-alt="lightbox.view_image">
   </div>
 
   <!-- Блокнот (Проект в стиле Gemini Notebook) -->
@@ -1128,10 +1128,10 @@
       <div class="modal-inner">
         <div class="modal-header">
           <div class="project-modal-title-group">
-            <h2 class="modal-title" id="projectModalTitle">Блокнот</h2>
-            <span class="project-quota-meta" id="projectQuotaMeta">0 / 12 источников</span>
+            <h2 class="modal-title" id="projectModalTitle" data-i18n="project.title">Блокнот</h2>
+            <span class="project-quota-meta" id="projectQuotaMeta" data-i18n="project.quota_default">0 / 12 источников</span>
           </div>
-          <button class="icon-btn close-modal-btn" id="closeProjectModalBtn" type="button" aria-label="Закрыть">
+          <button class="icon-btn close-modal-btn" id="closeProjectModalBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1141,8 +1141,8 @@
 
         <div class="modal-body project-modal-body">
           <div class="project-top-actions">
-            <button type="button" class="save-btn project-activate-btn" id="projectToggleActiveBtn">Подключить к чату</button>
-            <button type="button" class="btn-secondary btn-danger" id="deleteProjectBtn">Удалить блокнот</button>
+            <button type="button" class="save-btn project-activate-btn" id="projectToggleActiveBtn" data-i18n="project.attach_to_chat">Подключить к чату</button>
+            <button type="button" class="btn-secondary btn-danger" id="deleteProjectBtn" data-i18n="project.delete_btn">Удалить блокнот</button>
           </div>
 
           <div class="project-quota-track">
@@ -1150,15 +1150,15 @@
           </div>
 
           <div class="project-add-card">
-            <div class="project-source-tabs" role="tablist" aria-label="Тип источника">
-              <button type="button" class="project-source-tab active" id="projectSourceTabText" data-source-tab="text" role="tab" aria-selected="true" aria-controls="projectSourcePaneText">Заметка</button>
-              <button type="button" class="project-source-tab" id="projectSourceTabUrl" data-source-tab="url" role="tab" aria-selected="false" aria-controls="projectSourcePaneUrl">Ссылка</button>
-              <button type="button" class="project-source-tab" id="projectSourceTabFile" data-source-tab="file" role="tab" aria-selected="false" aria-controls="projectSourcePaneFile">Файл / PDF</button>
+            <div class="project-source-tabs" role="tablist" aria-label="Тип источника" data-i18n-aria-label="project.source_type_aria">
+              <button type="button" class="project-source-tab active" id="projectSourceTabText" data-source-tab="text" role="tab" aria-selected="true" aria-controls="projectSourcePaneText" data-i18n="project.tab_note">Заметка</button>
+              <button type="button" class="project-source-tab" id="projectSourceTabUrl" data-source-tab="url" role="tab" aria-selected="false" aria-controls="projectSourcePaneUrl" data-i18n="project.tab_link">Ссылка</button>
+              <button type="button" class="project-source-tab" id="projectSourceTabFile" data-source-tab="file" role="tab" aria-selected="false" aria-controls="projectSourcePaneFile" data-i18n="project.tab_file">Файл / PDF</button>
             </div>
 
             <div class="project-source-pane" id="projectSourcePaneText" role="tabpanel" aria-labelledby="projectSourceTabText">
-              <input type="text" id="projectSourceTitleInput" name="qchat-source-title" class="text-input" maxlength="80" placeholder="Название (необязательно)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
-              <textarea id="projectSourceTextInput" class="text-input textarea-input" rows="3" placeholder="Вставь заметки, выдержку из документа или требования…"></textarea>
+              <input type="text" id="projectSourceTitleInput" name="qchat-source-title" class="text-input" maxlength="80" placeholder="Название (необязательно)" data-i18n-placeholder="project.title_optional" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+              <textarea id="projectSourceTextInput" class="text-input textarea-input" rows="3" placeholder="Вставь заметки, выдержку из документа или требования…" data-i18n-placeholder="project.note_placeholder"></textarea>
             </div>
 
             <div class="project-source-pane" id="projectSourcePaneUrl" role="tabpanel" aria-labelledby="projectSourceTabUrl" hidden>
@@ -1168,18 +1168,18 @@
             <div class="project-source-pane" id="projectSourcePaneFile" role="tabpanel" aria-labelledby="projectSourceTabFile" hidden>
               <label class="project-file-drop" for="projectSourceFileInput">
                 <input type="file" id="projectSourceFileInput" hidden accept=".pdf,.txt,.md,.markdown,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.json,.csv,.html,.htm,.css,.xml,.yaml,.yml,.toml,.ini,.sh,.sql,.log,.rs,.go,.java,.kt,.c,.cpp,.h">
-                <span id="projectSourceFileLabel">Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)</span>
+                <span id="projectSourceFileLabel" data-i18n="project.file_drop_label">Выбрать PDF, TXT, MD, код, JSON или CSV (до 6 МБ)</span>
               </label>
             </div>
 
             <div class="project-add-footer">
-              <span class="project-limit-hint">До 60 КБ на источник · хранится 14 дней</span>
-              <button type="button" class="save-btn" id="addProjectSourceBtn">Добавить</button>
+              <span class="project-limit-hint" data-i18n="project.limit_hint">До 60 КБ на источник · хранится 14 дней</span>
+              <button type="button" class="save-btn" id="addProjectSourceBtn" data-i18n="common.add">Добавить</button>
             </div>
           </div>
 
           <div class="project-sources-section">
-            <div class="project-sources-head">Источники блокнота</div>
+            <div class="project-sources-head" data-i18n="project.sources_heading">Источники блокнота</div>
             <div class="project-sources-list" id="projectSourcesList"></div>
           </div>
         </div>
@@ -1192,8 +1192,8 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="personaModalTitle">
       <div class="modal-inner">
         <div class="modal-header">
-          <h2 class="modal-title" id="personaModalTitle">Персона</h2>
-          <button class="icon-btn close-modal-btn" id="closePersonaModalBtn" type="button" aria-label="Закрыть">
+          <h2 class="modal-title" id="personaModalTitle" data-i18n="persona.title">Персона</h2>
+          <button class="icon-btn close-modal-btn" id="closePersonaModalBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1201,17 +1201,17 @@
           </button>
         </div>
         <div class="modal-body">
-          <label class="field-label" for="personaNameInput">Название</label>
-          <input type="text" id="personaNameInput" name="qchat-persona-name" class="text-input" maxlength="40" placeholder="Например: Кодер" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
+          <label class="field-label" for="personaNameInput" data-i18n="persona.name_label">Название</label>
+          <input type="text" id="personaNameInput" name="qchat-persona-name" class="text-input" maxlength="40" placeholder="Например: Кодер" data-i18n-placeholder="persona.name_placeholder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
 
-          <label class="field-label" for="personaPromptInput">Системный промпт</label>
-          <textarea id="personaPromptInput" class="text-input textarea-input" rows="6" placeholder="Опиши роль, стиль и правила ответов…"></textarea>
+          <label class="field-label" for="personaPromptInput" data-i18n="params.system_prompt">Системный промпт</label>
+          <textarea id="personaPromptInput" class="text-input textarea-input" rows="6" placeholder="Опиши роль, стиль и правила ответов…" data-i18n-placeholder="persona.prompt_placeholder"></textarea>
 
           <div class="modal-actions persona-modal-actions">
-            <button type="button" class="btn-secondary btn-danger" id="deletePersonaBtn" hidden>Удалить</button>
+            <button type="button" class="btn-secondary btn-danger" id="deletePersonaBtn" data-i18n="app.delete" hidden>Удалить</button>
             <div class="persona-modal-right">
-              <button type="button" class="btn-secondary" id="cancelPersonaBtn">Отмена</button>
-              <button type="button" class="save-btn" id="savePersonaBtn">Сохранить</button>
+              <button type="button" class="btn-secondary" id="cancelPersonaBtn" data-i18n="app.cancel">Отмена</button>
+              <button type="button" class="save-btn" id="savePersonaBtn" data-i18n="app.save">Сохранить</button>
             </div>
           </div>
         </div>
@@ -1224,8 +1224,8 @@
     <div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle">
       <div class="modal-inner">
         <div class="modal-header">
-          <h2 class="modal-title" id="confirmModalTitle">Подтверди действие</h2>
-          <button class="icon-btn close-modal-btn" id="closeConfirmBtn" type="button" aria-label="Закрыть">
+          <h2 class="modal-title" id="confirmModalTitle" data-i18n="confirm.title">Подтверди действие</h2>
+          <button class="icon-btn close-modal-btn" id="closeConfirmBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1234,8 +1234,8 @@
         </div>
         <p class="modal-hint" id="confirmModalText"></p>
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" id="confirmCancelBtn">Отмена</button>
-          <button type="button" class="save-btn btn-danger" id="confirmOkBtn">Удалить</button>
+          <button type="button" class="btn-secondary" id="confirmCancelBtn" data-i18n="app.cancel">Отмена</button>
+          <button type="button" class="save-btn btn-danger" id="confirmOkBtn" data-i18n="app.delete">Удалить</button>
         </div>
       </div>
     </div>
@@ -1247,9 +1247,9 @@
       <div class="modal-inner">
         <div class="modal-header">
           <h2 class="modal-title agent-dl-title" id="agentDownloadTitle">
-            <span>αezαkαmi</span><span class="agent-dl-sub">agent<sup class="agent-dl-beta" title="Бета-клиент">β</sup></span>
+            <span>αezαkαmi</span><span class="agent-dl-sub">agent<sup class="agent-dl-beta" title="Бета-клиент" data-i18n-title="agent_dl.beta_title">β</sup></span>
           </h2>
-          <button class="icon-btn close-modal-btn" id="closeAgentDownloadBtn" type="button" aria-label="Закрыть">
+          <button class="icon-btn close-modal-btn" id="closeAgentDownloadBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1257,7 +1257,7 @@
           </button>
         </div>
         <div class="modal-body agent-dl-body">
-          <p class="agent-dl-lead">Автономный клиент для компьютера и телефона: работает с твоими папками, документами, GitHub и ИИ-ключами без лишних ограничений браузера.</p>
+          <p class="agent-dl-lead" data-i18n="agent_dl.lead">Автономный клиент для компьютера и телефона: работает с твоими папками, документами, GitHub и ИИ-ключами без лишних ограничений браузера.</p>
 
           <div class="agent-dl-grid">
             <a class="agent-dl-btn" id="agentDlLinux" href="https://github.com/qualbyyy/aezakami/releases/latest" target="_blank" rel="noopener noreferrer">
@@ -1286,8 +1286,8 @@
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
               </span>
               <div>
-                <div class="agent-dl-feat-title">Управление файлами на ПК и телефоне</div>
-                <div class="agent-dl-feat-desc">Открывает папки, читает PDF, Word, Excel, PowerPoint, фото и архивы, правит с откатом</div>
+                <div class="agent-dl-feat-title" data-i18n="agent_dl.feat1_title">Управление файлами на ПК и телефоне</div>
+                <div class="agent-dl-feat-desc" data-i18n="agent_dl.feat1_desc">Открывает папки, читает PDF, Word, Excel, PowerPoint, фото и архивы, правит с откатом</div>
               </div>
             </div>
             <div class="agent-dl-feat">
@@ -1295,8 +1295,8 @@
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
               </span>
               <div>
-                <div class="agent-dl-feat-title">Режим «План» и навыки</div>
-                <div class="agent-dl-feat-desc">Составляет план действий и работает по твоим правилам и инструкциям</div>
+                <div class="agent-dl-feat-title" data-i18n="agent_dl.feat2_title">Режим «План» и навыки</div>
+                <div class="agent-dl-feat-desc" data-i18n="agent_dl.feat2_desc">Составляет план действий и работает по твоим правилам и инструкциям</div>
               </div>
             </div>
             <div class="agent-dl-feat">
@@ -1304,24 +1304,24 @@
                 <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
               </span>
               <div>
-                <div class="agent-dl-feat-title">Облачный GitHub и MCP</div>
-                <div class="agent-dl-feat-desc">Открывает репозитории прямо с телефона, коммитит, создаёт ветки и PR</div>
+                <div class="agent-dl-feat-title" data-i18n="agent_dl.feat3_title">Облачный GitHub и MCP</div>
+                <div class="agent-dl-feat-desc" data-i18n="agent_dl.feat3_desc">Открывает репозитории прямо с телефона, коммитит, создаёт ветки и PR</div>
               </div>
             </div>
           </div>
 
           <div class="agent-dl-footer">
-            <span class="agent-dl-ver" id="agentDlVersion">Последняя версия на GitHub</span>
+            <span class="agent-dl-ver" id="agentDlVersion" data-i18n="agent_dl.latest_github">Последняя версия на GitHub</span>
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="usage-popover" id="usagePopover" hidden role="dialog" aria-label="Лимиты"></div>
+  <div class="usage-popover" id="usagePopover" hidden role="dialog" aria-label="Лимиты" data-i18n-aria-label="usage.limits"></div>
 
   <!-- Live Mode Overlay (Material 3 Expressive) -->
-  <div class="live-voice-overlay" id="liveVoiceOverlay" hidden role="dialog" aria-modal="true" aria-label="Live Mode" data-phase="starting">
+  <div class="live-voice-overlay" id="liveVoiceOverlay" hidden role="dialog" aria-modal="true" aria-label="Live Mode" data-i18n-aria-label="app.live_mode" data-phase="starting">
     <div class="live-voice-scrim">
       <div class="live-voice-topbar">
         <div class="live-voice-model-chip">
@@ -1332,18 +1332,18 @@
         </div>
         <div class="live-voice-top-right" id="liveVoiceTopRight">
           <div class="live-voice-limits-wrap" id="liveVoiceLimitsWrap" hidden>
-            <button type="button" class="live-voice-top-btn live-voice-limits-btn" id="liveVoiceLimitsBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="liveVoiceLimitsPopover" title="Лимиты Live Mode" aria-label="Лимиты Live Mode">
+            <button type="button" class="live-voice-top-btn live-voice-limits-btn" id="liveVoiceLimitsBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="liveVoiceLimitsPopover" title="Лимиты Live Mode" aria-label="Лимиты Live Mode" data-i18n-title="live.limits_title" data-i18n-aria-label="live.limits_title">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="9"/>
                 <polyline points="12 7 12 12 15.5 14"/>
               </svg>
             </button>
-            <div class="live-voice-limits-popover" id="liveVoiceLimitsPopover" hidden role="dialog" aria-label="Лимиты Live Mode">
-              <span class="live-limits-label">Live Mode сегодня</span>
+            <div class="live-voice-limits-popover" id="liveVoiceLimitsPopover" hidden role="dialog" aria-label="Лимиты Live Mode" data-i18n-aria-label="live.limits_title">
+              <span class="live-limits-label" data-i18n="live.limits_today">Live Mode сегодня</span>
               <span class="live-limits-value" id="liveVoiceOverlayTimer">15:00</span>
             </div>
           </div>
-          <button type="button" class="live-voice-top-btn" id="liveVoiceCaptionsBtn" aria-pressed="true" title="Субтитры" aria-label="Показать или скрыть субтитры">
+          <button type="button" class="live-voice-top-btn" id="liveVoiceCaptionsBtn" aria-pressed="true" title="Субтитры" aria-label="Показать или скрыть субтитры" data-i18n-title="live.captions" data-i18n-aria-label="live.captions_toggle">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2" y="5" width="20" height="14" rx="3"/>
               <path d="M7 11h4m2 0h4M7 15h6m2 0h2"/>
@@ -1353,7 +1353,7 @@
       </div>
 
       <div class="live-voice-body">
-        <button type="button" class="live-m3-emblem" id="liveVoiceEmblem" aria-label="Управление голосом">
+        <button type="button" class="live-m3-emblem" id="liveVoiceEmblem" aria-label="Управление голосом" data-i18n-aria-label="live.voice_control">
           <svg class="live-m3-echo" viewBox="0 0 100 100" aria-hidden="true">
             <path d="M98.00 50.00 C98.00 51.54 97.69 53.17 97.02 54.63 C96.35 56.09 95.08 57.48 93.99 58.75 C92.90 60.02 91.44 61.10 90.46 62.27 C89.48 63.45 88.65 64.51 88.12 65.79 C87.59 67.07 87.43 68.41 87.29 69.93 C87.15 71.45 87.42 73.25 87.29 74.92 C87.17 76.59 87.08 78.47 86.52 79.97 C85.96 81.48 85.03 82.85 83.94 83.94 C82.85 85.03 81.48 85.96 79.97 86.52 C78.47 87.08 76.59 87.17 74.92 87.29 C73.25 87.42 71.45 87.15 69.93 87.29 C68.41 87.43 67.07 87.59 65.79 88.12 C64.51 88.65 63.45 89.48 62.27 90.46 C61.10 91.44 60.02 92.90 58.75 93.99 C57.48 95.08 56.09 96.35 54.63 97.02 C53.17 97.69 51.54 98.00 50.00 98.00 C48.46 98.00 46.83 97.69 45.37 97.02 C43.91 96.35 42.52 95.08 41.25 93.99 C39.98 92.90 38.90 91.44 37.73 90.46 C36.55 89.48 35.49 88.65 34.21 88.12 C32.93 87.59 31.59 87.43 30.07 87.29 C28.55 87.15 26.75 87.42 25.08 87.29 C23.41 87.17 21.53 87.08 20.03 86.52 C18.52 85.96 17.15 85.03 16.06 83.94 C14.97 82.85 14.04 81.48 13.48 79.97 C12.92 78.47 12.83 76.59 12.71 74.92 C12.58 73.25 12.85 71.45 12.71 69.93 C12.57 68.41 12.41 67.07 11.88 65.79 C11.35 64.51 10.52 63.45 9.54 62.27 C8.56 61.10 7.10 60.02 6.01 58.75 C4.92 57.48 3.65 56.09 2.98 54.63 C2.31 53.17 2.00 51.54 2.00 50.00 C2.00 48.46 2.31 46.83 2.98 45.37 C3.65 43.91 4.92 42.52 6.01 41.25 C7.10 39.98 8.56 38.90 9.54 37.73 C10.52 36.55 11.35 35.49 11.88 34.21 C12.41 32.93 12.57 31.59 12.71 30.07 C12.85 28.55 12.58 26.75 12.71 25.08 C12.83 23.41 12.92 21.53 13.48 20.03 C14.04 18.52 14.97 17.15 16.06 16.06 C17.15 14.97 18.52 14.04 20.03 13.48 C21.53 12.92 23.41 12.83 25.08 12.71 C26.75 12.58 28.55 12.85 30.07 12.71 C31.59 12.57 32.93 12.41 34.21 11.88 C35.49 11.35 36.55 10.52 37.73 9.54 C38.90 8.56 39.98 7.10 41.25 6.01 C42.52 4.92 43.91 3.65 45.37 2.98 C46.83 2.31 48.46 2.00 50.00 2.00 C51.54 2.00 53.17 2.31 54.63 2.98 C56.09 3.65 57.48 4.92 58.75 6.01 C60.02 7.10 61.10 8.56 62.27 9.54 C63.45 10.52 64.51 11.35 65.79 11.88 C67.07 12.41 68.41 12.57 69.93 12.71 C71.45 12.85 73.25 12.58 74.92 12.71 C76.59 12.83 78.47 12.92 79.97 13.48 C81.48 14.04 82.85 14.97 83.94 16.06 C85.03 17.15 85.96 18.52 86.52 20.03 C87.08 21.53 87.17 23.41 87.29 25.08 C87.42 26.75 87.15 28.55 87.29 30.07 C87.43 31.59 87.59 32.93 88.12 34.21 C88.65 35.49 89.48 36.55 90.46 37.73 C91.44 38.90 92.90 39.98 93.99 41.25 C95.08 42.52 96.35 43.91 97.02 45.37 C97.69 46.83 98.00 48.46 98.00 50.00 Z"/>
           </svg>
@@ -1370,13 +1370,13 @@
         </button>
 
         <div class="live-voice-text-block">
-          <div class="live-voice-kicker" id="liveVoiceOverlayState" role="status">Подключаюсь…</div>
+          <div class="live-voice-kicker" id="liveVoiceOverlayState" role="status" data-i18n="live.connecting">Подключаюсь…</div>
           <div class="live-voice-caption" id="liveVoiceCaption"></div>
         </div>
       </div>
 
-      <div class="live-m3-dock" role="toolbar" aria-label="Управление разговором">
-        <button type="button" class="live-dock-icon" id="liveVoiceMuteBtn" aria-pressed="false" aria-label="Пауза микрофона" title="Пауза">
+      <div class="live-m3-dock" role="toolbar" aria-label="Управление разговором" data-i18n-aria-label="live.conversation_control">
+        <button type="button" class="live-dock-icon" id="liveVoiceMuteBtn" aria-pressed="false" aria-label="Пауза микрофона" title="Пауза" data-i18n-aria-label="live.mic_mute" data-i18n-title="live.paused">
           <svg class="icon-sm live-mic-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
             <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -1399,9 +1399,9 @@
           <svg class="icon-sm live-primary-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <rect x="6" y="6" width="12" height="12" rx="3"/>
           </svg>
-          <span id="liveVoicePrimaryLabel">Ответить</span>
+          <span id="liveVoicePrimaryLabel" data-i18n="live.reply">Ответить</span>
         </button>
-        <button type="button" class="live-dock-end" id="liveVoiceOverlayEnd" aria-label="Завершить разговор" title="Завершить">
+        <button type="button" class="live-dock-end" id="liveVoiceOverlayEnd" aria-label="Завершить разговор" title="Завершить" data-i18n-aria-label="live.end" data-i18n-title="live.end_short">
           <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <path d="m6 6 12 12M18 6 6 18"/>
           </svg>
@@ -1414,11 +1414,11 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="i18n.js?v=109"></script>
-  <script src="config.js?v=109"></script>
-  <script src="markdown.js?v=109"></script>
-  <script src="preview.js?v=109"></script>
-  <script src="providers.js?v=109"></script>
-  <script src="app.js?v=109"></script>
+  <script src="i18n.js?v=110"></script>
+  <script src="config.js?v=110"></script>
+  <script src="markdown.js?v=110"></script>
+  <script src="preview.js?v=110"></script>
+  <script src="providers.js?v=110"></script>
+  <script src="app.js?v=110"></script>
 </body>
 </html>

@@ -38,18 +38,53 @@
     th: "th-TH",
   };
 
-  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "SVG", "PATH", "NOSCRIPT"]);
-  const SKIP_SELECTOR = ".message-body, .msg-text, .msg-content, .chat-item-title, .md-prose, code, pre";
-  const ATTRS = ["placeholder", "title", "aria-label", "content"];
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "TEXTAREA", "SVG", "PATH", "NOSCRIPT"]);
+  const SKIP_SELECTOR = [
+    ".message-body",
+    ".msg-user .msg-bubble",
+    ".msg-assistant .msg-bubble .md p",
+    ".msg-assistant .msg-bubble .md li",
+    ".msg-assistant .msg-bubble .md blockquote",
+    ".msg-assistant .msg-bubble .md table",
+    ".msg-assistant .msg-bubble .md h1",
+    ".msg-assistant .msg-bubble .md h2",
+    ".msg-assistant .msg-bubble .md h3",
+    ".msg-assistant .msg-bubble .md h4",
+    ".think-content",
+    ".think-tail-preview",
+    ".msg-compacted-body",
+    ".chat-item-title",
+    ".top-chat-title",
+    ".sidebar-project-name",
+    ".active-project-name",
+    ".project-source-title",
+    ".artifact-card-title",
+    ".agent-checkpoint-diff",
+    ".agent-confirm-preview",
+    "code",
+    "pre",
+    "textarea",
+    "script",
+    "style",
+    "svg",
+  ].join(",");
+
+  const TRANSLATABLE_ATTRS = ["placeholder", "title", "aria-label", "alt"];
+  const ATTR_I18N_MAP = {
+    placeholder: "data-i18n-placeholder",
+    title: "data-i18n-title",
+    "aria-label": "data-i18n-aria-label",
+    alt: "data-i18n-alt",
+  };
 
   const cache = new Map();
-  const origTextNodes = new WeakMap();
-  const origAttrs = new WeakMap();
+  let ruPhraseToKey = new Map();
+  let ruTemplates = [];
   let preferred = "auto";
   let current = "ru";
   let listeners = [];
   let observer = null;
-  let observerTimer = null;
+  let observerPending = false;
   let isApplying = false;
 
   try {
@@ -154,6 +189,43 @@
     return str.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : `{${k}}`));
   }
 
+  function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function rebuildRuIndex(ruDict) {
+    ruPhraseToKey = new Map();
+    ruTemplates = [];
+    if (!ruDict || typeof ruDict !== "object") return;
+    for (const [key, val] of Object.entries(ruDict)) {
+      if (typeof val !== "string") continue;
+      const trimmed = val.trim();
+      if (!trimmed) continue;
+      if (key.startsWith("tpl.") && /\{\w+\}/.test(trimmed)) {
+        const paramNames = [];
+        const parts = trimmed.split(/(\{\w+\})/);
+        let pattern = "^";
+        for (const p of parts) {
+          const m = p.match(/^\{(\w+)\}$/);
+          if (m) {
+            paramNames.push(m[1]);
+            pattern += "(.+?)";
+          } else {
+            pattern += escapeRegex(p);
+          }
+        }
+        pattern += "$";
+        try {
+          ruTemplates.push({ key, regex: new RegExp(pattern), paramNames });
+        } catch {
+          // ignore malformed regex
+        }
+      } else if (!ruPhraseToKey.has(trimmed)) {
+        ruPhraseToKey.set(trimmed, key);
+      }
+    }
+  }
+
   function t(key, fallbackOrParams, maybeParams) {
     const dict = cache.get(current) || {};
     const ruDict = cache.get("ru") || {};
@@ -164,95 +236,129 @@
     return formatTemplate(raw, params);
   }
 
-  function normPhrase(s) {
-    return String(s || "").replace(/\s+/g, " ").trim();
-  }
-
-  function translatePhrase(raw) {
-    const clean = normPhrase(raw);
-    if (!clean) return null;
+  function translatePhrase(rawText) {
+    if (typeof rawText !== "string" || !rawText) return null;
+    if (current === "ru") return null;
     const dict = cache.get(current);
     if (!dict) return null;
-    const phrases = dict.__phrases;
-    if (phrases && Object.prototype.hasOwnProperty.call(phrases, clean)) {
-      return phrases[clean];
+
+    const leading = rawText.match(/^\s*/)[0];
+    const trailing = rawText.match(/\s*$/)[0];
+    const core = rawText.trim();
+    if (!core) return null;
+
+    const exactPhrase = dict.__phrases && Object.prototype.hasOwnProperty.call(dict.__phrases, core)
+      ? dict.__phrases[core]
+      : undefined;
+    if (typeof exactPhrase === "string") {
+      return leading + exactPhrase + trailing;
+    }
+
+    const exactKey = ruPhraseToKey.get(core);
+    if (exactKey && typeof dict[exactKey] === "string") {
+      return leading + dict[exactKey] + trailing;
+    }
+
+    if (/[А-Яа-яЁё]/.test(core)) {
+      for (const tpl of ruTemplates) {
+        const m = core.match(tpl.regex);
+        if (m && dict[tpl.key] !== undefined) {
+          const params = {};
+          for (let i = 0; i < tpl.paramNames.length; i += 1) {
+            let v = m[i + 1];
+            const innerKey = ruPhraseToKey.get(v.trim());
+            if (innerKey && dict[innerKey] !== undefined) v = dict[innerKey];
+            params[tpl.paramNames[i]] = v;
+          }
+          return leading + formatTemplate(dict[tpl.key], params) + trailing;
+        }
+      }
     }
     return null;
   }
 
-  function shouldSkipElement(el) {
+  function isSkippedElement(el) {
     if (!el || el.nodeType !== 1) return true;
     if (SKIP_TAGS.has(el.tagName)) return true;
-    if (typeof el.closest === "function" && el.closest(SKIP_SELECTOR)) return true;
+    if (typeof el.closest === "function") {
+      try {
+        if (el.closest(SKIP_SELECTOR)) return true;
+      } catch {
+        // ignore selector errors in minimal DOM mocks
+      }
+    }
     return false;
   }
 
-  function translateSubtreeByPhrases(root) {
-    if (!root || typeof document === "undefined" || typeof document.createTreeWalker !== "function") return;
-    const restoringRu = current === "ru";
-    const dict = cache.get(current);
-    if (!restoringRu && (!dict || !dict.__phrases)) return;
+  function applyPhrasePass(scope) {
+    if (!scope || typeof document === "undefined") return;
+    const rootEl = scope === document ? document.body : scope;
+    if (!rootEl || typeof document.createTreeWalker !== "function") return;
 
-    // 1. Text nodes
-    const walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
-    let node;
-    while ((node = walker.nextNode())) {
+    const showText = typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+    const walker = document.createTreeWalker(rootEl, showText);
+    let node = walker.nextNode();
+    while (node) {
       const parent = node.parentElement;
-      if (!parent || shouldSkipElement(parent)) continue;
-      if (parent.hasAttribute && parent.hasAttribute("data-i18n")) continue;
-      const curVal = node.nodeValue || "";
-      if (!origTextNodes.has(node)) {
-        if (!/[А-Яа-яЁё]/.test(curVal)) continue;
-        origTextNodes.set(node, curVal);
+      if (parent && !parent.hasAttribute?.("data-i18n") && !isSkippedElement(parent)) {
+        const val = node.nodeValue || "";
+        if (current === "ru") {
+          if (node.__aezOrigText !== undefined && val === node.__aezLastTranslated) {
+            node.nodeValue = node.__aezOrigText;
+            node.__aezLastTranslated = undefined;
+          }
+        } else {
+          if (node.__aezLastTranslated !== val && /[А-Яа-яЁё]/.test(val)) {
+            node.__aezOrigText = val;
+          }
+          const source = node.__aezOrigText !== undefined ? node.__aezOrigText : val;
+          const translated = translatePhrase(source);
+          if (translated !== null) {
+            node.__aezOrigText = source;
+            node.__aezLastTranslated = translated;
+            if (val !== translated) node.nodeValue = translated;
+          }
+        }
       }
-      const origVal = origTextNodes.get(node);
-      if (restoringRu) {
-        if (node.nodeValue !== origVal) node.nodeValue = origVal;
-        continue;
-      }
-      const mapped = translatePhrase(origVal);
-      if (mapped !== null) {
-        const leading = (origVal.match(/^\s*/) || [""])[0];
-        const trailing = (origVal.match(/\s*$/) || [""])[0];
-        const nextVal = `${leading}${mapped}${trailing}`;
-        if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
-      }
+      node = walker.nextNode();
     }
 
-    // 2. Attributes (placeholder, title, aria-label)
-    if (typeof root.querySelectorAll !== "function") return;
-    const els = root.querySelectorAll("[placeholder], [title], [aria-label]");
-    for (const el of els) {
-      if (shouldSkipElement(el)) continue;
-      let stored = origAttrs.get(el);
-      for (const attr of ATTRS) {
-        if (attr === "content") continue;
-        if (el.hasAttribute(`data-i18n-${attr}`)) continue;
+    if (typeof rootEl.querySelectorAll !== "function") return;
+    const allEls = rootEl.querySelectorAll("[placeholder], [title], [aria-label], [alt]");
+    allEls.forEach((el) => {
+      if (isSkippedElement(el)) return;
+      for (const attr of TRANSLATABLE_ATTRS) {
+        if (el.hasAttribute(ATTR_I18N_MAP[attr])) continue;
         const val = el.getAttribute(attr);
-        if (val === null) continue;
-        if (!stored) {
-          stored = {};
-          origAttrs.set(el, stored);
+        if (!val) continue;
+        const origKey = `data-i18n-orig-${attr}`;
+        if (!el.__aezLastAttrs) el.__aezLastAttrs = {};
+        if (current === "ru") {
+          const orig = el.getAttribute(origKey);
+          if (orig !== null && val === el.__aezLastAttrs[attr]) {
+            el.setAttribute(attr, orig);
+            el.__aezLastAttrs[attr] = undefined;
+          }
+        } else {
+          if (el.__aezLastAttrs[attr] !== val && /[А-Яа-яЁё]/.test(val)) {
+            el.setAttribute(origKey, val);
+          }
+          const source = el.getAttribute(origKey) ?? val;
+          const translated = translatePhrase(source);
+          if (translated !== null) {
+            el.setAttribute(origKey, source);
+            el.__aezLastAttrs[attr] = translated;
+            if (val !== translated) el.setAttribute(attr, translated);
+          }
         }
-        if (!(attr in stored)) {
-          if (!/[А-Яа-яЁё]/.test(val)) continue;
-          stored[attr] = val;
-        }
-        const orig = stored[attr];
-        if (restoringRu) {
-          if (val !== orig) el.setAttribute(attr, orig);
-          continue;
-        }
-        const mapped = translatePhrase(orig);
-        if (mapped !== null && val !== mapped) el.setAttribute(attr, mapped);
       }
-    }
+    });
   }
 
   function applyI18n(root) {
-    if (isApplying) return;
     const scope = root || (typeof document !== "undefined" ? document : null);
     if (!scope || typeof scope.querySelectorAll !== "function") return;
+    if (isApplying) return;
     isApplying = true;
     try {
       if (typeof document !== "undefined" && document.documentElement) {
@@ -260,36 +366,80 @@
       }
       const dict = cache.get(current);
       const ruDict = cache.get("ru");
-      if (dict || ruDict) {
-        const resolve = (key) => (dict && dict[key] !== undefined ? dict[key] : ruDict?.[key]);
-        scope.querySelectorAll("[data-i18n]").forEach((el) => {
-          const val = resolve(el.getAttribute("data-i18n"));
-          if (val !== undefined && el.textContent !== val) el.textContent = val;
-        });
-        for (const attr of ATTRS) {
-          scope.querySelectorAll(`[data-i18n-${attr}]`).forEach((el) => {
-            const val = resolve(el.getAttribute(`data-i18n-${attr}`));
-            if (val !== undefined && el.getAttribute(attr) !== val) el.setAttribute(attr, val);
-          });
-        }
-      }
-      translateSubtreeByPhrases(scope === document ? document.body : scope);
+      if (!dict && !ruDict) return;
+
+      const resolve = (key) => (dict && dict[key] !== undefined ? dict[key] : ruDict?.[key]);
+
+      scope.querySelectorAll("[data-i18n]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n"));
+        if (val !== undefined && el.textContent !== val) el.textContent = val;
+      });
+      scope.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n-placeholder"));
+        if (val !== undefined && el.getAttribute("placeholder") !== val) el.setAttribute("placeholder", val);
+      });
+      scope.querySelectorAll("[data-i18n-title]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n-title"));
+        if (val !== undefined && el.getAttribute("title") !== val) el.setAttribute("title", val);
+      });
+      scope.querySelectorAll("[data-i18n-aria-label]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n-aria-label"));
+        if (val !== undefined && el.getAttribute("aria-label") !== val) el.setAttribute("aria-label", val);
+      });
+      scope.querySelectorAll("[data-i18n-alt]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n-alt"));
+        if (val !== undefined && el.getAttribute("alt") !== val) el.setAttribute("alt", val);
+      });
+      scope.querySelectorAll("[data-i18n-content]").forEach((el) => {
+        const val = resolve(el.getAttribute("data-i18n-content"));
+        if (val !== undefined && el.getAttribute("content") !== val) el.setAttribute("content", val);
+      });
+
+      applyPhrasePass(scope);
     } finally {
       isApplying = false;
     }
   }
 
-  function startObserver() {
-    if (observer || typeof MutationObserver !== "function" || typeof document === "undefined" || !document.body) return;
-    observer = new MutationObserver(() => {
-      if (current === "ru" || isApplying) return;
-      if (observerTimer) return;
-      observerTimer = setTimeout(() => {
-        observerTimer = null;
+  function ensureObserver() {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined" || !document.body) return;
+    if (current === "ru") {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      return;
+    }
+    if (observer) return;
+    const schedule = () => {
+      if (observerPending || isApplying || current === "ru") return;
+      observerPending = true;
+      const run = () => {
+        observerPending = false;
         if (current !== "ru") applyI18n(document.body);
-      }, 60);
+      };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+      else setTimeout(run, 16);
+    };
+    observer = new MutationObserver((mutations) => {
+      if (isApplying || current === "ru") return;
+      for (const m of mutations) {
+        if (m.type === "childList" && m.addedNodes.length > 0) {
+          schedule();
+          return;
+        }
+        if (m.type === "attributes" && TRANSLATABLE_ATTRS.includes(m.attributeName)) {
+          schedule();
+          return;
+        }
+      }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: TRANSLATABLE_ATTRS,
+    });
   }
 
   async function loadLocale(lang) {
@@ -300,6 +450,7 @@
       const json = await res.json();
       if (json && typeof json === "object") {
         cache.set(lang, json);
+        if (lang === "ru") rebuildRuIndex(json);
         return json;
       }
     } catch {
@@ -317,9 +468,12 @@
       // ignore
     }
     current = getResolvedLang();
-    await Promise.all([loadLocale("ru"), loadLocale(current)]);
+    await Promise.all([
+      cache.has("ru") ? Promise.resolve(cache.get("ru")) : loadLocale("ru"),
+      current !== "ru" ? loadLocale(current) : Promise.resolve(null),
+    ]);
     applyI18n();
-    startObserver();
+    ensureObserver();
     for (const cb of listeners) {
       try { cb(current, preferred); } catch { /* ignore */ }
     }
@@ -330,7 +484,7 @@
     current = getResolvedLang();
     await Promise.all([loadLocale("ru"), current !== "ru" ? loadLocale(current) : Promise.resolve(null)]);
     applyI18n();
-    startObserver();
+    ensureObserver();
     return current;
   }
 

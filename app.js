@@ -7,6 +7,20 @@
 (function () {
   "use strict";
 
+  function t(key, fallback, params) {
+    if (typeof window !== "undefined" && window.AezI18n?.t) {
+      return window.AezI18n.t(key, fallback, params);
+    }
+    if (params && typeof fallback === "string") {
+      return fallback.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : `{${k}}`));
+    }
+    return fallback !== undefined ? fallback : key;
+  }
+
+  function currentLocaleBcp47() {
+    return (typeof window !== "undefined" && window.AezI18n?.getBcp47?.()) || "ru-RU";
+  }
+
   function isTouchDevice() {
     return (
       typeof window !== "undefined" &&
@@ -1394,15 +1408,15 @@
     const valid = ["light", "dark", "oled"].includes(mode) ? mode : "auto";
     settings.theme = valid;
     if (valid === "auto") {
-      els.themeToggleBtn.title = "Тема: системная";
+      els.themeToggleBtn.title = t("theme.system_title", "Тема: системная");
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/>`;
     } else if (valid === "light") {
-      els.themeToggleBtn.title = "Тема: светлая";
+      els.themeToggleBtn.title = t("theme.light_title", "Тема: светлая");
       els.themeIcon.innerHTML =
         `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`;
     } else {
-      els.themeToggleBtn.title = valid === "oled" ? "Тема: OLED" : "Тема: тёмная";
+      els.themeToggleBtn.title = valid === "oled" ? t("theme.oled_title", "Тема: OLED") : t("theme.dark_title", "Тема: тёмная");
       els.themeIcon.innerHTML =
         `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`;
     }
@@ -1509,7 +1523,7 @@
     const count = getSearchMaxResults();
     els.webSearchToggleBtn.setAttribute("aria-pressed", String(webSearchActive));
     if (els.webSearchStateBadge) {
-      els.webSearchStateBadge.textContent = webSearchActive ? "Вкл" : "Выкл";
+      els.webSearchStateBadge.textContent = webSearchActive ? t("common.on", "Вкл") : t("common.off", "Выкл");
     }
     const sourcesPanel = $("composerSourcesPanel");
     sourcesPanel.classList.toggle("is-open", webSearchActive);
@@ -1518,11 +1532,11 @@
     if (els.searchStatusChip) {
       els.searchStatusChip.setAttribute("aria-pressed", String(webSearchActive));
       els.searchStatusChip.title = webSearchActive
-        ? "Выключить поиск в сети"
-        : "Включить поиск в сети";
+        ? t("search.disable_title", "Выключить поиск в сети")
+        : t("search.enable_title", "Включить поиск в сети");
     }
     if (els.searchStatusChipText) {
-      els.searchStatusChipText.textContent = "Поиск";
+      els.searchStatusChipText.textContent = t("app.search_chip", "Поиск");
     }
     if (els.searchCountVal) {
       if ("value" in els.searchCountVal) els.searchCountVal.value = String(count);
@@ -1565,13 +1579,21 @@
       return;
     }
     const level = REASONING_LEVELS.find((l) => l.id === settings.reasoningEffort) || REASONING_LEVELS[0];
-    els.reasoningBtnLabel.textContent = level.name;
+    const levelNameMap = {
+      auto: t("common.auto", "Авто"),
+      off: t("common.off", "Выкл"),
+      low: t("reasoning.low", "Низкий"),
+      medium: t("reasoning.medium", "Средний"),
+      high: t("reasoning.high", "Высокий"),
+    };
+    const levelName = levelNameMap[level.id] || level.name;
+    els.reasoningBtnLabel.textContent = levelName;
     els.reasoningBtn.setAttribute("aria-pressed", String(level.id !== "auto"));
-    els.reasoningBtn.title = `Размышления: ${level.name}`;
-    if (els.reasoningMetaLabel) els.reasoningMetaLabel.textContent = level.name;
+    els.reasoningBtn.title = t("reasoning.prefix", "Размышления: {name}", { name: levelName });
+    if (els.reasoningMetaLabel) els.reasoningMetaLabel.textContent = levelName;
     if (els.reasoningMetaBtn) {
       els.reasoningMetaBtn.classList.toggle("is-active", level.id !== "auto");
-      els.reasoningMetaBtn.title = `Размышления: ${level.name}`;
+      els.reasoningMetaBtn.title = t("reasoning.prefix", "Размышления: {name}", { name: levelName });
     }
   }
 
@@ -1605,16 +1627,29 @@
     const persona = getPersona(settings.personaId);
     const defaultId = list.some((p) => p.id === "default") ? "default" : (list[0]?.id || "default");
     const isCustom = Boolean(persona && persona.id !== defaultId);
-    els.personaBtnLabel.textContent = persona.name;
+    const personaDisplayName = (p) => {
+      if (!p) return t("persona.default_name", "Ассистент");
+      const keyMap = {
+        "Ассистент": "persona.default_name",
+        "Кодер": "persona.coder_name",
+        "Редактор": "persona.editor_name",
+        "Аналитик": "persona.analyst_name",
+        "Репетитор": "persona.tutor_name",
+        "Переводчик": "persona.translator_name",
+      };
+      return keyMap[p.name] ? t(keyMap[p.name], p.name) : p.name;
+    };
+    const pName = personaDisplayName(persona);
+    els.personaBtnLabel.textContent = pName;
     els.personaBtn.setAttribute("aria-pressed", String(isCustom));
     if (els.personaStatusChip && els.personaStatusChipText) {
       els.personaStatusChip.hidden = !isCustom;
       els.personaStatusChip.setAttribute("aria-pressed", String(isCustom));
       els.personaStatusChip.title = isCustom
-        ? `Персона: ${persona.name}, нажми, чтобы сменить`
-        : "Выбрать персону";
-      els.personaStatusChip.setAttribute("aria-label", isCustom ? `Персона: ${persona.name}` : "Выбрать персону");
-      els.personaStatusChipText.textContent = persona.name;
+        ? t("persona.active_tip", "Персона: {name}, нажми, чтобы сменить", { name: pName })
+        : t("persona.choose", "Выбрать персону");
+      els.personaStatusChip.setAttribute("aria-label", isCustom ? t("persona.active_aria", "Персона: {name}", { name: pName }) : t("persona.choose", "Выбрать персону"));
+      els.personaStatusChipText.textContent = pName;
     }
     if (els.personaResetBtn) {
       els.personaResetBtn.hidden = !isCustom;
@@ -2649,12 +2684,12 @@
     const phase = session.phase;
     if (els.liveVoiceOverlay) els.liveVoiceOverlay.dataset.phase = phase;
     const status = {
-      starting: "Подключаюсь…",
-      listening: "Слушаю",
-      waiting: "Думаю…",
-      speaking: "Отвечаю",
-      paused: "На паузе",
-    }[phase] || "Слушаю";
+      starting: t("live.connecting", "Подключаюсь…"),
+      listening: t("live.listening_short", "Слушаю"),
+      waiting: t("live.thinking", "Думаю…"),
+      speaking: t("live.answering", "Отвечаю"),
+      paused: t("live.on_pause", "На паузе"),
+    }[phase] || t("live.listening_short", "Слушаю");
     if (els.liveVoiceOverlayState && els.liveVoiceOverlayState.textContent !== status) {
       els.liveVoiceOverlayState.textContent = status;
     }
@@ -2685,13 +2720,13 @@
     if (els.liveVoiceMuteBtn) {
       const isPaused = phase === "paused";
       els.liveVoiceMuteBtn.setAttribute("aria-pressed", String(isPaused));
-      els.liveVoiceMuteBtn.setAttribute("aria-label", isPaused ? "Включить микрофон" : "Пауза микрофона");
+      els.liveVoiceMuteBtn.setAttribute("aria-label", isPaused ? t("live.mic_unmute", "Включить микрофон") : t("live.mic_mute", "Пауза микрофона"));
     }
     if (els.liveVoicePrimaryBtn && els.liveVoicePrimaryLabel) {
       const isListening = phase === "listening";
       const isPaused = phase === "paused";
       els.liveVoicePrimaryBtn.disabled = phase === "starting";
-      const primaryText = isListening ? "Ответить" : isPaused ? "Говорить" : "Перебить";
+      const primaryText = isListening ? t("live.reply", "Ответить") : isPaused ? t("live.speak", "Говорить") : t("live.interrupt", "Перебить");
       if (els.liveVoicePrimaryLabel.textContent !== primaryText) {
         els.liveVoicePrimaryLabel.textContent = primaryText;
       }
@@ -3790,7 +3825,7 @@
     els.activeProjectBar.hidden = false;
     els.activeProjectName.textContent = active.name;
     const count = Number(active.source_count || 0);
-    els.activeProjectCount.textContent = `${count} ист.`;
+    els.activeProjectCount.textContent = t("project.sources_short", "{n} ист.", { n: count });
   }
 
   function renderProjectsUI() {
@@ -3858,7 +3893,7 @@
     if (projects.length === 0 && !creatingProjectInline) {
       const empty = document.createElement("div");
       empty.className = "sidebar-projects-empty";
-      empty.textContent = "Нажми +, чтобы создать блокнот с источниками";
+      empty.textContent = t("project.empty_list", "Нажми +, чтобы создать блокнот с источниками");
       els.sidebarProjectsList.appendChild(empty);
     }
 
@@ -3870,7 +3905,7 @@
       const mainBtn = document.createElement("button");
       mainBtn.type = "button";
       mainBtn.className = "sidebar-project-main";
-      mainBtn.title = proj.id === activeId ? "Убрать блокнот из диалога" : "Добавить блокнот в диалог";
+      mainBtn.title = proj.id === activeId ? t("project.detach_title", "Убрать блокнот из диалога") : t("project.attach_title", "Добавить блокнот в диалог");
       mainBtn.innerHTML = `
         <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/>
@@ -3930,12 +3965,17 @@
     const quota = webStatus?.projectQuota;
     const totalChars = quota?.totalChars ?? Number(proj.total_chars || 0);
     const maxTotalChars = quota?.maxTotalChars ?? (webStatus?.projectLimits?.maxTotalChars || 300_000);
-    els.projectQuotaMeta.textContent = `Источники: ${sources.length} / ${maxSources} · Объём: ${formatKb(totalChars)} / ${formatKb(maxTotalChars)}`;
+    els.projectQuotaMeta.textContent = t("project.quota_meta", "Источники: {used} / {max} · Объём: {chars} / {maxChars}", {
+      used: sources.length,
+      max: maxSources,
+      chars: formatKb(totalChars),
+      maxChars: formatKb(maxTotalChars),
+    });
     const pct = maxTotalChars > 0 ? Math.min(100, Math.round((totalChars / maxTotalChars) * 100)) : 0;
     els.projectQuotaFill.style.width = `${pct}%`;
 
     const isActive = getActiveProjectId() === projectId;
-    els.projectToggleActiveBtn.textContent = isActive ? "Убрать из диалога" : "Добавить в диалог";
+    els.projectToggleActiveBtn.textContent = isActive ? t("project.remove_from_dialog", "Убрать из диалога") : t("project.add_to_dialog", "Добавить в диалог");
     els.projectToggleActiveBtn.classList.toggle("is-active", isActive);
   }
 
@@ -4610,7 +4650,13 @@
         avatarEl.textContent = ch || "A";
       }
     }
-    const tierLabel = isPremium ? "Премиум" : isPlus ? "Plus" : isLinked ? "Стандарт" : "Гость";
+    const tierLabel = isPremium
+      ? t("tier.premium", "Премиум")
+      : isPlus
+        ? t("tier.plus", "Plus")
+        : isLinked
+          ? t("tier.standard", "Стандарт")
+          : t("tier.guest", "Гость");
     if (syncedNick) {
       els.sidebarTariffLabel.textContent = syncedNick;
       els.sidebarTariffQuota.textContent = tierLabel;
@@ -4632,8 +4678,8 @@
         els.quotaRingBtn.classList.remove("is-warn", "is-full");
         const usedPct = Math.round(usedRatio * 100);
         els.quotaRingBtn.title = maxCtx
-          ? `Контекст: ${ctxUsedCount} / ${maxCtx} сообщ. (${usedPct}%)`
-          : `Контекст: ${validCount} сообщ. (без лимита)`;
+          ? t("usage.context_title", "Контекст: {used} / {max} сообщ. ({pct}%)", { used: ctxUsedCount, max: maxCtx, pct: usedPct })
+          : t("usage.context_unlimited", "Контекст: {count} сообщ. (без лимита)", { count: validCount });
         els.quotaRingBtn.setAttribute("aria-label", els.quotaRingBtn.title);
       }
       if (els.usagePopover && !els.usagePopover.hidden) {
@@ -4644,7 +4690,7 @@
     // В шапке показываем бейдж только если BYOK-провайдеру нужен ключ (тариф живёт в капсуле сайдбара)
     els.statusBadge.hidden = ready;
     if (!ready) {
-      els.statusBadgeText.textContent = "Нужен ключ";
+      els.statusBadgeText.textContent = t("app.need_key", "Нужен ключ");
       els.statusBadge.className = "badge pending";
     }
 
@@ -4685,9 +4731,9 @@
         webStatus?.premiumProvider?.model ||
         settings.model;
       els.modelPillText.textContent =
-        formatModelName(activePremModel) || "Премиум";
+        formatModelName(activePremModel) || t("tier.premium", "Премиум");
     } else if (builtin) {
-      els.modelPillText.textContent = "Встроенная";
+      els.modelPillText.textContent = t("tier.builtin_short", "Встроенная");
     } else if (isLocalProviderMode() && ready) {
       const localLabel =
         window.QChatLocalBridge?.formatModelLabel?.(settings.model) ||
@@ -4698,7 +4744,7 @@
       els.modelPillText.textContent =
         formatModelName(settings.model) || getPreset(settings.providerId).label;
     } else {
-      els.modelPillText.textContent = "Выбрать модель";
+      els.modelPillText.textContent = t("model.choose", "Выбрать модель");
     }
 
     syncSearchUI();
@@ -4711,8 +4757,8 @@
     const isStreaming = isChatRunning(activeChatId);
 
     els.sendBtn.disabled = !hasPayload;
-    els.sendBtn.title = isStreaming ? "Добавить в очередь (Enter)" : "Отправить (Enter)";
-    els.sendBtn.setAttribute("aria-label", isStreaming ? "Добавить в очередь" : "Отправить");
+    els.sendBtn.title = isStreaming ? t("app.queue_enter", "Добавить в очередь (Enter)") : t("app.send_enter", "Отправить (Enter)");
+    els.sendBtn.setAttribute("aria-label", isStreaming ? t("app.add_to_queue", "Добавить в очередь") : t("app.send", "Отправить"));
     els.sendBtn.hidden = isStreaming && !hasPayload;
 
     const isFreeBuiltin = isBuiltinMode() && !webStatus?.isPro;
@@ -4724,7 +4770,7 @@
       els.composerCounter.hidden = false;
     } else if (len >= 120) {
       const estTokens = Math.max(1, Math.round(len / 3.6));
-      els.composerCounter.textContent = `~${estTokens} ток.`;
+      els.composerCounter.textContent = t("composer.tokens_est", "~{n} ток.", { n: estTokens });
       els.composerCounter.classList.remove("is-over");
       els.composerCounter.hidden = false;
     } else {
@@ -4751,18 +4797,24 @@
       imageDayUsed: 0,
     };
 
-    els.tariffPlanBadge.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : linked ? "Стандарт" : "Гость";
+    els.tariffPlanBadge.textContent = isPremium
+      ? t("tier.premium", "Премиум")
+      : isPlus
+        ? t("tier.plus", "Plus")
+        : linked
+          ? t("tier.standard", "Стандарт")
+          : t("tier.guest", "Гость");
     els.tariffPlanBadge.classList.toggle("is-plus", isPlus && !isPremium);
     els.tariffPlanBadge.classList.toggle("is-premium", isPremium);
 
-    const modelName = isPremium ? "Эксклюзивный ключ" : "Встроенная";
+    const modelName = isPremium ? t("tier.exclusive_key", "Эксклюзивный ключ") : t("tier.builtin_short", "Встроенная");
     const nickPart = webStatus?.username || (webStatus?.telegramId ? `TG ${webStatus.telegramId}` : "");
     if (isPremium) {
-      els.tariffPlanMeta.textContent = nickPart ? `${nickPart} · безлимит` : "Личный ключ · безлимит";
+      els.tariffPlanMeta.textContent = nickPart ? `${nickPart} · ${t("tier.unlimited_lower", "безлимит")}` : t("tier.personal_unlimited", "Личный ключ · безлимит");
     } else if (isPlus) {
       const until = webStatus?.proUntil
-        ? `до ${new Date(webStatus.proUntil).toLocaleDateString("ru-RU")}`
-        : "навсегда";
+        ? t("tier.until_date", "до {date}", { date: new Date(webStatus.proUntil).toLocaleDateString(currentLocaleBcp47()) })
+        : t("tier.forever", "навсегда");
       els.tariffPlanMeta.textContent = nickPart ? `${nickPart} · ${until}` : `${modelName} · ${until}`;
     } else if (linked && nickPart) {
       els.tariffPlanMeta.textContent = `${nickPart} · ${modelName}`;
@@ -4772,7 +4824,7 @@
 
     if (els.tavilyKeyInput) {
       els.tavilyKeyInput.placeholder = webStatus?.tavilyConfigured
-        ? `Ключ подключён (${webStatus.tavilyMasked || "tvly-..."})`
+        ? t("search.key_connected", "Ключ подключён ({masked})", { masked: webStatus.tavilyMasked || "tvly-..." })
         : "tvly-...";
     }
 
@@ -4783,17 +4835,17 @@
         : 0;
 
     if (isPremium || quota.unlimited) {
-      els.quotaDayText.textContent = "Безлимит";
+      els.quotaDayText.textContent = t("tier.unlimited", "Безлимит");
       els.quotaDayFill.style.width = "100%";
-      els.quotaImgText.textContent = "Безлимит";
+      els.quotaImgText.textContent = t("tier.unlimited", "Безлимит");
       els.quotaImgFill.style.width = "100%";
-      els.quotaRpmText.textContent = "∞ / мин";
+      els.quotaRpmText.textContent = `∞ / ${t("tier.per_min", "мин")}`;
     } else {
       els.quotaDayText.textContent = `${quota.dayUsed} / ${quota.dailyLimit}`;
       els.quotaDayFill.style.width = `${dayPct}%`;
       els.quotaImgText.textContent = `${quota.imageDayUsed} / ${quota.imageDailyLimit}`;
       els.quotaImgFill.style.width = `${imgPct}%`;
-      els.quotaRpmText.textContent = `${quota.rpmLimit} / мин`;
+      els.quotaRpmText.textContent = `${quota.rpmLimit} / ${t("tier.per_min", "мин")}`;
     }
 
     els.useBuiltinBtn.hidden = isBuiltinMode();
@@ -4807,8 +4859,8 @@
       if (canStars) {
         const labelEl = els.buyPlusStarsBtn.querySelector("#buyPlusStarsLabel");
         const labelText = hasInlineInvoice
-          ? `Оплатить ${starsPrice} Stars`
-          : `Оплатить ${starsPrice} Stars в боте`;
+          ? t("tier.pay_stars_n", "Оплатить {price} Stars", { price: starsPrice })
+          : t("tier.pay_stars_bot", "Оплатить {price} Stars в боте", { price: starsPrice });
         if (labelEl) labelEl.textContent = labelText;
         else els.buyPlusStarsBtn.textContent = labelText;
       }
@@ -4827,11 +4879,11 @@
       const ti = webStatus?.tokenInfo;
       if (isCloudAccountLinked() && !isTelegramMiniApp()) {
         if (ti?.expiresAt) {
-          const dt = new Date(ti.expiresAt).toLocaleDateString("ru-RU");
-          els.tariffTokenExpiryHint.textContent = `Код доступа действует до ${dt}. Если код утёк, нажми "Отозвать".`;
+          const dt = new Date(ti.expiresAt).toLocaleDateString(currentLocaleBcp47());
+          els.tariffTokenExpiryHint.textContent = t("tier.token_expiry", 'Код доступа действует до {date}. Если код утёк, нажми "Отозвать".', { date: dt });
           els.tariffTokenExpiryHint.hidden = false;
         } else {
-          els.tariffTokenExpiryHint.textContent = "Используется старый бессрочный код. Получи новый со сроком действия командой /web в боте.";
+          els.tariffTokenExpiryHint.textContent = t("tier.token_legacy", "Используется старый бессрочный код. Получи новый со сроком действия командой /web в боте.");
           els.tariffTokenExpiryHint.hidden = false;
         }
       } else {
@@ -6281,7 +6333,7 @@
     if (filtered.length === 0) {
       const empty = document.createElement("li");
       empty.className = "chat-empty-note";
-      empty.textContent = query ? "Ничего не найдено" : "Пока нет чатов";
+      empty.textContent = query ? t("app.nothing_found", "Ничего не найдено") : t("app.no_chats", "Пока нет чатов");
       els.chatList.appendChild(empty);
       return;
     }
@@ -6305,22 +6357,23 @@
       if (runningChats.has(chat.id)) {
         statusEl = document.createElement("span");
         statusEl.className = "chat-status-indicator is-running";
-        statusEl.title = "Работает…";
-        statusEl.setAttribute("aria-label", "Диалог работает");
+        statusEl.title = t("chat.running", "Работает…");
+        statusEl.setAttribute("aria-label", t("chat.running_aria", "Диалог работает"));
         statusEl.innerHTML =
           `<svg class="chat-status-spinner" viewBox="0 0 16 16" fill="none" aria-hidden="true">` +
           `<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="2" stroke-dasharray="22 14" stroke-linecap="round"/></svg>`;
       } else if (readyChats.has(chat.id)) {
         statusEl = document.createElement("span");
         statusEl.className = "chat-status-indicator is-ready";
-        statusEl.title = "Готов";
-        statusEl.setAttribute("aria-label", "Ответ готов");
+        statusEl.title = t("chat.ready", "Готов");
+        statusEl.setAttribute("aria-label", t("chat.ready_aria", "Ответ готов"));
       }
 
       const title = document.createElement("span");
       title.className = "chat-item-title";
-      title.textContent = chat.title || "Новый чат";
-      title.title = chat.title || "Новый чат";
+      const displayTitle = (!chat.title || chat.title === "Новый чат") ? t("app.new_chat", "Новый чат") : chat.title;
+      title.textContent = displayTitle;
+      title.title = displayTitle;
 
       const actions = document.createElement("div");
       actions.className = "chat-item-actions";
@@ -6328,8 +6381,8 @@
       const pinBtn = document.createElement("button");
       pinBtn.type = "button";
       pinBtn.className = `chat-mini-btn${chat.pinned ? " pinned" : ""}`;
-      pinBtn.title = chat.pinned ? "Открепить" : "Закрепить";
-      pinBtn.setAttribute("aria-label", chat.pinned ? "Открепить чат" : "Закрепить чат");
+      pinBtn.title = chat.pinned ? t("chat.unpin", "Открепить") : t("chat.pin", "Закрепить");
+      pinBtn.setAttribute("aria-label", chat.pinned ? t("chat.unpin_aria", "Открепить чат") : t("chat.pin_aria", "Закрепить чат"));
       pinBtn.innerHTML =
         `<svg class="icon-xs" viewBox="0 0 24 24" fill="${chat.pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
         `<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
@@ -7984,7 +8037,11 @@
     if (previous === page) return;
     modal.dataset.preferencesPage = page;
     const heading = $("settingsModalTitle");
-    heading.textContent = page === "appearance" ? "Оформление" : page === "app" ? "Приложение" : "Настройки";
+    heading.textContent = page === "appearance"
+      ? t("settings.appearance_entry", "Оформление")
+      : page === "app"
+        ? t("settings.app_entry", "Приложение")
+        : t("app.settings", "Настройки");
     $("settingsBackBtn").hidden = !page;
     $("settingsAppearancePage").hidden = page !== "appearance";
     $("settingsAppPage").hidden = page !== "app";
@@ -8027,27 +8084,58 @@
     els.settingsModal.querySelectorAll(".preference-segments").forEach((bar) => syncSegmentedIndicator(bar, false));
   }
 
+  function refreshAllLocalizedUI() {
+    applyTheme(settings.theme);
+    renderTariffUI();
+    updateHeaderStatus();
+    renderChatList();
+    renderProjectsUI();
+    updateComposerState();
+    updateLiveVoiceStrip();
+    updatePersonaUI();
+    updateReasoningUI();
+    populateProviderSelect();
+    renderPiperVoicesPanel();
+    const curSub = els.settingsModal?.dataset?.preferencesPage || "";
+    const heading = $("settingsModalTitle");
+    if (heading) {
+      heading.textContent = curSub === "appearance"
+        ? t("settings.appearance_entry", "Оформление")
+        : curSub === "app"
+          ? t("settings.app_entry", "Приложение")
+          : t("app.settings", "Настройки");
+    }
+    if (window.AezI18n?.applyI18n) window.AezI18n.applyI18n();
+  }
+
   function bindUiLanguageAndVoices() {
     const i18n = window.AezI18n;
     const host = $("uiLanguageSelectHost");
     if (i18n && host) {
+      const buildLangOpts = () => ["auto", ...i18n.SUPPORTED_LANGS].map((code) => ({
+        value: code,
+        label: code === "auto" ? t("common.auto_system", "Авто (по системе)") : (i18n.LOCALE_LABELS[code] || code),
+      }));
       const ctrl = createM3Select(host, {
         onChange(val) {
           void i18n.setLanguage(val).then(() => {
-            renderTariffUI();
-            updateHeaderStatus();
-            renderChatList();
-            renderPiperVoicesPanel();
+            ctrl.setOptions(buildLangOpts());
+            ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
+            refreshAllLocalizedUI();
           });
         },
       });
       if (ctrl) {
-        const opts = ["auto", ...i18n.SUPPORTED_LANGS].map((code) => ({
-          value: code,
-          label: i18n.LOCALE_LABELS[code] || code,
-        }));
-        ctrl.setOptions(opts);
+        ctrl.setOptions(buildLangOpts());
         ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
+      }
+      if (typeof i18n.onChange === "function") {
+        i18n.onChange(() => {
+          if (ctrl) {
+            ctrl.setOptions(buildLangOpts());
+            ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
+          }
+        });
       }
     }
     bindPiperVoicesPanel();
@@ -10951,9 +11039,7 @@
     safeInit("applyTheme", () => applyTheme(settings.theme));
     safeInit("i18n", () => {
       if (window.AezI18n?.init) void window.AezI18n.init().then(() => {
-        renderTariffUI();
-        updateHeaderStatus();
-        renderChatList();
+        refreshAllLocalizedUI();
       });
     });
     safeInit("applyThinkBlur", () => applyThinkBlur(settings.thinkBlur !== false));

@@ -6,6 +6,16 @@
 (function () {
   "use strict";
 
+  function t(key, fallback, params) {
+    if (typeof window !== "undefined" && window.AezI18n?.t) {
+      return window.AezI18n.t(key, fallback, params);
+    }
+    if (params && typeof fallback === "string") {
+      return fallback.replace(/\{(\w+)\}/g, (_, k) => (params[k] !== undefined ? String(params[k]) : `{${k}}`));
+    }
+    return fallback !== undefined ? fallback : key;
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -749,11 +759,11 @@
       }
     }
     if (!title) {
-      if (lowerLang === "html" || lowerLang === "htm") title = "Веб-страница";
-      else if (lowerLang === "svg") title = "SVG-графика";
-      else if (lowerLang === "csv" || lowerLang === "tsv") title = "Таблица";
-      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx") title = "Презентация";
-      else if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx") title = "Документ";
+      if (lowerLang === "html" || lowerLang === "htm") title = t("artifact.kind_html", "Веб-страница");
+      else if (lowerLang === "svg") title = t("artifact.kind_svg", "SVG-графика");
+      else if (lowerLang === "csv" || lowerLang === "tsv") title = t("artifact.kind_table", "Таблица");
+      else if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx") title = t("artifact.kind_slides", "Презентация");
+      else if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx") title = t("artifact.kind_document", "Документ");
       else title = cleanLang;
     }
     const filename = explicitFile || slugifyFilename(title, ext);
@@ -762,19 +772,19 @@
 
   function getArtifactKindInfo(lowerLang) {
     if (lowerLang === "html" || lowerLang === "htm") {
-      return { kind: "html", label: "HTML", creating: "Создаю веб-страницу…", icon: SVG_WEB_ARTIFACT };
+      return { kind: "html", label: "HTML", creating: t("artifact.creating_html", "Создаю веб-страницу…"), icon: SVG_WEB_ARTIFACT };
     }
     if (lowerLang === "svg") {
-      return { kind: "svg", label: "SVG", creating: "Создаю SVG-графику…", icon: SVG_WEB_ARTIFACT };
+      return { kind: "svg", label: "SVG", creating: t("artifact.creating_svg", "Создаю SVG-графику…"), icon: SVG_WEB_ARTIFACT };
     }
     if (lowerLang === "csv" || lowerLang === "tsv") {
-      return { kind: "table", label: lowerLang.toUpperCase(), creating: "Собираю таблицу…", icon: SVG_TABLE_ARTIFACT };
+      return { kind: "table", label: lowerLang.toUpperCase(), creating: t("artifact.creating_table", "Собираю таблицу…"), icon: SVG_TABLE_ARTIFACT };
     }
     if (lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx") {
-      return { kind: "slides", label: "PPTX", creating: "Собираю презентацию…", icon: SVG_SLIDES_ARTIFACT };
+      return { kind: "slides", label: "PPTX", creating: t("artifact.creating_slides", "Собираю презентацию…"), icon: SVG_SLIDES_ARTIFACT };
     }
     if (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx") {
-      return { kind: "document", label: "DOCX", creating: "Пишу документ…", icon: SVG_DOC_ARTIFACT };
+      return { kind: "document", label: "DOCX", creating: t("artifact.creating_document", "Пишу документ…"), icon: SVG_DOC_ARTIFACT };
     }
     return null;
   }
@@ -830,13 +840,13 @@
         `</div>` +
         `<div class="code-header-actions artifact-card-actions">` +
         `<button type="button" class="code-preview-btn" data-lang="${lowerLang}" data-title="${safeTitle}" data-filename="${safeFilename}"${isGenerating ? " disabled" : ""}>` +
-        `${SVG_OPEN}<span>Открыть</span>` +
+        `${SVG_OPEN}<span>${escapeHtml(t("common.open", "Открыть"))}</span>` +
         `</button>` +
-        `<button type="button" class="artifact-code-toggle-btn${isCodeOpen ? " is-open" : ""}" data-code-idx="${idx}" aria-expanded="${isCodeOpen ? "true" : "false"}" title="${isCodeOpen ? "Скрыть код" : "Показать код"}">` +
-        `${SVG_CODE}<span>Код</span>` +
+        `<button type="button" class="artifact-code-toggle-btn${isCodeOpen ? " is-open" : ""}" data-code-idx="${idx}" aria-expanded="${isCodeOpen ? "true" : "false"}" title="${escapeHtml(isCodeOpen ? t("artifact.hide_code", "Скрыть код") : t("artifact.show_code", "Показать код"))}">` +
+        `${SVG_CODE}<span>${escapeHtml(t("artifact.code_btn", "Код"))}</span>` +
         `</button>` +
-        `<button type="button" class="code-icon-btn code-copy-btn" title="Копировать код" aria-label="Копировать код"${isGenerating ? " disabled" : ""}>${SVG_COPY}</button>` +
-        `<button type="button" class="code-icon-btn code-download-btn" data-filename="${safeFilename}" data-lang="${lowerLang}" title="Скачать ${safeFilename}" aria-label="Скачать файл"${isGenerating ? " disabled" : ""}>${SVG_DOWNLOAD}</button>` +
+        `<button type="button" class="code-icon-btn code-copy-btn" title="${escapeHtml(t("artifact.copy_code", "Копировать код"))}" aria-label="${escapeHtml(t("artifact.copy_code", "Копировать код"))}"${isGenerating ? " disabled" : ""}>${SVG_COPY}</button>` +
+        `<button type="button" class="code-icon-btn code-download-btn" data-filename="${safeFilename}" data-lang="${lowerLang}" title="${escapeHtml(t("artifact.download_file", "Скачать файл"))}" aria-label="${escapeHtml(t("artifact.download_file", "Скачать файл"))}"${isGenerating ? " disabled" : ""}>${SVG_DOWNLOAD}</button>` +
         `</div>` +
         `</div>` +
         progressHtml +
@@ -1160,7 +1170,7 @@
 
     const isStalled = Boolean(options.stalled);
     const elapsedSec = Number.isFinite(options.elapsedSec) ? Math.max(0, Math.floor(options.elapsedSec)) : 0;
-    const stallText = "Давно нет ответа";
+    const stallText = t("msg.stalled", "Давно нет ответа");
 
     for (const part of parts) {
       if (part.type === "think") {
@@ -1168,13 +1178,13 @@
         const isThinking = !part.closed;
         const isOpen = openIndices ? openIndices.has(idx) : false;
         const thinkStalled = isThinking && isStalled;
-        const label = isThinking ? (thinkStalled ? stallText : "Размышляю…") : "Размышления";
+        const label = isThinking ? (thinkStalled ? stallText : t("msg.thinking", "Размышляю…")) : t("msg.thoughts", "Размышления");
         const tail = isThinking ? extractThinkTail(part.value) : "";
         const tailHtml = tail
           ? `<div class="think-tail-preview" aria-hidden="true"><span class="think-tail-text">${escapeHtml(tail)}</span></div>`
           : "";
         const timerHtml = isThinking
-          ? `<span class="think-elapsed" data-thinking-timer="1"${!thinkStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`
+          ? `<span class="think-elapsed" data-thinking-timer="1"${!thinkStalled && elapsedSec >= 3 ? "" : " hidden"}>${escapeHtml(t("msg.sec_short", "{n} сек", { n: elapsedSec }))}</span>`
           : "";
         html +=
           `<details class="think-block${isThinking ? " is-thinking" : ""}${thinkStalled ? " is-stalled" : ""}" data-think-idx="${idx}"${thinkStalled ? ' data-thinking-stalled="1"' : ""}${isOpen ? " open" : ""}>` +
@@ -1195,11 +1205,11 @@
 
     if (options.streaming) {
       if (!String(raw || "").trim()) {
-        const inlineLabel = isStalled ? stallText : "Жду ответ…";
-        const inlineTimer = `<span class="think-elapsed" data-thinking-timer="1"${!isStalled && elapsedSec >= 3 ? "" : " hidden"}>${elapsedSec} сек</span>`;
-        html += `<span class="thinking-inline-wrap${isStalled ? " is-stalled" : ""}"${isStalled ? ' data-thinking-stalled="1"' : ""}><span class="streaming-dot" aria-label="Генерация ответа"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(inlineLabel)}</span>${inlineTimer}</span>`;
+        const inlineLabel = isStalled ? stallText : t("msg.waiting", "Жду ответ…");
+        const inlineTimer = `<span class="think-elapsed" data-thinking-timer="1"${!isStalled && elapsedSec >= 3 ? "" : " hidden"}>${escapeHtml(t("msg.sec_short", "{n} сек", { n: elapsedSec }))}</span>`;
+        html += `<span class="thinking-inline-wrap${isStalled ? " is-stalled" : ""}"${isStalled ? ' data-thinking-stalled="1"' : ""}><span class="streaming-dot" aria-label="${escapeHtml(t("msg.generating_aria", "Генерация ответа"))}"></span><span class="thinking-inline-label" data-thinking-live="1">${escapeHtml(inlineLabel)}</span>${inlineTimer}</span>`;
       } else {
-        html += `<span class="streaming-dot" aria-label="Генерация ответа"></span>`;
+        html += `<span class="streaming-dot" aria-label="${escapeHtml(t("msg.generating_aria", "Генерация ответа"))}"></span>`;
       }
     }
 
