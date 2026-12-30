@@ -1520,6 +1520,8 @@
   "dictation.download_error": "Paket konnte nicht geladen werden. Verbindung und Speicher prüfen",
   "notify.approval_needed": "Bestätigung nötig",
   "notify.agent_asks": "Agent fragt",
+  "notify.task_running": "Aufgabe läuft…",
+  "notify.background_unavailable": "Android-Hintergrundmodus nicht verfügbar. Lass die App geöffnet, bis die Aufgabe abgeschlossen ist.",
   "notify.task_done": "Aufgabe erledigt",
   "notify.task_done_body": "Der Agent hat die Aufgabe abgeschlossen.",
   "agent.opening_image": "Bild wird geöffnet",

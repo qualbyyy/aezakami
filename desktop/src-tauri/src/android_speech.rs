@@ -1,6 +1,7 @@
 use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::jstring;
 use jni::JNIEnv;
+use std::cell::RefCell;
 use std::time::Instant;
 use tinyasr::{Event, Models, Options, Session, Word};
 
@@ -26,6 +27,17 @@ fn emit(env: &mut JNIEnv<'_>, source: &JObject<'_>, text: &str, event: i32) -> R
         .map_err(|err| err.to_string())
 }
 
+struct DictationModel {
+    asr: String,
+    vad: String,
+    models: Models,
+}
+
+thread_local! {
+    // This belongs to AndroidDictation's single worker and is released after it goes idle.
+    static DICTATION_MODEL: RefCell<Option<DictationModel>> = const { RefCell::new(None) };
+}
+
 fn recognize(
     env: &mut JNIEnv<'_>,
     asr: &JString<'_>,
@@ -39,11 +51,31 @@ fn recognize(
         .get_string(locale)
         .map_err(|err| err.to_string())?
         .into();
-    let models = Models::load_file(asr, vad).map_err(str::to_owned)?;
+    DICTATION_MODEL.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if !cache
+            .as_ref()
+            .is_some_and(|entry| entry.asr == asr && entry.vad == vad)
+        {
+            *cache = None;
+            let models = Models::load_file(&asr, &vad).map_err(str::to_owned)?;
+            *cache = Some(DictationModel { asr, vad, models });
+        }
+        let models = &cache.as_ref().ok_or("dictation model not loaded")?.models;
+        recognize_with_models(env, models, &locale, source)
+    })
+}
+
+fn recognize_with_models(
+    env: &mut JNIEnv<'_>,
+    models: &Models,
+    locale: &str,
+    source: &JObject<'_>,
+) -> Result<(), String> {
     let started = Instant::now();
     let mut session = Session::new(
-        &models,
-        &locale,
+        models,
+        locale,
         Options {
             clock: Some(Box::new(move || started.elapsed().as_secs_f64())),
             beam: 2,
@@ -96,6 +128,9 @@ fn recognize(
                 }
                 Event::Commit(words) => {
                     append_words(&mut committed, &words);
+                    emit(env, source, &committed, 0)?;
+                }
+                Event::UtteranceEnd if !ending => {
                     speaking = false;
                     emit(env, source, &committed, 2)?;
                 }
@@ -103,7 +138,7 @@ fn recognize(
                     committed.clear();
                     append_words(&mut committed, &words);
                 }
-                Event::Eou { .. } => {}
+                Event::Eou { .. } | Event::UtteranceEnd => {}
             }
         }
         if ending {
@@ -129,4 +164,12 @@ pub extern "system" fn Java_ru_qualby_aezakamiai_AndroidDictation_nativeRecogniz
             .map(JString::into_raw)
             .unwrap_or(std::ptr::null_mut()),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_ru_qualby_aezakamiai_AndroidDictation_nativeClearModel(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+) {
+    DICTATION_MODEL.with(|cache| *cache.borrow_mut() = None);
 }

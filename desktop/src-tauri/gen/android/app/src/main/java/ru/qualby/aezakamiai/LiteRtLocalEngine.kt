@@ -1107,6 +1107,7 @@ object LiteRtLocalEngine {
     try {
       val intent = Intent(context, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_START
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_LITERT)
         putExtra(AgentForegroundService.EXTRA_TEXT, text)
       }
       ContextCompat.startForegroundService(context, intent)
@@ -1118,6 +1119,7 @@ object LiteRtLocalEngine {
     try {
       val intent = Intent(context, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_STOP
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_LITERT)
       }
       context.startService(intent)
     } catch (_: Exception) {

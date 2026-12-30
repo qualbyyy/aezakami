@@ -493,6 +493,7 @@ impl<'m> Session<'m> {
             last.w = crate::compat::cat_char(trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
         }
         self.freeze(self.open.len(), self.pos - FR, 0);
+        self.ev.push(Event::UtteranceEnd);
     }
 
     /// End of audio with the last sentence open: if it ends with no mark or a plain full stop, the end-of-turn head

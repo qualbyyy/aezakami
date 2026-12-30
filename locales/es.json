@@ -1520,6 +1520,8 @@
   "dictation.download_error": "No se pudo descargar el paquete. Revisa conexión y espacio",
   "notify.approval_needed": "Confirmación necesaria",
   "notify.agent_asks": "El agente pregunta",
+  "notify.task_running": "Procesando…",
+  "notify.background_unavailable": "El modo en segundo plano de Android no está disponible. Mantén la aplicación abierta hasta que termine la tarea.",
   "notify.task_done": "Tarea completada",
   "notify.task_done_body": "El agente terminó la tarea.",
   "agent.opening_image": "Abriendo imagen",

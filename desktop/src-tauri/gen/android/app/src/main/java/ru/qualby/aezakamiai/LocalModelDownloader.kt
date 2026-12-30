@@ -585,6 +585,7 @@ class LocalModelDownloader(
     try {
       val intent = Intent(appContext, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_START
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_DOWNLOAD)
         putExtra(AgentForegroundService.EXTRA_TEXT, text)
       }
       ContextCompat.startForegroundService(appContext, intent)
@@ -596,6 +597,7 @@ class LocalModelDownloader(
     try {
       val intent = Intent(appContext, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_UPDATE
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_DOWNLOAD)
         putExtra(AgentForegroundService.EXTRA_TEXT, text)
       }
       appContext.startService(intent)
@@ -604,10 +606,10 @@ class LocalModelDownloader(
   }
 
   private fun stopForegroundIfIdle() {
-    if (LiteRtLocalEngine.isGeneratingNow()) return
     try {
       val intent = Intent(appContext, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_STOP
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_DOWNLOAD)
       }
       appContext.startService(intent)
     } catch (_: Exception) {

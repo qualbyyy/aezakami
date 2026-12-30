@@ -126,6 +126,8 @@ pub struct Word {
 pub enum Event {
     /// Final words, after all earlier ones; they never change.
     Commit(Vec<Word>),
+    /// Speech ended after a pause. A Commit can also happen inside ongoing speech.
+    UtteranceEnd,
     /// Replaces all committed words of the session (emitted at `finish` when `tinypar` is loaded, formatted with full context).
     Replace(Vec<Word>),
     /// The words not final yet, replacing the previous `Partial`: `open` from the full-context re-decode, `tail` from

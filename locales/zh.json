@@ -1520,6 +1520,8 @@
   "dictation.download_error": "无法下载语言包，请检查网络和存储空间",
   "notify.approval_needed": "需要确认",
   "notify.agent_asks": "代理询问",
+  "notify.task_running": "正在执行任务…",
+  "notify.background_unavailable": "Android 后台运行不可用。请保持应用打开，直到任务结束。",
   "notify.task_done": "任务已完成",
   "notify.task_done_body": "代理已完成任务。",
   "agent.opening_image": "正在打开图片",

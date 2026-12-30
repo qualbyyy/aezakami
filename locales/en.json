@@ -1520,6 +1520,8 @@
   "dictation.download_error": "Could not download pack. Check connection and storage",
   "notify.approval_needed": "Approval needed",
   "notify.agent_asks": "Agent asks",
+  "notify.task_running": "Working…",
+  "notify.background_unavailable": "Android background mode is unavailable. Keep the app open until the task finishes.",
   "notify.task_done": "Task finished",
   "notify.task_done_body": "Agent finished running the task.",
   "agent.opening_image": "Opening image",

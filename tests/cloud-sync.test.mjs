@@ -22,6 +22,7 @@ function client(chats, remote, storage = new Map(), fetchChats) {
     },
     getActiveChat: () => null, activeChatId: null, isChatRunning: () => false,
     saveChats() {}, renderChatList() {}, renderMessages() {},
+    revokeChatBlobUrls() {}, deleteChatAttachmentsFromIdb() {},
   });
   vm.runInContext(sync, env);
   return { env, goOnline: () => { online = true; } };
@@ -40,7 +41,7 @@ test('failed deletion stays hidden after restart and retries on the next sync', 
   const remote = [{ id: 'chat', updatedAt: 2, messages: [{ id: '1', content: 'message' }] }];
   const storage = new Map();
   const first = client([], remote, storage);
-  await first.env.deleteChatFromCloud('chat');
+  await first.env.deleteChatFromCloud({ id: 'chat' });
   const restarted = client([], remote, storage);
   await restarted.env.pullAndMergeCloudChats();
   assert.equal(restarted.env.chats.length, 0);
@@ -60,7 +61,7 @@ test('a pull already in flight cannot resurrect a concurrently deleted chat', as
   env.fetchWebChats = () => new Promise((resolve) => { completeFetch = resolve; });
   const pull = env.pullAndMergeCloudChats();
   await Promise.resolve();
-  await env.deleteChatFromCloud('chat');
+  await env.deleteChatFromCloud({ id: 'chat' });
   completeFetch({ chats: [deleted], deletedChatIds: [] });
   await pull;
   assert.equal(env.chats.length, 0);

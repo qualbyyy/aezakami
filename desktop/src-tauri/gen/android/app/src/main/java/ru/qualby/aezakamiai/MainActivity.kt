@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
@@ -366,15 +367,19 @@ class MainActivity : TauriActivity() {
 
   private val stopReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      if (intent?.action == AgentForegroundService.ACTION_STOP_REQUESTED) {
+      if (intent?.action != AgentForegroundService.ACTION_STOP_REQUESTED) return
+      val cancelLocalGeneration = {
         LiteRtLocalEngine.cancelActiveGeneration()
         LlamaCppLocalEngine.cancelActiveGeneration()
-        attachedWebView?.post {
-          attachedWebView?.evaluateJavascript(
-            "try{if(window.__AEZAKAMI_ANDROID_STOP_AGENT__)window.__AEZAKAMI_ANDROID_STOP_AGENT__();}catch(_){}",
-            null
-          )
-        }
+      }
+      val webView = attachedWebView
+      if (webView == null) {
+        cancelLocalGeneration()
+      } else {
+        // Mark the run as stopped in the WebView before the local stream closes.
+        webView.evaluateJavascript(
+          "window.__AEZAKAMI_ANDROID_STOP_AGENT__?.()"
+        ) { cancelLocalGeneration() }
       }
     }
   }
@@ -605,13 +610,16 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(webView)
   }
 
+  private var requestedNotifications = false
+
   fun ensureNotificationPermission() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val granted = ContextCompat.checkSelfPermission(
         this,
         Manifest.permission.POST_NOTIFICATIONS
       ) == PackageManager.PERMISSION_GRANTED
-      if (!granted) {
+      if (!granted && !requestedNotifications) {
+        requestedNotifications = true
         ActivityCompat.requestPermissions(
           this,
           arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -1031,28 +1039,25 @@ class AndroidAgentBridge(private val activity: MainActivity) {
   }
 
   @JavascriptInterface
-  fun startAgentService(text: String) {
-    try {
-      activity.runOnUiThread { activity.ensureNotificationPermission() }
+  fun startAgentService(text: String): Boolean {
+    return try {
       val intent = Intent(activity, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_START
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_AGENT)
         putExtra(AgentForegroundService.EXTRA_TEXT, text.ifBlank { "Выполняет задачу…" })
       }
       ContextCompat.startForegroundService(activity, intent)
-    } catch (_: Exception) {
+      activity.runOnUiThread { activity.ensureNotificationPermission() }
+      true
+    } catch (error: RuntimeException) {
+      Log.w("AezakamiAgent", "Could not start the agent foreground service", error)
+      false
     }
   }
 
   @JavascriptInterface
-  fun updateAgentService(text: String) {
-    try {
-      val intent = Intent(activity, AgentForegroundService::class.java).apply {
-        action = AgentForegroundService.ACTION_UPDATE
-        putExtra(AgentForegroundService.EXTRA_TEXT, text.ifBlank { "Выполняет задачу…" })
-      }
-      activity.startService(intent)
-    } catch (_: Exception) {
-    }
+  fun notifyAgent(title: String, text: String) {
+    AgentForegroundService.postAgentNotification(activity, title.take(128), text.take(256))
   }
 
   @JavascriptInterface
@@ -1060,6 +1065,7 @@ class AndroidAgentBridge(private val activity: MainActivity) {
     try {
       val intent = Intent(activity, AgentForegroundService::class.java).apply {
         action = AgentForegroundService.ACTION_STOP
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_AGENT)
       }
       activity.startService(intent)
     } catch (_: Exception) {

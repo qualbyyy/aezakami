@@ -15,7 +15,9 @@ import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
 /** Owns one microphone session and the local speech packs used by that session. */
@@ -38,11 +40,17 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
       "ro" to "ro-sq", "sq" to "ro-sq", "mn" to "mn", "my" to "my",
     )
 
+    @JvmStatic private external fun nativeClearModel()
     @JvmStatic private external fun nativeRecognize(model: String, vad: String, language: String, source: AudioSource): String?
   }
 
   private val packDir = File(context.noBackupFilesDir, "dictation/$PACK_REVISION")
-  private val worker = Executors.newSingleThreadExecutor()
+  private val worker = ScheduledThreadPoolExecutor(1).apply {
+    removeOnCancelPolicy = true
+    setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+  }
+  // Both the model and its eviction are confined to the microphone worker.
+  private var modelEviction: ScheduledFuture<*>? = null
   @Volatile private var active: Capture? = null
   @Volatile private var downloading = false
 
@@ -180,7 +188,10 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
       var source: AudioSource? = null
       var failed = false
       try {
+        modelEviction?.cancel(false)
+        if (capture.cancel) return@execute
         source = AudioSource(capture, emit)
+        source.open()
         val error = nativeRecognize(modelFile.path, vadFile.path, language, source)
         failed = error != null || source.readFailed
       } catch (_: Exception) {
@@ -189,6 +200,11 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
         failed = true
       } finally {
         runCatching { source?.close() }
+        if (!worker.isShutdown) {
+          runCatching {
+            modelEviction = worker.schedule({ nativeClearModel() }, 30, TimeUnit.SECONDS)
+          }
+        }
         active = null
         emit(request, if (capture.cancel) "cancelled" else if (failed) "error" else "done", "")
       }
@@ -213,23 +229,25 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
       private set
 
     @SuppressLint("MissingPermission")
+    fun open() {
+      val format = AudioFormat.ENCODING_PCM_16BIT
+      val mono = AudioFormat.CHANNEL_IN_MONO
+      val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, mono, format)
+      check(minBuffer > 0)
+      // Buffer the beginning of the utterance while a cold TinyASR model loads.
+      val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, mono, format,
+        maxOf(minBuffer * 2, SAMPLE_RATE * 2 * Short.SIZE_BYTES))
+      recording = recorder
+      check(recorder.state == AudioRecord.STATE_INITIALIZED)
+      recorder.startRecording()
+      startedAt = SystemClock.elapsedRealtime()
+      if (!capture.cancel) emit(capture.id, "ready", "")
+    }
+
     fun readSamples(output: FloatArray): Int {
       if (capture.cancel) return -1
       if (capture.stop) return 0
-      var recorder = recording
-      if (recorder == null) {
-        val format = AudioFormat.ENCODING_PCM_16BIT
-        val mono = AudioFormat.CHANNEL_IN_MONO
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, mono, format)
-        check(minBuffer > 0)
-        recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, mono, format,
-          maxOf(minBuffer * 2, samples.size * 8))
-        recording = recorder
-        check(recorder.state == AudioRecord.STATE_INITIALIZED)
-        recorder.startRecording()
-        startedAt = SystemClock.elapsedRealtime()
-        emit(capture.id, "ready", "")
-      }
+      val recorder = recording ?: return -1
       if (SystemClock.elapsedRealtime() - startedAt > SESSION_LIMIT_MS) return 0
       val count = recorder.read(samples, 0, minOf(samples.size, output.size), AudioRecord.READ_BLOCKING)
       if (count <= 0) {

@@ -30,6 +30,7 @@
       ? window.AndroidAgentBridge
       : null;
   let activeAgentAbortController = null;
+  const androidAgentRuns = new Map();
   let activeAgentRunCount = 0;
   function applyAndroidInsetsObj(data) {
     if (!data || typeof data !== "object" || typeof document === "undefined") return;
@@ -123,15 +124,9 @@
   if (typeof window !== "undefined") {
     window.__AEZAKAMI_ANDROID_INSETS_CHANGED__ = applyAndroidInsetsObj;
     window.__AEZAKAMI_ANDROID_STOP_AGENT__ = () => {
-      try {
-        activeAgentAbortController?.abort();
-      } catch {
-        // ignore
-      }
-      try {
-        androidBridge?.stopAgentService?.();
-      } catch {
-        // ignore
+      for (const [controller, signal] of androidAgentRuns) {
+        window.__aezStopChatRunBySignal?.(signal);
+        controller.abort();
       }
     };
     window.__aezSaveBlob = async function (blob, filename) {
@@ -377,7 +372,7 @@
       if (streamController) {
         try {
           if (errMsg) {
-            streamController.error(new Error(errMsg));
+            streamController.error(errMsg instanceof Error ? errMsg : new Error(errMsg));
           } else {
             streamController.close();
           }
@@ -389,19 +384,7 @@
 
     const onAbort = () => {
       invoke("http_proxy_abort", { id }).catch(() => {});
-      const abortErr = new Error("Запрос отменён.");
-      abortErr.name = "AbortError";
-      if (streamController && !streamClosed) {
-        streamClosed = true;
-        cleanup();
-        try {
-          streamController.error(abortErr);
-        } catch {
-          // ignore
-        }
-      } else {
-        cleanup();
-      }
+      closeStream(createAbortError());
     };
 
     function decodeBase64Chunk(b64) {
@@ -465,7 +448,7 @@
         if (streamClosed) {
           try {
             if (closedError) {
-              controller.error(new Error(closedError));
+              controller.error(closedError instanceof Error ? closedError : new Error(closedError));
             } else {
               controller.close();
             }
@@ -1885,7 +1868,11 @@
   }
 
   function notifyUserIfHidden(title, body) {
-    if (isAndroidPlatform() || !loadAgentPrefs().notifications) return;
+    if (isAndroidPlatform()) {
+      if (document.hidden) androidBridge?.notifyAgent?.(title, body);
+      return;
+    }
+    if (!loadAgentPrefs().notifications) return;
     if (typeof document !== "undefined" && typeof document.hasFocus === "function" && document.hasFocus()) {
       return;
     }
@@ -5531,7 +5518,7 @@
           true
         );
         try {
-          const customRes = await fetch(customReq.url, { ...init, headers: customReq.headers });
+          const customRes = await (androidBridge && desktopFetch ? desktopFetch : fetch)(customReq.url, { ...init, headers: customReq.headers });
           if (canUseYandex && (await shouldFallbackAgentProxy(customRes))) {
             return await doYandexWeb();
           }
@@ -5590,6 +5577,7 @@
       return await desktopFetch(targetUrl, { ...init, headers });
     }
 
+    const doFetch = androidBridge && desktopFetch ? desktopFetch : fetch;
     const first = buildAgentRequest(targetUrl, settings, headers, useProxy);
     const canFallback = Boolean(
       first.usedProxy &&
@@ -5604,12 +5592,12 @@
         headers,
         true
       );
-      return fetch(fallback.url, { ...init, headers: fallback.headers });
+      return doFetch(fallback.url, { ...init, headers: fallback.headers });
     };
 
     let res;
     try {
-      res = await fetch(first.url, { ...init, headers: first.headers });
+      res = await doFetch(first.url, { ...init, headers: first.headers });
     } catch (err) {
       if (err?.name === "AbortError") throw err;
       if (canFallback) {
@@ -6063,6 +6051,7 @@
     let allowStream = !usesWebApi;
     let hasTextFiles = false;
     let mcpSummaryText = "";
+    const allowWebSearch = Boolean(webSearch) && (P.hasConfiguredWebSearch?.(settings) ?? false);
     try {
       if (typeof onDelta === "function") {
         heartbeatTimer = setInterval(() => {
@@ -6070,7 +6059,6 @@
         }, 5000);
       }
 
-      const allowWebSearch = Boolean(webSearch) && (P.hasConfiguredWebSearch?.(settings) ?? false);
       systemPrompt = [systemPrompt, allowWebSearch
         ? "Используй веб-поиск только для актуальных фактов, проверки источников или по просьбе пользователя. На разговорные реплики и задачи по данному тексту отвечай напрямую."
         : "Веб-поиск отключён для этого запроса."].filter(Boolean).join("\n");
@@ -6529,7 +6517,7 @@
       attachLiveSteps(steps, activeAgentMsgId);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 40);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 160);
-      notifyUserIfHidden(
+      if (!androidBridge) notifyUserIfHidden(
         tr("notify.task_done", "Задача завершена"),
         summarizeSteps(steps) || tr("notify.task_done_body", "Агент закончил выполнение задачи.")
       );
@@ -6724,7 +6712,7 @@
       attachLiveSteps(steps, activeAgentMsgId);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 40);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 160);
-      notifyUserIfHidden(
+      if (!androidBridge) notifyUserIfHidden(
         tr("notify.task_done", "Задача завершена"),
         summarizeSteps(steps) || tr("notify.task_done_body", "Агент закончил выполнение задачи.")
       );
@@ -6888,12 +6876,38 @@
     return false;
   }
 
+  async function withAndroidChatService(signal, run) {
+    if (!androidBridge) return run(signal);
+    if (signal?.aborted) throw createAbortError();
+
+    const controller = new AbortController();
+    const onOuterAbort = () => controller.abort();
+    signal?.addEventListener("abort", onOuterAbort, { once: true });
+    androidAgentRuns.set(controller, signal);
+    try {
+      if (androidAgentRuns.size === 1) {
+        const started = androidBridge.startAgentService?.(tr("notify.task_running", "Выполняет задачу…"));
+        if (started === false) {
+          showAgentError(tr("notify.background_unavailable", "Фоновый режим Android недоступен. Оставь приложение открытым до конца задачи."));
+        }
+      }
+      const answer = await run(controller.signal);
+      if (!controller.signal.aborted && answer?.text?.trim()) {
+        notifyUserIfHidden(tr("notify.task_done", "Задача завершена"), tr("notify.task_done_body", "Агент закончил выполнение задачи."));
+      }
+      return answer;
+    } finally {
+      signal?.removeEventListener("abort", onOuterAbort);
+      androidAgentRuns.delete(controller);
+      if (androidAgentRuns.size === 0) androidBridge.stopAgentService?.();
+    }
+  }
+
   function hookSendChat() {
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
-    window.QChatProviders.sendChat = async function (params) {
-      if (params?.settings?.liveVoice || params?.settings?.localOnly) return origSendChat(params);
-      if (isInternalUtilityChatCall(params)) return origSendChat(params);
+    async function sendChatWithAgent(params) {
+      if (params?.settings?.localOnly) return origSendChat(params);
       const expandedMessages = expandSkillTokensInMessages(params?.messages);
       const effectiveParams =
         expandedMessages === params?.messages ? params : { ...params, messages: expandedMessages };
@@ -6930,15 +6944,6 @@
         if (effectiveParams.signal.aborted) localAbort.abort();
         else effectiveParams.signal.addEventListener("abort", onOuterAbort, { once: true });
       }
-      if (androidBridge && activeAgentRunCount === 1) {
-        try {
-          androidBridge.startAgentService(
-            workspace ? `Папка: ${workspace.name}` : hasActiveGitHubRepo() ? `GitHub: ${githubStatus.activeRepo}` : "Выполняет задачу…"
-          );
-        } catch {
-          // ignore
-        }
-      }
       try {
         const nextParams = { ...effectiveParams, signal: localAbort.signal };
         if (preset.type === "anthropic") {
@@ -6957,14 +6962,11 @@
           todosByMsgId.set(targetId, { ...todo, running: false });
           reattachStoredSteps();
         }
-        if (androidBridge && activeAgentRunCount === 0) {
-          try {
-            androidBridge.stopAgentService();
-          } catch {
-            // ignore
-          }
-        }
       }
+    }
+    window.QChatProviders.sendChat = function (params) {
+      if (params?.settings?.liveVoice || isInternalUtilityChatCall(params)) return origSendChat(params);
+      return withAndroidChatService(params?.signal, (signal) => sendChatWithAgent({ ...params, signal }));
     };
   }
 

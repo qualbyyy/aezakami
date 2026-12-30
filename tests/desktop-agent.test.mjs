@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../desktop/src/desktop-agent.js', import.me
 const repo = { connected: true, activeRepo: 'qualbyyy/aezakami', activeBranch: 'main' };
 const folder = { name: 'project', path: '/project', is_git_repo: true };
 
-function client({ github = null, ws = null, mode = 'act', caps = {}, mcp = null, responses = {} } = {}) {
+function client({ github = null, ws = null, mode = 'act', caps = {}, mcp = null, responses = {}, modelFetch } = {}) {
   const calls = [];
   const invoke = async (name, args) => {
     if (name === 'set_trust_mode') return;
@@ -16,9 +16,17 @@ function client({ github = null, ws = null, mode = 'act', caps = {}, mcp = null,
     return responses[name];
   };
   const env = vm.createContext({
-    window: { __TAURI__: { core: { invoke } } },
+    window: {
+      __TAURI__: { core: { invoke } },
+      QChatDesktopHttp: modelFetch && { fetch: modelFetch },
+      QChatProviders: modelFetch && {
+        sendChat: () => { throw new Error('Agent mode was bypassed'); },
+        getPreset: () => ({ type: 'openai', requiresKey: true }),
+      },
+    },
     localStorage: { getItem: () => null },
-    document: { getElementById: () => null },
+    document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], hasFocus: () => true },
+    AbortController, setInterval, clearInterval, setTimeout,
     github, ws, mode, caps, mcp,
   });
   // Exercise the real closure without starting the UI or exposing test APIs in the app.
@@ -28,12 +36,15 @@ function client({ github = null, ws = null, mode = 'act', caps = {}, mcp = null,
     agentMode = mode;
     Object.assign(agentCapabilities, caps);
     if (mcp) { mcpSnapshot = mcp; rebuildMcpToolMap(); }
+    if (window.QChatProviders) hookSendChat();
     window.tools = getToolDefs(true, !!ws?.is_git_repo).map(t => t.function.name);
     window.prompt = buildAgentSystemPrompt("", workspace, true);
     window.exec = (name, args) => executeTool(name, args, [], null, { isExtended: true });
   })();`, env);
   return { calls, tools: env.window.tools, prompt: env.window.prompt,
-    run: async (name, args = {}) => JSON.parse(await env.window.exec(name, args)) };
+    run: async (name, args = {}) => JSON.parse(await env.window.exec(name, args)),
+    sendChat: env.window.QChatProviders?.sendChat };
+
 }
 
 test('APK discovery works in plan mode with and without a local folder', async () => {
@@ -132,4 +143,43 @@ test('new agent & GitHub tools are gated cleanly by plan mode and Android capabi
     assert.ok((await android.run(blocked)).error);
   }
   assert.equal(android.calls.length, 0);
+});
+
+test('agent reads a workspace file, sends its contents back to the model, and returns the answer', async () => {
+  const bodies = [];
+  const fixture = client({
+    ws: folder,
+    mode: 'plan',
+    responses: {
+      read_project_rules: null,
+      list_dir: [{ name: 'notes.txt', path: 'notes.txt', is_dir: false }],
+      read_file: { path: 'notes.txt', content: 'Ship on Friday.', total_lines: 1 },
+    },
+    modelFetch: async (url, request) => {
+      assert.equal(url, 'https://fixture.invalid/v1/chat/completions');
+      const body = JSON.parse(request.body);
+      bodies.push(body);
+      assert.ok(body.tools?.some(tool => tool.function.name === 'read_file'));
+      assert.ok(!body.tools?.some(tool => tool.function.name === 'web_search'));
+      const message = bodies.length === 1
+        ? { tool_calls: [{
+          id: 'read',
+          type: 'function',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: 'notes.txt' }) },
+        }] }
+        : { content: 'Ship on Friday.' };
+      if (bodies.length === 2) {
+        assert.ok(body.messages.some(item => item.role === 'tool' && item.content.includes('Ship on Friday.')));
+      }
+      return Response.json({ choices: [{ message, finish_reason: bodies.length === 1 ? 'tool_calls' : 'stop' }] });
+    },
+  });
+  const answer = await fixture.sendChat({
+    settings: { providerId: 'openai', baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture', model: 'fixture' },
+    messages: [{ role: 'user', content: 'Read notes.txt and tell me the release date.' }],
+    onDelta() {},
+  });
+  assert.equal(answer.text, 'Ship on Friday.');
+  assert.equal(bodies.length, 2);
+  assert.ok(fixture.calls.some(call => call.name === 'read_file' && call.args.path === 'notes.txt'));
 });

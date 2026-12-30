@@ -803,6 +803,8 @@
   "dictation.download_error": "Не удалось скачать пакет. Проверь интернет и место на устройстве",
   "notify.approval_needed": "Нужно подтверждение",
   "notify.agent_asks": "Агент спрашивает",
+  "notify.task_running": "Выполняет задачу…",
+  "notify.background_unavailable": "Фоновый режим Android недоступен. Оставь приложение открытым до конца задачи.",
   "notify.task_done": "Задача завершена",
   "notify.task_done_body": "Агент закончил выполнение задачи.",
   "agent.opening_image": "Открываю изображение",

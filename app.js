@@ -527,6 +527,12 @@
       run.abortController.abort();
     }
   }
+  window.__aezStopChatRunBySignal = (signal) => {
+    if (!signal) return;
+    for (const [chatId, run] of runningChats) {
+      if (run.abortController.signal === signal) stopChatRun(chatId);
+    }
+  };
   let searchQuery = "";
   let editingMsgId = null;
   let editingDraft = "";
@@ -2377,13 +2383,11 @@
     const bridge = window.AndroidAgentBridge;
     const synth = window.speechSynthesis;
     const useNeuralOnline = !offline && typeof QChatProviders?.fetchWebTts === "function" && typeof Audio === "function";
-    const neuralQueue = [];
-    const bridgeQueue = [];
-    const speakTextOnlyQueue = [];
-    let speakTextOnlyActive = false;
-    const neuralAbort = useNeuralOnline ? new AbortController() : null;
-    if (neuralAbort) activeNeuralAbort = neuralAbort;
-    let neuralPlaying = false;
+    const nativeSpeech = typeof bridge?.enqueueSpeech === "function" || typeof bridge?.speakText === "function";
+    const speechQueue = [];
+    const playbackAbort = useNeuralOnline || nativeSpeech ? new AbortController() : null;
+    if (playbackAbort) activeNeuralAbort = playbackAbort;
+    let queuePlaying = false;
     let closed = false;
     let errored = false;
     let finishRequested = false;
@@ -2416,85 +2420,85 @@
       resolveDone(false);
     };
 
-    const pumpSpeakTextOnly = () => {
-      if (speakTextOnlyActive || closed || errored || speechStopEpoch !== myEpoch) return;
-      const next = speakTextOnlyQueue.shift();
-      if (!next) return;
-      speakTextOnlyActive = true;
-      bridgeQueue.push(next.clean);
-      bridge.speakText(id, next.clean, next.language, offline);
-    };
-
-    if (typeof bridge?.enqueueSpeech === "function" || typeof bridge?.speakText === "function") {
-      window.__aezAndroidSpeechEvent = (request, event) => {
-        if (request !== id || closed || speechStopEpoch !== myEpoch) return;
-        if (event === "chunk_start") {
-          const next = bridgeQueue.shift();
-          if (next) onSentenceStart?.(next);
-          return;
-        }
-        if (event === "done") {
-          completedCount += 1;
-          if (speakTextOnlyActive) {
-            speakTextOnlyActive = false;
-            pumpSpeakTextOnly();
-          }
-          if (finishRequested && completedCount >= enqueuedCount) resolveDone(true);
-        } else if (event !== "chunk_done") {
-          speakTextOnlyActive = false;
-          fail(event);
-        }
-      };
-    }
-
     const playFallbackSentence = (clean, language) =>
       new Promise((resolve) => {
-        if (closed || errored || speechStopEpoch !== myEpoch) return resolve(false);
-        onSentenceStart?.(clean);
-        if (typeof bridge?.enqueueSpeech === "function") {
-          const prevHandler = window.__aezAndroidSpeechEvent;
-          window.__aezAndroidSpeechEvent = (request, event) => {
-            if (request !== id) return prevHandler?.(request, event);
-            if (event === "chunk_start") return;
-            if (event === "done") resolve(true);
-            else if (event !== "chunk_done") resolve(false);
-          };
-          bridge.enqueueSpeech(id, clean, language, offline);
-          return;
+        const signal = playbackAbort?.signal;
+        if (closed || errored || signal?.aborted || speechStopEpoch !== myEpoch) return resolve(false);
+        const requestId = uid();
+        const previousHandler = window.__aezAndroidSpeechEvent;
+        let utterance = null;
+        let done = false;
+        let timer = setTimeout(expire, 8_000);
+
+        function finish(ok) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", cancel);
+          if (window.__aezAndroidSpeechEvent === onNativeSpeech) window.__aezAndroidSpeechEvent = previousHandler;
+          if (utterance) utterance.onstart = utterance.onend = utterance.onerror = null;
+          resolve(ok);
         }
-        if (typeof bridge?.speakText === "function") {
-          window.__aezAndroidSpeechEvent = (request, event) => {
-            if (request !== id) return;
-            if (event === "chunk_start") return;
-            resolve(event === "done");
-          };
-          bridge.speakText(id, clean, language, offline);
-          return;
+
+        function cancel() {
+          finish(false);
         }
-        if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return resolve(false);
-        const utterance = new SpeechSynthesisUtterance(clean);
-        utterance.lang = language;
-        const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
-        utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
-        if (offline && !utterance.voice) return resolve(false);
-        utterance.onend = () => resolve(true);
-        utterance.onerror = () => resolve(false);
-        synth.speak(utterance);
+
+        function expire() {
+          finish(false);
+          if (nativeSpeech) bridge.stopSpeech?.();
+          else synth?.cancel();
+        }
+
+        function started() {
+          clearTimeout(timer);
+          timer = setTimeout(expire, Math.max(8_000, clean.length * 180));
+          onSentenceStart?.(clean);
+        }
+
+        function onNativeSpeech(request, event) {
+          if (request !== requestId) return previousHandler?.(request, event);
+          if (event === "chunk_start") started();
+          else if (event !== "chunk_done") finish(event === "done");
+        }
+
+        signal?.addEventListener("abort", cancel, { once: true });
+        try {
+          if (nativeSpeech) {
+            window.__aezAndroidSpeechEvent = onNativeSpeech;
+            // One sentence at a time so switching between Piper and Android TTS cannot clear queued sentences.
+            if (typeof bridge.enqueueSpeech === "function") bridge.enqueueSpeech(requestId, clean, language, offline);
+            else bridge.speakText(requestId, clean, language, offline);
+            return;
+          }
+          if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return finish(false);
+          utterance = new SpeechSynthesisUtterance(clean);
+          utterance.lang = language;
+          const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
+          utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
+          if (offline && !utterance.voice) return finish(false);
+          utterance.onstart = started;
+          utterance.onend = () => finish(true);
+          utterance.onerror = () => finish(false);
+          synth.speak(utterance);
+        } catch {
+          finish(false);
+        }
       });
 
-    const pumpNeuralQueue = async () => {
-      if (neuralPlaying) return;
-      neuralPlaying = true;
+    const pumpSpeechQueue = async () => {
+      if (queuePlaying) return;
+      queuePlaying = true;
       try {
-        while (!closed && !errored && speechStopEpoch === myEpoch && neuralQueue.length > 0) {
-          const item = neuralQueue.shift();
+        while (!closed && !errored && speechStopEpoch === myEpoch && speechQueue.length > 0) {
+          const item = speechQueue.shift();
           let played = false;
           try {
             const blob = await item.promise;
             if (closed || errored || speechStopEpoch !== myEpoch) break;
             if (blob) {
               onSentenceStart?.(item.clean);
-              played = await playAudioBlob(blob, neuralAbort?.signal, (prog) => {
+              played = await playAudioBlob(blob, playbackAbort?.signal, (prog) => {
                 if (!closed && speechStopEpoch === myEpoch) onSentenceProgress?.(item.clean, prog);
               });
             }
@@ -2512,14 +2516,14 @@
           }
           if (closed || errored || speechStopEpoch !== myEpoch) break;
           completedCount += 1;
-          if (finishRequested && completedCount >= enqueuedCount && neuralQueue.length === 0) {
+          if (finishRequested && completedCount >= enqueuedCount && speechQueue.length === 0) {
             resolveDone(true);
             return;
           }
         }
       } finally {
-        neuralPlaying = false;
-        if (!closed && !errored && speechStopEpoch === myEpoch && finishRequested && completedCount >= enqueuedCount && neuralQueue.length === 0) {
+        queuePlaying = false;
+        if (!closed && !errored && speechStopEpoch === myEpoch && finishRequested && completedCount >= enqueuedCount && speechQueue.length === 0) {
           resolveDone(true);
         }
       }
@@ -2533,37 +2537,19 @@
         const chunks = splitTtsChunks(clean, 1300);
         if (!chunks.length) return false;
 
-        if (useNeuralOnline) {
+        if (useNeuralOnline || nativeSpeech) {
           for (const part of chunks) {
             const { base: baseLang, bcp47: language } = detectSpeechLang(part);
             enqueuedCount += 1;
-            const promise = QChatProviders.fetchWebTts(getRuntimeSettings(), {
+            const promise = useNeuralOnline ? QChatProviders.fetchWebTts(getRuntimeSettings(), {
               text: part,
               lang: baseLang,
-              signal: neuralAbort?.signal,
-            }).catch(() => null);
-            neuralQueue.push({ clean: part, language, promise });
+              signal: playbackAbort.signal,
+              timeoutMs: 7_000,
+            }).catch(() => null) : null;
+            speechQueue.push({ clean: part, language, promise });
           }
-          void pumpNeuralQueue();
-          return true;
-        }
-
-        if (typeof bridge?.enqueueSpeech === "function") {
-          for (const part of chunks) {
-            const { bcp47: language } = detectSpeechLang(part);
-            enqueuedCount += 1;
-            bridgeQueue.push(part);
-            bridge.enqueueSpeech(id, part, language, offline);
-          }
-          return true;
-        }
-        if (typeof bridge?.speakText === "function") {
-          for (const part of chunks) {
-            const { bcp47: language } = detectSpeechLang(part);
-            enqueuedCount += 1;
-            speakTextOnlyQueue.push({ clean: part, language });
-          }
-          pumpSpeakTextOnly();
+          void pumpSpeechQueue();
           return true;
         }
         if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
@@ -2599,7 +2585,7 @@
           resolveDone(false);
           return donePromise;
         }
-        if (completedCount >= enqueuedCount && neuralQueue.length === 0) {
+        if (completedCount >= enqueuedCount && speechQueue.length === 0) {
           resolveDone(true);
         }
         return donePromise;
@@ -2607,8 +2593,8 @@
       stop() {
         if (closed) return;
         closed = true;
-        try { neuralAbort?.abort(); } catch { /* ignore */ }
-        neuralQueue.length = 0;
+        try { playbackAbort?.abort(); } catch { /* ignore */ }
+        speechQueue.length = 0;
         stopSpeaking();
         resolveDone(false);
       },
@@ -2763,7 +2749,7 @@
     session.replyCaption = cleanTextForSpeech(visible);
 
     const unspoken = visible.slice(session.spokenOffset || 0);
-    if (unspoken.length < 18) return;
+
 
     let cursor = 0;
     while (cursor < unspoken.length) {
@@ -2783,6 +2769,10 @@
           }
         }
       }
+      if (splitAt <= 0 && slice.length >= 180) {
+        splitAt = slice.lastIndexOf(" ", 150) + 1;
+        if (splitAt < 60) splitAt = -1;
+      }
       if (splitAt <= 0) break;
       const chunk = slice.slice(0, splitAt).trim();
       cursor += splitAt;
@@ -2798,22 +2788,23 @@
     }
   }
 
-  function updateVoiceTranscript(text) {
+  function updateVoiceTranscript(text, { keepLiveCaption = false } = {}) {
     const box = els.voiceTranscript;
     const next = String(text || "");
-    if (liveVoice && els.liveVoiceCaption && liveVoice.phase === "listening") {
-      if (liveVoice.showCaptions !== false) {
-        renderBlurredCaption(next);
-      }
-      clearLiveSilenceTimer();
-      if (String(next || "").trim().length >= 2) {
-        const snap = liveVoice;
-        liveSilenceTimer = setTimeout(() => {
-          liveSilenceTimer = null;
-          if (liveVoice === snap && snap.phase === "listening" && String(snap.transcript || "").trim().length >= 2) {
-            void submitLiveVoice();
-          }
-        }, 1500);
+    if (!keepLiveCaption && liveVoice?.phase === "listening") {
+      if (liveVoice.showCaptions !== false) renderBlurredCaption(next);
+      // Native dictation reports a real end of speech, including when partial words stop changing.
+      if (!localVoiceRequest) {
+        clearLiveSilenceTimer();
+        if (next.trim() && !voiceStopRequested) {
+          const session = liveVoice;
+          liveSilenceTimer = setTimeout(() => {
+            liveSilenceTimer = null;
+            if (liveVoice === session && session.phase === "listening" && session.transcript.trim()) {
+              toggleDictation();
+            }
+          }, 1100);
+        }
       }
     }
     const previous = box.textContent;
@@ -2839,11 +2830,11 @@
   }
 
   function releaseLiveVoiceLease(session) {
-    if (!session || session.access !== "plus" || session.expires <= Date.now()) return;
+    if (!session || session.access !== "plus" || session.renewal || session.expires <= Date.now()) return;
     const refundSec = Math.max(0, Math.floor((session.expires - Date.now()) / 1000));
     session.remaining = Math.max(0, (Number(session.remaining) || 0) + refundSec);
     session.expires = 0;
-    void QChatProviders.updateLiveVoiceLease(session.settings, session.id, true).catch(() => {});
+    session.leaseRelease = QChatProviders.updateLiveVoiceLease(session.settings, session.id, true).catch(() => {});
   }
 
   function isLiveVoiceActivelyUsed(session) {
@@ -2939,14 +2930,12 @@
       session.speechStream.stop();
       session.speechStream = null;
     }
-    if (session.phase === "listening") cancelDictation();
+    if (session.phase === "listening" || session.phase === "starting") cancelDictation();
     if ((session.phase === "waiting" || session.phase === "speaking") && session.chatId) {
       stopChatRun(session.chatId);
     }
     stopSpeaking();
-    if (session.access === "plus" && session.expires > Date.now()) {
-      void QChatProviders.updateLiveVoiceLease(session.settings, session.id, true).catch(() => {});
-    }
+    releaseLiveVoiceLease(session);
     updateLiveVoiceStrip();
     updateVoiceTranscript("");
   }
@@ -2955,6 +2944,8 @@
     if (session.renewal) return session.renewal;
     session.renewal = (async () => {
       try {
+        if (session.leaseRelease) await session.leaseRelease;
+        if (liveVoice !== session) return false;
         const started = Date.now();
         const lease = await QChatProviders.updateLiveVoiceLease(session.settings, session.id);
         if (liveVoice !== session) {
@@ -2985,13 +2976,14 @@
       session.listenRetryTimer = null;
     }
     if (!isRetry) session.listenRetries = 0;
-    session.phase = "listening";
+    clearLiveSilenceTimer();
+    const prefs = localDictation ? localDictationPrefs() : null;
+    session.phase = prefs ? "starting" : "listening";
     session.transcript = "";
     session.replyCaption = "";
     session.spokenOffset = 0;
     renderBlurredCaption("");
     updateLiveVoiceStrip();
-    const prefs = localDictation ? localDictationPrefs() : null;
     if (prefs) {
       voiceStarting = true;
       voiceMode = "local";
@@ -3050,7 +3042,7 @@
     if (els.liveVoiceCaption) renderBlurredCaption("");
     updateLiveVoiceStrip();
     if (access === "plus") {
-      if (!(await renewLiveVoice(session))) return;
+      void renewLiveVoice(session);
       session.timer = setInterval(() => {
         if (liveVoice !== session) return;
         const active = isLiveVoiceActivelyUsed(session);
@@ -3072,11 +3064,10 @@
   async function submitLiveVoice() {
     const session = liveVoice;
     if (session?.phase !== "listening") return;
+    clearLiveSilenceTimer();
     const text = session.transcript.trim();
     if (!text) {
-      cancelDictation();
-      session.phase = "paused";
-      updateLiveVoiceStrip();
+      listenLiveVoice(session);
       return;
     }
     session.phase = "waiting";
@@ -3131,8 +3122,8 @@
       updateLiveVoiceStrip();
     }
     const spoken = await stream.finish();
-    clearLiveCaptionTimer(session);
     if (liveVoice !== session || session.speechStream !== stream) return;
+    clearLiveCaptionTimer(session);
     session.speechStream = null;
     if (spoken) listenLiveVoice(session);
     else {
@@ -3156,7 +3147,7 @@
       session.speechStream.stop();
       session.speechStream = null;
     }
-    if (session.phase === "listening") cancelDictation();
+    if (session.phase === "listening" || session.phase === "starting") cancelDictation();
     if ((session.phase === "waiting" || session.phase === "speaking") && session.chatId) {
       stopChatRun(session.chatId);
     }
@@ -3242,7 +3233,7 @@
     els.micBtn.title = "Голосовой ввод";
     els.voiceWaveBar.hidden = true;
     els.voiceCancelBtn.hidden = true;
-    updateVoiceTranscript("");
+    updateVoiceTranscript("", { keepLiveCaption: true });
     for (const bar of voiceBarEls) {
       bar.style.height = "4px";
     }
@@ -3640,6 +3631,7 @@
         network: "Нет связи с сервисом распознавания речи",
         "audio-capture": "Микрофон занят или недоступен",
       };
+      if (liveVoice) voiceStopRequested = true;
       showToast(msgMap[code] || `Ошибка микрофона (${code || "неизвестно"})`, "error");
     };
 
@@ -3647,8 +3639,21 @@
       if (recognition !== rec) return;
       clearVoiceTimers();
       if (liveVoice?.phase === "listening") {
+        const session = liveVoice;
+        const canRetry = !voiceStopRequested && !fallbackTriggered && !voiceCancelRequested;
         finishVoiceSession({ cancelled: false });
-        void submitLiveVoice();
+        if (session.transcript.trim()) {
+          void submitLiveVoice();
+        } else {
+          session.phase = canRetry ? "starting" : "paused";
+          updateLiveVoiceStrip();
+          if (canRetry) {
+            session.listenRetryTimer = setTimeout(() => {
+              session.listenRetryTimer = null;
+              listenLiveVoice(session);
+            }, 250);
+          }
+        }
         return;
       }
       if (fallbackTriggered) {
@@ -3787,7 +3792,12 @@
       if (event === "ready") {
         voiceStarting = false;
         isRecording = true;
-        if (!liveVoice) startVoiceVisualizer();
+        if (liveVoice?.phase === "starting") {
+          liveVoice.phase = "listening";
+          updateLiveVoiceStrip();
+        } else if (!liveVoice) {
+          startVoiceVisualizer();
+        }
         return;
       }
       if (event === "level") {
@@ -3799,7 +3809,7 @@
       }
       if (["speech_start", "speech_end", "partial", "final"].includes(event)) {
         if (liveVoice?.phase === "listening") {
-          if (text) liveVoice.transcript = text;
+          liveVoice.transcript = text;
           updateVoiceTranscript(liveVoice.transcript);
           if (event === "speech_end" && liveVoice.transcript.trim()) {
             localDictation.stopDictation(request, false);
@@ -3814,8 +3824,8 @@
       }
       localVoiceRequest = null;
       finishVoiceSession({ cancelled: event !== "done" });
-      if (liveVoice?.phase === "listening") {
-        if (event === "done") {
+      if (liveVoice && (liveVoice.phase === "listening" || liveVoice.phase === "starting")) {
+        if (event === "done" && liveVoice.phase === "listening") {
           void submitLiveVoice();
           return;
         }
@@ -4382,6 +4392,18 @@
     });
   }
 
+  async function clearStoredAttachments() {
+    const db = await openMediaDb();
+    if (!db) return;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, "readwrite");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error("Attachment storage could not be cleared"));
+      tx.objectStore(MEDIA_STORE_NAME).clear();
+    });
+    persistedAttachmentIds.clear();
+  }
+
   function revokeAttachmentBlobUrl(att) {
     if (att?.blobUrl && String(att.blobUrl).startsWith("blob:")) {
       try { URL.revokeObjectURL(att.blobUrl); } catch {}
@@ -4612,6 +4634,7 @@
       id: uid(),
       title: "Новый чат",
       projectId: String(settings.activeProjectId || "").trim(),
+      cloudAccount: isCloudAccountLinked() ? cloudChatAccount(getRuntimeSettings()) : null,
       messages: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -5128,6 +5151,19 @@
     return JSON.stringify([runtime.webApiUrl, uidVal]);
   }
 
+  function claimUnownedCloudChats() {
+    if (!isCloudAccountLinked()) return;
+    const account = cloudChatAccount(getRuntimeSettings());
+    if (!account) return;
+    let changed = false;
+    for (const chat of chats) {
+      if (chat.localOnly || chat.cloudAccount) continue;
+      chat.cloudAccount = account;
+      changed = true;
+    }
+    if (changed) saveChats();
+  }
+
   function persistCloudDeletes() {
     safeStorageSet(localStorage, STORAGE_KEYS.cloudChatDeletes, JSON.stringify([...pendingCloudDeletes]));
   }
@@ -5157,7 +5193,7 @@
     if (!chat?.id || chat.localOnly || !isCloudAccountLinked() || !Array.isArray(chat.messages) || chat.messages.length === 0) return;
     const scheduledRuntime = getRuntimeSettings();
     const scheduledAccount = cloudChatAccount(scheduledRuntime);
-    if (!scheduledAccount) return;
+    if (!scheduledAccount || (chat.cloudAccount && chat.cloudAccount !== scheduledAccount)) return;
     const prev = cloudSyncTimers.get(chat.id);
     if (prev) clearTimeout(prev);
     const timer = setTimeout(() => {
@@ -5171,7 +5207,12 @@
       const save = Promise.resolve(cloudSaves.get(key))
         .catch(() => {})
         .then(() => {
-          if (cloudChatAccount(getRuntimeSettings()) !== scheduledAccount) return;
+          if (chat.localOnly || !isCloudAccountLinked() || cloudChatAccount(getRuntimeSettings()) !== scheduledAccount) return;
+          if (chat.cloudAccount && chat.cloudAccount !== scheduledAccount) return;
+          if (!chat.cloudAccount) {
+            chat.cloudAccount = scheduledAccount;
+            saveChats();
+          }
           if ((pendingCloudDeletes.get(scheduledAccount) || []).includes(chat.id)) return;
           return saveWebChat(runtime, chat);
         })
@@ -5182,8 +5223,9 @@
     cloudSyncTimers.set(chat.id, timer);
   }
 
-  function deleteChatFromCloud(chatId) {
-    if (!chatId || !isCloudAccountLinked()) return;
+  function deleteChatFromCloud(chat) {
+    const chatId = chat?.id;
+    if (!chatId || chat.localOnly || !isCloudAccountLinked()) return;
     const prev = cloudSyncTimers.get(chatId);
     if (prev) {
       clearTimeout(prev);
@@ -5191,7 +5233,7 @@
     }
     const runtime = getRuntimeSettings();
     const account = cloudChatAccount(runtime);
-    if (!account) return;
+    if (!account || (chat.cloudAccount && chat.cloudAccount !== account)) return;
     const pending = pendingCloudDeletes.get(account) || [];
     if (cloudPullInFlight) deletedDuringCloudPull.add(JSON.stringify([account, chatId]));
     if (!pending.includes(chatId)) {
@@ -5210,9 +5252,11 @@
       if (!account) return;
       const pending = pendingCloudDeletes.get(account) || [];
       await Promise.all(pending.map((id) => flushCloudDelete(runtime, account, id)));
-      const { chats: remoteChats, deletedChatIds } = await fetchWebChats(runtime, chats.filter((chat) => !chat.localOnly).map((chat) => chat.id));
       if (!isCloudAccountLinked() || cloudChatAccount(getRuntimeSettings()) !== account) return;
-      const privateIds = new Set(chats.filter((chat) => chat.localOnly).map((chat) => chat.id));
+      const canSync = (chat) => !chat.localOnly && (!chat.cloudAccount || chat.cloudAccount === account);
+      const { chats: remoteChats, deletedChatIds } = await fetchWebChats(runtime, chats.filter(canSync).map((chat) => chat.id));
+      if (!isCloudAccountLinked() || cloudChatAccount(getRuntimeSettings()) !== account) return;
+      const privateIds = new Set(chats.filter((chat) => !canSync(chat)).map((chat) => chat.id));
       const deleted = new Set(deletedChatIds.filter((id) => !privateIds.has(id)));
       let changed = false;
       for (const chat of chats) {
@@ -5221,6 +5265,8 @@
         clearTimeout(cloudSyncTimers.get(chat.id));
         cloudSyncTimers.delete(chat.id);
         readyChats.delete(chat.id);
+        revokeChatBlobUrls(chat);
+        deleteChatAttachmentsFromIdb(chat.id);
         changed = true;
       }
       if (changed) {
@@ -5243,6 +5289,7 @@
         if (!local) {
           chats.push({
             id: rc.id,
+            cloudAccount: account,
             title: String(rc.title || "Новый чат").slice(0, 80),
             pinned: Boolean(rc.pinned),
             projectId: typeof rc.projectId === "string" ? rc.projectId.trim() : "",
@@ -5315,8 +5362,12 @@
     const seq = ++webStatusRequestSeq;
     try {
       const data = await fetchWebStatus(runtime);
-      if (seq !== webStatusRequestSeq) return data;
+      if (seq !== webStatusRequestSeq) return null;
+      // A candidate token must not replace the active account before it is accepted.
+      if (tokenOverride) return data;
+      claimUnownedCloudChats();
       webStatus = data;
+      claimUnownedCloudChats();
       if (tokenOverride === undefined) {
         saveCachedWebStatus(data);
       }
@@ -5353,6 +5404,7 @@
       const msg = String(err?.message || "");
       const isAuthErr = /\b401\b|недейств|отозв|ист[её]к|unauthoriz/i.test(msg);
       if (tokenOverride === undefined && isAuthErr && settings.webAccessToken) {
+        claimUnownedCloudChats();
         settings.webAccessToken = "";
         webStatus = null;
         saveSettingsToStorage();
@@ -6551,7 +6603,7 @@
     deleteChatAttachmentsFromIdb(chat.id);
     chats = chats.filter((c) => c.id !== chat.id);
     saveChats();
-    deleteChatFromCloud(chat.id);
+    deleteChatFromCloud(chat);
     if (activeChatId === chat.id) {
       editingMsgId = null;
       setActiveChatId(chats[0]?.id || null);
@@ -6983,6 +7035,7 @@
         editingDraft = "";
         // Обрезаем ветку после редактируемого сообщения и переотправляем
         chat.messages = chat.messages.slice(0, index + 1);
+        markChatLocalForRetrieval(chat);
         chat.messages[index].content = nextText;
         chat.updatedAt = Date.now();
         saveChats();
@@ -7589,6 +7642,7 @@
       createdAt: Date.now(),
     };
 
+    markChatLocalForRetrieval(chat);
     chat.messages.push(userMsg);
     if (chat.messages.length === 1) {
       chat.title = makeChatTitle(text || attachments[0]?.name || "Новый чат");
@@ -7646,8 +7700,16 @@
     return false;
   }
 
+  function markChatLocalForRetrieval(chat) {
+    if (localSearchEnabled && settings.providerId === "local_llm" &&
+        typeof window.QChatLocalBridge?.retrieveContext === "function") {
+      chat.localOnly = true;
+    }
+  }
+
   async function runAssistantTurn(chat, useSearch) {
     if (!canUseSelectedModelForChat(chat)) return null;
+    markChatLocalForRetrieval(chat);
     const runtime = getRuntimeSettings();
     runtime.localOnly = Boolean(chat.localOnly);
     const activeLiveSession = liveVoice?.phase === "waiting" && liveVoice.chatId === chat.id ? liveVoice : null;
@@ -7943,7 +8005,6 @@
       const question = lastUserForSearch?.content;
       const retrieve = window.QChatLocalBridge?.retrieveContext;
       if (localSearchEnabled && runtime.providerId === "local_llm" && retrieve && typeof question === "string" && question.trim()) {
-        chat.localOnly = true;
         requestSearch = false;
         requestSettings = { ...runtime, localOnly: true, localRetrieval: true };
         const earlier = chat.messages.slice(0, -2).filter((message) => !message.error && !message.isCompacted);
@@ -8077,6 +8138,7 @@
     modalEl.classList.remove("active");
     modalEl.setAttribute("aria-hidden", "true");
     if (modalEl === els.settingsModal) {
+      connectionFormRevision += 1;
       setSettingsSubpage("");
       applyThinkBlur(settings.thinkBlur !== false);
     }
@@ -8711,7 +8773,10 @@
     renderSettingsModelsList(models);
   }
 
+  let connectionFormRevision = 0;
+
   function loadProviderIntoForm(providerId) {
+    connectionFormRevision += 1;
     const isBuiltin = isBuiltinMode(providerId);
     const isLocal = isLocalProviderMode(providerId);
     const isSynced = String(providerId || "").startsWith("tg:");
@@ -9096,8 +9161,17 @@
     showToast("Настройки сохранены");
   }
 
+  function connectionFormStillCurrent(form, revision) {
+    if (revision !== connectionFormRevision) return false;
+    const current = collectFormSettings();
+    return ["providerId", "baseUrl", "apiKey", "proxyMode", "customProxyUrl"].every(
+      (field) => current[field] === form[field]
+    );
+  }
+
   async function handleFetchModels() {
     const form = collectFormSettings();
+    const revision = connectionFormRevision;
     const isBuiltin = isBuiltinMode(form.providerId);
     const isSynced = String(form.providerId || "").startsWith("tg:");
     if (isBuiltin) {
@@ -9114,15 +9188,17 @@
       const models = isSynced
         ? await fetchWebSyncedModels(getRuntimeSettings(), form.providerId.slice(3))
         : await fetchModels(form);
+      if (!connectionFormStillCurrent(form, revision)) return;
       saveModelsCache(form.providerId, models);
       updateDatalist(models);
-      if (!form.model && models.length > 0) {
+      if (!form.model && !els.modelInput.value.trim() && models.length > 0) {
         els.modelInput.value = models[0];
         renderSettingsModelsList(models);
       }
       els.healthStatus.textContent = `Загружено моделей: ${models.length}`;
       els.healthStatus.className = "health-status success";
     } catch (err) {
+      if (!connectionFormStillCurrent(form, revision)) return;
       els.healthStatus.textContent = err?.message || "Не удалось загрузить модели";
       els.healthStatus.className = "health-status error";
     } finally {
@@ -9132,6 +9208,7 @@
 
   async function handleTestConnection() {
     const form = collectFormSettings();
+    const revision = connectionFormRevision;
     const isBuiltin = isBuiltinMode(form.providerId);
     const isLocal = isLocalProviderMode(form.providerId);
     const isSynced = String(form.providerId || "").startsWith("tg:");
@@ -9143,12 +9220,14 @@
     try {
       if (isBuiltin) {
         const st = await fetchWebStatus(getRuntimeSettings());
+        if (!connectionFormStillCurrent(form, revision)) return;
         els.healthStatus.textContent = st?.available
           ? "Связь есть. Встроенная модель доступна."
           : "Встроенная модель сейчас недоступна.";
         els.healthStatus.className = st?.available ? "health-status success" : "health-status error";
       } else if (isLocal) {
         const result = await testConnection(form);
+        if (!connectionFormStillCurrent(form, revision)) return;
         els.healthStatus.textContent =
           result.count > 0
             ? `Локальный режим готов. Доступно моделей: ${result.count}.`
@@ -9156,12 +9235,14 @@
         els.healthStatus.className = result.count > 0 ? "health-status success" : "health-status error";
       } else if (isSynced) {
         const models = await fetchWebSyncedModels(getRuntimeSettings(), form.providerId.slice(3));
+        if (!connectionFormStillCurrent(form, revision)) return;
         saveModelsCache(form.providerId, models);
         updateDatalist(models);
         els.healthStatus.textContent = `Связь есть. Доступно моделей: ${models.length}.`;
         els.healthStatus.className = "health-status success";
       } else {
         const result = await testConnection(form);
+        if (!connectionFormStillCurrent(form, revision)) return;
         if (result.models?.length) {
           saveModelsCache(form.providerId, result.models);
           updateDatalist(result.models);
@@ -9173,6 +9254,7 @@
         els.healthStatus.className = "health-status success";
       }
     } catch (err) {
+      if (!connectionFormStillCurrent(form, revision)) return;
       els.healthStatus.textContent = err?.message || "Ошибка подключения";
       els.healthStatus.className = "health-status error";
     } finally {
@@ -9269,8 +9351,8 @@
       readyChats.clear();
       for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
       cloudSyncTimers.clear();
-      const idsToDelete = chats.map((c) => c.id);
-      for (const c of chats) {
+      const chatsToDelete = chats;
+      for (const c of chatsToDelete) {
         revokeChatBlobUrls(c);
         deleteChatAttachmentsFromIdb(c.id);
       }
@@ -9282,8 +9364,8 @@
       setActiveChatId(null);
       renderChatList();
       renderMessages();
-      for (const id of idsToDelete) {
-        deleteChatFromCloud(id);
+      for (const chat of chatsToDelete) {
+        deleteChatFromCloud(chat);
       }
       showToast("История очищена");
     });
@@ -9479,7 +9561,10 @@
       try {
         const data = await refreshWebStatus({ silent: false, tokenOverride: token });
         if (data && data.linked) {
+          claimUnownedCloudChats();
           settings.webAccessToken = token;
+          webStatus = data;
+          claimUnownedCloudChats();
           if (!isConfigured()) {
             settings.providerId = "qualby_builtin";
             settings.baseUrl = "";
@@ -9518,6 +9603,7 @@
         els.revokeWebTokenBtn.disabled = true;
         try {
           const res = await revokeWebToken(getRuntimeSettings());
+          claimUnownedCloudChats();
           settings.webAccessToken = "";
           els.webTokenInput.value = "";
           saveSettingsToStorage();
@@ -9536,6 +9622,7 @@
     }
 
     els.unlinkWebTokenBtn.addEventListener("click", async () => {
+      claimUnownedCloudChats();
       settings.webAccessToken = "";
       els.webTokenInput.value = "";
       saveSettingsToStorage();
@@ -10305,7 +10392,18 @@
         okLabel: "Сбросить",
       });
       if (!ok) return;
+      stopLiveVoice();
       stopAllRuns({ byUser: true });
+      try {
+        await clearStoredAttachments();
+      } catch {
+        showToast("Не удалось удалить вложения. Попробуй сбросить данные ещё раз.", "error");
+        return;
+      }
+      for (const chat of chats) revokeChatBlobUrls(chat);
+      for (const attachment of pendingAttachments) revokeAttachmentBlobUrl(attachment);
+      webStatusRequestSeq += 1;
+      pendingCloudDeletes.clear();
       readyChats.clear();
       for (const timer of cloudSyncTimers.values()) clearTimeout(timer);
       cloudSyncTimers.clear();

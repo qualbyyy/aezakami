@@ -1376,26 +1376,36 @@
     return res.ok ? res.blob() : null;
   }
 
-  async function fetchWebTts(settings, { text, lang, voice, gender, rate, signal } = {}) {
+  async function fetchWebTts(settings, { text, lang, voice, gender, rate, signal, timeoutMs = 18_000 } = {}) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) throw new Error("Не задан адрес сервера TTS");
     const cleanText = String(text || "").trim().slice(0, 1500);
     if (!cleanText) throw new Error("Пустой текст для озвучки");
-    const { res } = await fetchWebRaw(
-      webApiUrl,
-      "/tts",
-      {
-        method: "POST",
-        body: JSON.stringify({ text: cleanText, lang, voice, gender, rate }),
-        signal: signal || AbortSignal.timeout(18_000),
-      },
-      buildWebHeaders(settings, true),
-      { settings }
-    );
-    if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
-    const blob = await res.blob();
-    if (!blob || blob.size < 256) throw new Error("Пустой аудио-ответ TTS");
-    return blob;
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(signal.reason);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+    const timeout = setTimeout(() => controller.abort(new DOMException("TTS timed out", "TimeoutError")), timeoutMs);
+    try {
+      const { res } = await fetchWebRaw(
+        webApiUrl,
+        "/tts",
+        {
+          method: "POST",
+          body: JSON.stringify({ text: cleanText, lang, voice, gender, rate }),
+          signal: controller.signal,
+        },
+        buildWebHeaders(settings, true),
+        { settings }
+      );
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (!blob || blob.size < 256) throw new Error("Пустой аудио-ответ TTS");
+      return blob;
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   async function fetchWebStatus(settings) {
@@ -1470,7 +1480,7 @@
 
   async function saveWebChat(settings, chat) {
     const webApiUrl = getWebApiUrl(settings);
-    if (!webApiUrl || !chat?.id) return null;
+    if (!webApiUrl || !chat?.id || chat.localOnly) return null;
     const { res } = await fetchWebRaw(
       webApiUrl,
       "/chats",

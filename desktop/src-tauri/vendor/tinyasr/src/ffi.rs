@@ -163,6 +163,7 @@ pub fn events_json(ev: &[Event]) -> String {
                 words(w, &mut o);
                 o.push('}');
             }
+            Event::UtteranceEnd => o.push_str("{\"type\":\"utterance_end\"}"),
             Event::Replace(w) => {
                 o.push_str("{\"type\":\"replace\",\"words\":");
                 words(w, &mut o);

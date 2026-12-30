@@ -9681,6 +9681,30 @@ button.sidebar-download-desktop {
   margin-bottom: 18px;
 }
 
+#androidDictationSettings {
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container);
+}
+
+#androidDictationSettings > .switch-card,
+#androidDictationSettings > .settings-preference-group {
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#localDictationLanguageRow {
+  position: relative;
+}
+
+#localDictationLanguageRow::before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto;
+  height: 1px;
+  background: var(--md-outline-variant);
+}
+
 .pack-progress-wrap {
   display: flex;
   align-items: center;
@@ -10150,8 +10174,9 @@ button.sidebar-download-desktop {
 }
 
 .live-dock-main {
+  width: clamp(146px, 42vw, 172px);
   height: 52px;
-  padding: 0 22px;
+  padding: 0 12px;
   border: none;
   border-radius: var(--shape-pill);
   background: var(--md-primary);

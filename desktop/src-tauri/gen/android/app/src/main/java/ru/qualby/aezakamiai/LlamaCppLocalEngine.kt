@@ -210,6 +210,7 @@ object LlamaCppLocalEngine {
     try {
       val intent = Intent(context, AgentForegroundService::class.java).apply {
         action = if (active) AgentForegroundService.ACTION_START else AgentForegroundService.ACTION_STOP
+        putExtra(AgentForegroundService.EXTRA_WORK, AgentForegroundService.WORK_LLAMA)
         if (active && label.isNotBlank()) putExtra(AgentForegroundService.EXTRA_TEXT, label)
       }
       if (active) {
