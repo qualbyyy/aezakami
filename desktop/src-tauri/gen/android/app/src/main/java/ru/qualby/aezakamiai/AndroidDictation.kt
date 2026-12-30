@@ -171,6 +171,7 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
     private val samples = ShortArray(SAMPLE_RATE / 10)
     private var recording: AudioRecord? = null
     private var startedAt = 0L
+    private var lastLevelEmitAt = 0L
     var readFailed = false
       private set
 
@@ -198,7 +199,19 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
         readFailed = true
         return -1
       }
-      for (i in 0 until count) output[i] = samples[i] / 32768f
+      var sumSq = 0.0
+      for (i in 0 until count) {
+        val norm = samples[i] / 32768f
+        output[i] = norm
+        sumSq += norm * norm
+      }
+      val nowMs = SystemClock.elapsedRealtime()
+      if (nowMs - lastLevelEmitAt >= 75L) {
+        lastLevelEmitAt = nowMs
+        val rms = kotlin.math.sqrt(sumSq / count.coerceAtLeast(1))
+        val level = (rms * 5.2).coerceIn(0.0, 1.0)
+        emit(capture.id, "level", String.format(Locale.US, "%.2f", level))
+      }
       return count
     }
 

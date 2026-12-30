@@ -9,10 +9,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -28,6 +33,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -72,16 +79,25 @@ class MainActivity : TauriActivity() {
 
   fun getDictationLanguages(): String = dictation.languages()
 
-  fun speakText(request: String, text: String, language: String, offline: Boolean) {
-    val output = speechOutput ?: AndroidSpeechOutput(applicationContext) { id, event ->
+  private fun ensureSpeechOutput(): AndroidSpeechOutput {
+    return speechOutput ?: AndroidSpeechOutput(applicationContext) { id, event ->
       val webView = attachedWebView ?: return@AndroidSpeechOutput
       val args = listOf(id, event).joinToString(",") { JSONObject.quote(it) }
       webView.post { webView.evaluateJavascript("window.__aezAndroidSpeechEvent?.($args)", null) }
     }.also { speechOutput = it }
-    output.start(request, text.take(32_000), language, offline)
   }
 
-  fun stopSpeech() { speechOutput?.stop() }
+  fun speakText(request: String, text: String, language: String, offline: Boolean) {
+    runOnUiThread { ensureSpeechOutput().start(request, text.take(32_000), language, offline) }
+  }
+
+  fun enqueueSpeech(request: String, text: String, language: String, offline: Boolean) {
+    runOnUiThread { ensureSpeechOutput().enqueue(request, text.take(32_000), language, offline) }
+  }
+
+  fun stopSpeech() {
+    runOnUiThread { speechOutput?.stop() }
+  }
 
   fun downloadDictation(request: String, language: String) = dictation.download(request, language)
 
@@ -103,6 +119,100 @@ class MainActivity : TauriActivity() {
   }
 
   private val importExecutor = Executors.newSingleThreadExecutor()
+
+  private class PdfPreviewSession(
+    val file: File,
+    val pfd: ParcelFileDescriptor,
+    val renderer: PdfRenderer,
+  )
+  private val pdfSessions = ConcurrentHashMap<String, PdfPreviewSession>()
+  private val pdfLock = Any()
+
+  fun openPdfPreview(base64Data: String): String {
+    synchronized(pdfLock) {
+      return try {
+        val trimmed = base64Data.trim()
+        val commaIdx = if (trimmed.startsWith("data:", ignoreCase = true)) trimmed.indexOf(',') else -1
+        val payload = if (commaIdx >= 0) trimmed.substring(commaIdx + 1) else trimmed
+        if (payload.isEmpty() || payload.length > 35 * 1024 * 1024) return ""
+        val bytes = Base64.decode(payload, Base64.DEFAULT)
+        if (bytes.isEmpty() || bytes.size > 25 * 1024 * 1024) return ""
+
+        // Keep at most 2 active PDF sessions in memory
+        while (pdfSessions.size >= 2) {
+          val oldestKey = pdfSessions.keys.firstOrNull() ?: break
+          closePdfPreviewLocked(oldestKey)
+        }
+
+        val tempFile = File.createTempFile("aez-pdf-", ".pdf", cacheDir)
+        tempFile.writeBytes(bytes)
+        val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+          PdfRenderer(pfd)
+        } catch (e: Exception) {
+          runCatching { pfd.close() }
+          runCatching { tempFile.delete() }
+          throw e
+        }
+        val id = UUID.randomUUID().toString()
+        pdfSessions[id] = PdfPreviewSession(tempFile, pfd, renderer)
+        JSONObject()
+          .put("id", id)
+          .put("pageCount", renderer.pageCount)
+          .toString()
+      } catch (_: Exception) {
+        ""
+      }
+    }
+  }
+
+  fun renderPdfPage(sessionId: String, pageIndex: Int, targetWidthPx: Int): String {
+    synchronized(pdfLock) {
+      val session = pdfSessions[sessionId] ?: return ""
+      if (pageIndex < 0 || pageIndex >= session.renderer.pageCount) return ""
+      return try {
+        session.renderer.openPage(pageIndex).use { page ->
+          val srcW = page.width.coerceAtLeast(1)
+          val srcH = page.height.coerceAtLeast(1)
+          val dstW = targetWidthPx.coerceIn(320, 1440)
+          val dstH = ((srcH.toFloat() / srcW.toFloat()) * dstW).toInt().coerceIn(240, 2400)
+          val bitmap = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+          try {
+            Canvas(bitmap).drawColor(Color.WHITE)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            val baos = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+            "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+          } finally {
+            bitmap.recycle()
+          }
+        }
+      } catch (_: Exception) {
+        ""
+      }
+    }
+  }
+
+  private fun closePdfPreviewLocked(sessionId: String) {
+    val session = pdfSessions.remove(sessionId) ?: return
+    runCatching { session.renderer.close() }
+    runCatching { session.pfd.close() }
+    runCatching { session.file.delete() }
+  }
+
+  fun closePdfPreview(sessionId: String) {
+    synchronized(pdfLock) {
+      closePdfPreviewLocked(sessionId)
+    }
+  }
+
+  private fun closeAllPdfPreviews() {
+    synchronized(pdfLock) {
+      for (key in pdfSessions.keys.toList()) {
+        closePdfPreviewLocked(key)
+      }
+    }
+  }
 
   private var mediaPickerRequest: String? = null
   private val mediaPickerLauncher = registerForActivityResult(
@@ -311,6 +421,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    closeAllPdfPreviews()
     dictation.close()
     speechOutput?.close()
     importExecutor.shutdown()
@@ -473,6 +584,11 @@ class AndroidAgentBridge(private val activity: MainActivity) {
   @JavascriptInterface
   fun speakText(request: String, text: String, language: String, offline: Boolean) {
     activity.runOnUiThread { activity.speakText(request, text, language, offline) }
+  }
+
+  @JavascriptInterface
+  fun enqueueSpeech(request: String, text: String, language: String, offline: Boolean) {
+    activity.runOnUiThread { activity.enqueueSpeech(request, text, language, offline) }
   }
 
   @JavascriptInterface
@@ -718,6 +834,88 @@ class AndroidAgentBridge(private val activity: MainActivity) {
       val chooser = Intent.createChooser(sendIntent, file.name)
       activity.runOnUiThread {
         activity.startActivity(chooser)
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @JavascriptInterface
+  fun openPdfPreview(base64Data: String): String = activity.openPdfPreview(base64Data)
+
+  @JavascriptInterface
+  fun renderPdfPage(sessionId: String, pageIndex: Int, targetWidthPx: Int): String =
+    activity.renderPdfPage(sessionId, pageIndex, targetWidthPx)
+
+  @JavascriptInterface
+  fun closePdfPreview(sessionId: String) = activity.closePdfPreview(sessionId)
+
+  @JavascriptInterface
+  fun openBase64File(base64Data: String, filename: String, mimeType: String): Boolean {
+    return try {
+      val maxBytes = 25 * 1024 * 1024
+      val trimmed = base64Data.trim()
+      val commaIdx = if (trimmed.startsWith("data:", ignoreCase = true)) trimmed.indexOf(',') else -1
+      val payload = if (commaIdx >= 0) trimmed.substring(commaIdx + 1) else trimmed
+      if (payload.isEmpty() || payload.length > 35 * 1024 * 1024) return false
+
+      val bytes = Base64.decode(payload, Base64.DEFAULT)
+      if (bytes.isEmpty() || bytes.size > maxBytes) return false
+
+      val rawCleanName = filename
+        .replace(Regex("[^\\p{L}\\p{N}._ -]"), "_")
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', '.')
+        .ifBlank { "document.bin" }
+      val ext = rawCleanName.substringAfterLast('.', "").lowercase().take(12)
+      val baseStem = if (rawCleanName.contains('.')) rawCleanName.substringBeforeLast('.') else rawCleanName
+      val cleanName = if (ext.isNotEmpty() && rawCleanName.contains('.')) {
+        "${baseStem.take(64).ifBlank { "document" }}.$ext"
+      } else {
+        baseStem.take(64).ifBlank { "document.bin" }
+      }
+      val resolvedMime = mimeType.trim().ifBlank {
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+      }
+
+      // Clean stale temp preview files older than 30 minutes
+      val cutoff = System.currentTimeMillis() - 30L * 60L * 1000L
+      activity.cacheDir.listFiles()?.forEach { f ->
+        if (f.isFile && f.name.startsWith("aez-open-") && f.lastModified() < cutoff) {
+          runCatching { f.delete() }
+        }
+      }
+
+      val file = File(activity.cacheDir, "aez-open-${System.currentTimeMillis()}-$cleanName")
+      file.writeBytes(bytes)
+      val uri = FileProvider.getUriForFile(
+        activity,
+        "${activity.packageName}.fileprovider",
+        file
+      )
+      val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, resolvedMime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      activity.runOnUiThread {
+        try {
+          activity.startActivity(Intent.createChooser(viewIntent, cleanName).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          })
+        } catch (_: Exception) {
+          try {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+              type = resolvedMime
+              putExtra(Intent.EXTRA_STREAM, uri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(sendIntent, cleanName).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+          } catch (_: Exception) {
+          }
+        }
       }
       true
     } catch (_: Exception) {

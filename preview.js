@@ -1250,19 +1250,39 @@
     container.appendChild(shell);
   }
 
-  function renderPdfView(container, blobUrl, filename) {
+  function bytesToBase64(u8) {
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < u8.length; i += step) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + step));
+    }
+    return btoa(bin);
+  }
+
+  function renderPdfView(container, blobUrl, filename, options = {}) {
     container.innerHTML = "";
     const shell = document.createElement("div");
     shell.className = "preview-rich-shell preview-pdf-shell";
+    const safeName = filename || "Документ PDF";
+    const bridge = typeof window !== "undefined" ? window.AndroidAgentBridge : null;
+    const hasNativePdf = Boolean(
+      bridge &&
+      typeof bridge.openPdfPreview === "function" &&
+      typeof bridge.renderPdfPage === "function" &&
+      typeof bridge.closePdfPreview === "function"
+    );
 
-    const isMobileUa = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
-    if (!isMobileUa) {
-      const frame = document.createElement("iframe");
-      frame.className = "preview-pdf-frame";
-      frame.src = blobUrl;
-      frame.title = filename || "PDF";
-      shell.appendChild(frame);
-    } else {
+    let cleanupFn = null;
+    const handleOpenExternal = async () => {
+      if (typeof options.onOpenExternal === "function") {
+        await options.onOpenExternal();
+        return;
+      }
+      if (blobUrl) window.open(blobUrl, "_blank", "noopener,noreferrer");
+    };
+
+    const renderFallbackCard = (subtitle, allowTextFallback = true) => {
+      shell.innerHTML = "";
       const card = document.createElement("div");
       card.className = "preview-pdf-mobile-card";
       card.innerHTML =
@@ -1270,12 +1290,190 @@
         `<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` +
         `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>` +
         `<line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></div>` +
-        `<h3>${escapeHtml(filename || "Документ PDF")}</h3>` +
-        `<p>Мобильный браузер открывает PDF в системном просмотрщике — нажми кнопку ниже.</p>` +
-        `<a class="btn btn-primary" href="${escapeHtml(blobUrl)}" target="_blank" rel="noopener noreferrer">Открыть PDF</a>`;
+        `<h3>${escapeHtml(safeName)}</h3>` +
+        `<p>${escapeHtml(subtitle)}</p>`;
+
+      const actions = document.createElement("div");
+      actions.className = "preview-pdf-mobile-actions";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn btn-primary";
+      openBtn.textContent = "Открыть PDF";
+      openBtn.addEventListener("click", () => { void handleOpenExternal(); });
+      actions.appendChild(openBtn);
+      card.appendChild(actions);
       shell.appendChild(card);
+
+      const plainText = String(options.plainText || "").trim();
+      if (allowTextFallback && plainText) {
+        const textWrap = document.createElement("article");
+        textWrap.className = "preview-doc-paper preview-pdf-text-fallback";
+        textWrap.innerHTML =
+          `<div class="preview-pdf-text-label">Извлечённый текст</div>` +
+          `<pre class="preview-plain-pre">${escapeHtml(plainText)}</pre>`;
+        shell.appendChild(textWrap);
+      }
+    };
+
+    if (hasNativePdf) {
+      const loading = document.createElement("div");
+      loading.className = "preview-empty";
+      loading.textContent = "Открываю PDF…";
+      shell.appendChild(loading);
+      container.appendChild(shell);
+
+      let disposed = false;
+      let sessionId = "";
+      let observer = null;
+      cleanupFn = () => {
+        disposed = true;
+        if (observer) {
+          observer.disconnect();
+          observer = null;
+        }
+        if (sessionId) {
+          const sid = sessionId;
+          sessionId = "";
+          try { bridge.closePdfPreview(sid); } catch {}
+        }
+      };
+
+      (async () => {
+        try {
+          let bytes = options.pdfBytes instanceof Uint8Array ? options.pdfBytes : null;
+          if ((!bytes || !bytes.byteLength) && blobUrl) {
+            const resp = await fetch(blobUrl);
+            if (resp.ok) bytes = new Uint8Array(await resp.arrayBuffer());
+          }
+          if (disposed) return;
+          if (!bytes || !bytes.byteLength) {
+            renderFallbackCard("Открой файл в системном просмотрщике кнопкой ниже.");
+            return;
+          }
+          const b64 = bytesToBase64(bytes);
+          const rawSession = bridge.openPdfPreview(b64);
+          if (disposed) return;
+          const parsed = rawSession ? JSON.parse(rawSession) : null;
+          const pageCount = Number(parsed?.pageCount || 0);
+          if (!parsed?.id || pageCount <= 0) {
+            renderFallbackCard("Не удалось отрендерить страницы PDF. Открой файл в системном просмотрщике.");
+            return;
+          }
+          sessionId = String(parsed.id);
+
+          shell.innerHTML = "";
+          const toolbar = document.createElement("div");
+          toolbar.className = "preview-subbar preview-pdf-toolbar";
+          const counter = document.createElement("span");
+          counter.className = "preview-stats-pill";
+          counter.textContent = pageCount === 1 ? "1 страница" : `${pageCount} стр.`;
+          const openSysBtn = document.createElement("button");
+          openSysBtn.type = "button";
+          openSysBtn.className = "btn btn-tonal preview-pdf-open-btn";
+          openSysBtn.textContent = "Открыть в приложении";
+          openSysBtn.addEventListener("click", () => { void handleOpenExternal(); });
+          toolbar.append(counter, openSysBtn);
+
+          const pagesScroll = document.createElement("div");
+          pagesScroll.className = "preview-pdf-pages";
+          shell.append(toolbar, pagesScroll);
+
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const targetWidth = Math.round(Math.min(1280, Math.max(480, (container.clientWidth || 390) * dpr)));
+          const maxInlinePages = Math.min(pageCount, 80);
+
+          const renderOnePage = (pageIdx, slot) => {
+            if (disposed || !sessionId || slot.dataset.loaded === "1") return;
+            slot.dataset.loaded = "1";
+            requestAnimationFrame(() => {
+              if (disposed || !sessionId) return;
+              try {
+                const dataUrl = bridge.renderPdfPage(sessionId, pageIdx, targetWidth);
+                if (disposed) return;
+                if (dataUrl) {
+                  const img = document.createElement("img");
+                  img.className = "preview-pdf-page-img";
+                  img.src = dataUrl;
+                  img.alt = `Страница ${pageIdx + 1}`;
+                  slot.replaceChildren(img);
+                } else {
+                  slot.textContent = `Не удалось показать страницу ${pageIdx + 1}`;
+                }
+              } catch {
+                slot.textContent = `Не удалось показать страницу ${pageIdx + 1}`;
+              }
+            });
+          };
+
+          const slots = [];
+          for (let p = 0; p < maxInlinePages; p++) {
+            const pageWrap = document.createElement("div");
+            pageWrap.className = "preview-pdf-page-wrap";
+            const slot = document.createElement("div");
+            slot.className = "preview-pdf-page-slot";
+            slot.dataset.pageIndex = String(p);
+            slot.textContent = `Страница ${p + 1}…`;
+            const badge = document.createElement("span");
+            badge.className = "preview-pdf-page-num";
+            badge.textContent = `${p + 1} / ${pageCount}`;
+            pageWrap.append(slot, badge);
+            pagesScroll.appendChild(pageWrap);
+            slots.push(slot);
+          }
+
+          if (pageCount > maxInlinePages) {
+            const moreNote = document.createElement("div");
+            moreNote.className = "preview-pdf-more-note";
+            moreNote.textContent = `Показаны первые ${maxInlinePages} страниц из ${pageCount}. Полный файл можно открыть в системном приложении.`;
+            pagesScroll.appendChild(moreNote);
+          }
+
+          // Render first 2 pages right away, rest lazily on scroll
+          for (let p = 0; p < Math.min(2, slots.length); p++) {
+            renderOnePage(p, slots[p]);
+          }
+          if (slots.length > 2 && typeof IntersectionObserver !== "undefined") {
+            observer = new IntersectionObserver(
+              (entries) => {
+                for (const entry of entries) {
+                  if (!entry.isIntersecting) continue;
+                  const idx = Number(entry.target.dataset.pageIndex);
+                  if (Number.isFinite(idx)) renderOnePage(idx, entry.target);
+                  observer?.unobserve(entry.target);
+                }
+              },
+              { root: pagesScroll, rootMargin: "320px 0px" }
+            );
+            for (let p = 2; p < slots.length; p++) {
+              observer.observe(slots[p]);
+            }
+          } else {
+            for (let p = 2; p < slots.length; p++) {
+              renderOnePage(p, slots[p]);
+            }
+          }
+        } catch {
+          if (!disposed) {
+            renderFallbackCard("Открой файл в системном просмотрщике кнопкой ниже.");
+          }
+        }
+      })();
+
+      return cleanupFn;
+    }
+
+    const isMobileUa = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    if (!isMobileUa && blobUrl) {
+      const frame = document.createElement("iframe");
+      frame.className = "preview-pdf-frame";
+      frame.src = blobUrl;
+      frame.title = safeName;
+      shell.appendChild(frame);
+    } else {
+      renderFallbackCard("Открой PDF в системном просмотрщике кнопкой ниже.");
     }
     container.appendChild(shell);
+    return cleanupFn;
   }
 
   /* ---------- Чисто-JS извлечение текста из PDF (без CDN) ---------- */

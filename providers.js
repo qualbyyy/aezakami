@@ -433,7 +433,7 @@
     const webApi = normalizeBaseUrl(DEFAULT_CFG.webApiUrl || "");
     if (webApi && normalizeBaseUrl(baseUrl) === webApi) {
       const wrapped = new Error(
-        "Нет ответа от сервера модели. Возможно, оборвалось соединение, приложение ушло в фон или мешает VPN/прокси — попробуй ещё раз."
+        "Нет ответа от сервера модели. Возможно, оборвалось соединение, приложение ушло в фон или мешает VPN/прокси. Попробуй ещё раз."
       );
       wrapped.isNetworkInterruption = true;
       return wrapped;
@@ -441,7 +441,7 @@
 
     const hints = [];
     if (typeof window !== "undefined" && window.location?.protocol === "file:") {
-      hints.push("страница открыта через file:// — запусти через локальный http-сервер");
+      hints.push("страница открыта через file://, запусти через локальный http-сервер");
     } else if (
       typeof window !== "undefined" &&
       window.location?.protocol === "https:" &&
@@ -691,7 +691,7 @@
       needsUrl: false,
       keyPlaceholder: "",
       keyUrl: "",
-      hint: "Работает сразу без API-ключа. В приложении Agent даёт полноценную веб-выдачу, в браузере — справки и Wikipedia.",
+      hint: "Работает сразу без API-ключа. В приложении Agent даёт полноценную веб-выдачу, в браузере: справки и Wikipedia.",
     },
     {
       id: "tavily",
@@ -2368,7 +2368,7 @@
         const note =
           finishReason === "length"
             ? "\n\n_Модель израсходовала лимит токенов на размышления. Нажми «Повторить» или снизь уровень размышления._"
-            : "\n\n_Модель остановилась на этапе размышлений — попробуй повторить запрос._";
+            : "\n\n_Модель остановилась на этапе размышлений. Попробуй повторить запрос._";
         fullText += note;
       }
       onDelta(fullText);

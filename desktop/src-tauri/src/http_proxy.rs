@@ -38,6 +38,9 @@ const ALLOWED_WEB_PREFIXES: &[&str] = &[
     "/web/models",
     "/web/personas",
     "/web/projects",
+    "/web/live-voice",
+    "/web/avatar",
+    "/web/bot",
 ];
 const ALLOWED_YANDEX_HOST: &str = "functions.yandexcloud.net";
 const ALLOWED_HEADERS: &[&str] = &[
@@ -84,8 +87,61 @@ pub struct HttpProxyResponseMeta {
 struct HttpProxyChunkPayload {
     id: String,
     data: String,
+    #[serde(skip_serializing_if = "is_false")]
+    is_base64: bool,
     done: bool,
     error: Option<String>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_binary_content_type(content_type: Option<&str>) -> bool {
+    let ct = content_type
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    ct.starts_with("image/")
+        || ct.starts_with("audio/")
+        || ct.starts_with("video/")
+        || ct == "application/pdf"
+        || ct == "application/octet-stream"
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut chunks = bytes.chunks_exact(3);
+    for c in &mut chunks {
+        let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32);
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        out.push(TABLE[(n & 0x3f) as usize] as char);
+    }
+    let rem = chunks.remainder();
+    match rem.len() {
+        1 => {
+            let n = (rem[0] as u32) << 16;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push('=');
+            out.push('=');
+        }
+        2 => {
+            let n = ((rem[0] as u32) << 16) | ((rem[1] as u32) << 8);
+            out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+            out.push('=');
+        }
+        _ => {}
+    }
+    out
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -449,6 +505,8 @@ pub async fn http_proxy_stream(
         }
     }
 
+    let is_binary_response =
+        is_binary_content_type(resp_headers.get("content-type").map(String::as_str));
     let aborts_ref = Arc::clone(&state.aborts);
     let stream_id = req_id.clone();
     tokio::spawn(async move {
@@ -472,23 +530,43 @@ pub async fn http_proxy_stream(
                                 break;
                             }
                             pending.extend_from_slice(&chunk);
-                            // Emit only complete UTF-8 prefix so multi-byte Cyrillic/emoji never split
-                            let valid_len = match std::str::from_utf8(&pending) {
-                                Ok(_) => pending.len(),
-                                Err(e) => e.valid_up_to(),
-                            };
-                            if valid_len > 0 {
-                                let text = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
-                                pending.drain(..valid_len);
-                                let _ = app.emit(
-                                    "http-proxy-chunk",
-                                    HttpProxyChunkPayload {
-                                        id: stream_id.clone(),
-                                        data: text,
-                                        done: false,
-                                        error: None,
-                                    },
-                                );
+                            if is_binary_response {
+                                // Emit 3-byte aligned base64 slices so every chunk decodes independently
+                                let emit_len = (pending.len() / 3) * 3;
+                                if emit_len > 0 {
+                                    let b64 = encode_base64(&pending[..emit_len]);
+                                    pending.drain(..emit_len);
+                                    let _ = app.emit(
+                                        "http-proxy-chunk",
+                                        HttpProxyChunkPayload {
+                                            id: stream_id.clone(),
+                                            data: b64,
+                                            is_base64: true,
+                                            done: false,
+                                            error: None,
+                                        },
+                                    );
+                                }
+                            } else {
+                                // Emit only complete UTF-8 prefix so multi-byte Cyrillic/emoji never split
+                                let valid_len = match std::str::from_utf8(&pending) {
+                                    Ok(_) => pending.len(),
+                                    Err(e) => e.valid_up_to(),
+                                };
+                                if valid_len > 0 {
+                                    let text = String::from_utf8_lossy(&pending[..valid_len]).into_owned();
+                                    pending.drain(..valid_len);
+                                    let _ = app.emit(
+                                        "http-proxy-chunk",
+                                        HttpProxyChunkPayload {
+                                            id: stream_id.clone(),
+                                            data: text,
+                                            is_base64: false,
+                                            done: false,
+                                            error: None,
+                                        },
+                                    );
+                                }
                             }
                         }
                         Some(Err(e)) => {
@@ -502,7 +580,11 @@ pub async fn http_proxy_stream(
         }
 
         let tail = if !pending.is_empty() {
-            String::from_utf8_lossy(&pending).into_owned()
+            if is_binary_response {
+                encode_base64(&pending)
+            } else {
+                String::from_utf8_lossy(&pending).into_owned()
+            }
         } else {
             String::new()
         };
@@ -516,6 +598,7 @@ pub async fn http_proxy_stream(
             HttpProxyChunkPayload {
                 id: stream_id,
                 data: tail,
+                is_base64: is_binary_response,
                 done: true,
                 error: error_msg,
             },
@@ -532,7 +615,7 @@ pub async fn http_proxy_stream(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_target_url;
+    use super::{encode_base64, is_binary_content_type, validate_target_url};
 
     #[test]
     fn allows_builtin_web_endpoints_and_yandex_relay() {
@@ -540,7 +623,24 @@ mod tests {
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/status").is_ok());
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/chats/abc-123").is_ok());
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/projects").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/live-voice").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/avatar").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/bot?start=web").is_ok());
         assert!(validate_target_url("https://functions.yandexcloud.net/d4ejhdgq420dskr1gqff").is_ok());
+    }
+
+    #[test]
+    fn detects_binary_content_types_and_encodes_base64() {
+        assert!(is_binary_content_type(Some("image/jpeg")));
+        assert!(is_binary_content_type(Some("image/webp; charset=binary")));
+        assert!(is_binary_content_type(Some("application/pdf")));
+        assert!(!is_binary_content_type(Some("application/json; charset=utf-8")));
+        assert!(!is_binary_content_type(Some("text/event-stream")));
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(&[0xff, 0xd8, 0xff, 0xe0]), "/9j/4A==");
     }
 
     #[test]

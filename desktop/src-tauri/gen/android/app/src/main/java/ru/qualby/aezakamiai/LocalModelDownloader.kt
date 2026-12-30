@@ -418,7 +418,7 @@ class LocalModelDownloader(
       } else {
         val currentLen = if (partFile.isFile) partFile.length() else 0L
         val friendlyMsg = if (isTransientStreamError(e)) {
-          "Соединение прервалось в фоне. Нажми «Продолжить» — загрузка докачается с места обрыва."
+          "Соединение прервалось в фоне. Нажми \"Продолжить\", загрузка докачается с места обрыва."
         } else {
           e.message ?: "Ошибка сети при загрузке модели"
         }

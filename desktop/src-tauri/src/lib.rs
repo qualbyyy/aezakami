@@ -651,7 +651,7 @@ async fn pick_workspace_folder(state: tauri::State<'_, AppState>) -> Result<Opti
     #[cfg(target_os = "android")]
     {
         let _ = state;
-        return Err("Системный выбор папки ПК недоступен на Android — используй встроенный проводник.".to_string());
+        return Err("Системный выбор папки ПК недоступен на Android, используй встроенный проводник.".to_string());
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -933,7 +933,7 @@ fn edit_file_sync(
 
     let (after, replacements) = if let Some(tgt) = target.as_deref() {
         if !existed {
-            return Err("Файл не существует — передай content, чтобы создать его".to_string());
+            return Err("Файл не существует: передай content, чтобы создать его".to_string());
         }
         if tgt.is_empty() {
             return Err("Поле target пустое".to_string());
@@ -3121,6 +3121,102 @@ async fn open_html_preview(html: String, filename: Option<String>) -> Result<(),
 }
 
 #[tauri::command]
+async fn open_temp_file_base64(base64_data: String, filename: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (base64_data, filename);
+        return Err("На Android файлы открываются через системный мост.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        const ALLOWED_EXTS: &[&str] = &[
+            "pdf", "html", "htm", "svg", "docx", "pptx", "xlsx", "csv", "tsv", "txt", "md",
+            "png", "jpg", "jpeg", "webp", "mp4", "webm",
+        ];
+        if base64_data.len() > 35 * 1024 * 1024 {
+            return Err("Файл слишком большой (лимит 25 МБ).".to_string());
+        }
+        let stem: String = filename
+            .trim()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+            .collect();
+        let ext = Path::new(&stem)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !ALLOWED_EXTS.contains(&ext.as_str()) {
+            return Err("Этот тип файла нельзя открыть напрямую.".to_string());
+        }
+        let base_stem: String = Path::new(&stem)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document")
+            .chars()
+            .take(64)
+            .collect();
+        let safe_stem = if base_stem.is_empty() {
+            "document".to_string()
+        } else {
+            base_stem
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let clean_name = format!("aezakami-{ts}-{safe_stem}.{ext}");
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            let trimmed = base64_data.trim();
+            let payload = if trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+                trimmed.split_once(',').map(|(_, p)| p).unwrap_or(trimmed)
+            } else {
+                trimmed
+            };
+            let bytes = decode_base64(payload)?;
+            if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+                return Err("Некорректный размер файла.".to_string());
+            }
+            let path = std::env::temp_dir().join(clean_name);
+            fs::write(&path, &bytes).map_err(|e| format!("Не удалось сохранить файл: {e}"))?;
+            let path_str = path.to_string_lossy().to_string();
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                Command::new("rundll32")
+                    .arg("url.dll,FileProtocolHandler")
+                    .arg(&path_str)
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                Command::new("open")
+                    .arg(&path_str)
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let mut cmd = Command::new("xdg-open");
+                sanitize_child_env(&mut cmd);
+                cmd.arg(&path_str)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("Не удалось открыть файл: {e}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Ошибка потока: {e}"))?
+    }
+}
+
+#[tauri::command]
 async fn open_external_url(url: String) -> Result<(), String> {
     #[cfg(target_os = "android")]
     {
@@ -3825,7 +3921,7 @@ fn validate_fetch_url(raw: &str) -> Result<reqwest::Url, String> {
         for addr in addrs {
             if is_disallowed_fetch_ip(addr.ip()) {
                 return Err(
-                    "Адрес указывает на локальную или приватную сеть — запрос заблокирован"
+                    "Адрес указывает на локальную или приватную сеть, запрос заблокирован"
                         .to_string(),
                 );
             }
@@ -4046,6 +4142,7 @@ pub fn run() {
             run_script,
             open_in_os,
             open_html_preview,
+            open_temp_file_base64,
             open_external_url,
             mcp::mcp_get_snapshot,
             mcp::mcp_connect_all,

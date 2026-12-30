@@ -297,3 +297,148 @@ test('custom accents keep links readable on light and OLED surfaces', () => {
     if (theme === 'oled') assert.equal(colors.get('--md-surface'), '#000000');
   }
 });
+
+test('markdown.js renders LaTeX formulas alongside currency dollars without breaking prices or XSS', () => {
+  const markdownSrc = readFileSync(new URL('../markdown.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({ window: {}, document: {} });
+  vm.runInContext(markdownSrc, ctx);
+  const render = ctx.window.QChatMarkdown.renderMarkdown;
+
+  const prices = render('- Вход за 1М: $0.2688 $\\rightarrow$ $0.60\n- Выход за 1М: $1.2096 $\\rightarrow$ $1.80');
+  assert.match(prices, /\$0\.2688 <span class="math-inline">→<\/span> \$0\.60/);
+  assert.match(prices, /\$1\.2096 <span class="math-inline">→<\/span> \$1\.80/);
+  assert.doesNotMatch(prices, /\\rightarrow/);
+
+  const currencyOnly = render('Цена выросла с $10 до $20 (диапазон $5-$10).');
+  assert.match(currencyOnly, /\$10 до \$20/);
+  assert.match(currencyOnly, /\$5-\$10/);
+  assert.doesNotMatch(currencyOnly, /class="math-inline"/);
+
+  const richMath = render('Формула $\\alpha + \\beta \\le \\gamma$, $E = mc^2$, $x_1 \\in \\mathbb{R}$, \\(a \\neq b\\).\n\n$$\nx = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n$$');
+  assert.match(richMath, /α \+ β ≤ γ/);
+  assert.match(richMath, /E = mc<sup>2<\/sup>/);
+  assert.match(richMath, /x<sub>1<\/sub> ∈ <span class="math-bb">ℝ<\/span>/);
+  assert.match(richMath, /a ≠ b/);
+  assert.match(richMath, /class="math-display"/);
+  assert.match(richMath, /class="math-frac"/);
+  assert.match(richMath, /class="math-sqrt"/);
+
+  const codeUntouched = render('Код `const x = "$0.5 $\\rightarrow$ $1";` и XSS $\\text{<img src=x onerror=alert(1)>}$');
+  assert.match(codeUntouched, /<code>const x = &quot;\$0\.5 \$\\rightarrow\$ \$1&quot;;<\/code>/);
+  assert.doesNotMatch(codeUntouched, /<img/);
+  assert.match(codeUntouched, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});
+
+test('preview.js renders Android native PDF pages via PdfRenderer bridge and closes session on cleanup', async () => {
+  const previewSrc = readFileSync(new URL('../preview.js', import.meta.url), 'utf8');
+  const closed = [];
+  const renderedPages = [];
+  function makeEl(tag) {
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      textContent: '',
+      innerHTML: '',
+      src: '',
+      alt: '',
+      type: '',
+      dataset: {},
+      children: [],
+      clientWidth: 390,
+      listeners: {},
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      addEventListener(ev, fn) { this.listeners[ev] = fn; },
+    };
+    return el;
+  }
+  const win = {
+    devicePixelRatio: 2,
+    AndroidAgentBridge: {
+      openPdfPreview(b64) {
+        assert.ok(b64.length > 0);
+        return JSON.stringify({ id: 'pdf-sess-1', pageCount: 2 });
+      },
+      renderPdfPage(id, idx, width) {
+        renderedPages.push({ id, idx, width });
+        return `data:image/jpeg;base64,PAGE_${idx}`;
+      },
+      closePdfPreview(id) {
+        closed.push(id);
+      },
+    },
+  };
+  const ctx = vm.createContext({
+    window: win,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 15; SM-S931B)' },
+    document: { createElement: makeEl },
+    requestAnimationFrame: (fn) => fn(),
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    Uint8Array,
+    JSON,
+  });
+  vm.runInContext(previewSrc, ctx);
+  const container = makeEl('div');
+  const cleanup = ctx.window.QChatPreview.renderPdfView(container, '', 'test.pdf', {
+    pdfBytes: new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]),
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(renderedPages.length, 2);
+  assert.equal(renderedPages[0].id, 'pdf-sess-1');
+  assert.equal(renderedPages[0].idx, 0);
+  assert.equal(renderedPages[1].idx, 1);
+  assert.equal(typeof cleanup, 'function');
+  cleanup();
+  assert.deepEqual(closed, ['pdf-sess-1']);
+
+  // Fallback mobile browser card must not contain em-dash
+  const mobileCtx = vm.createContext({
+    window: {},
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' },
+    document: { createElement: makeEl },
+    Uint8Array,
+  });
+  vm.runInContext(previewSrc, mobileCtx);
+  const fbContainer = makeEl('div');
+  mobileCtx.window.QChatPreview.renderPdfView(fbContainer, 'blob:fake', 'doc.pdf', { plainText: 'Hello PDF' });
+  const serialized = JSON.stringify(fbContainer);
+  assert.doesNotMatch(serialized, /—/);
+  assert.match(serialized, /Hello PDF/);
+});
+
+test('Android TinyASR dictation defaults to enabled when no preference is stored', () => {
+  const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.match(appSrc, /function localDictationPrefs\(\)[\s\S]{0,360}return \{ enabled: true, language: "ru" \}/);
+});
+
+test('Settings modal footer with Save/Check and credits stays pinned outside scrollable modal-body', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const modalStart = html.indexOf('id="settingsModal"');
+  const exportStart = html.indexOf('id="exportModal"');
+  assert.ok(modalStart >= 0 && exportStart > modalStart);
+  const settingsBlock = html.slice(modalStart, exportStart);
+  const footerIdx = settingsBlock.indexOf('id="settingsModalFooter"');
+  const actionsIdx = settingsBlock.indexOf('id="settingsModalActions"');
+  const creditsIdx = settingsBlock.indexOf('class="settings-credits"');
+  assert.ok(footerIdx > 0 && actionsIdx > footerIdx && creditsIdx > actionsIdx);
+  assert.match(css, /#settingsModal \.modal-body\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(css, /#settingsModal \.settings-modal-footer\s*\{[^}]*flex-shrink:\s*0/);
+});
+
+test('Live Mode uses unified M3 Expressive scallop overlay, streaming TTS, and symmetrical 5-bar icon', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const speechKt = readFileSync(
+    new URL('../desktop/src-tauri/gen/android/app/src/main/java/ru/qualby/aezakamiai/AndroidSpeechOutput.kt', import.meta.url),
+    'utf8'
+  );
+  assert.match(html, /id="liveVoiceOverlay"/);
+  assert.match(html, /id="liveVoiceEmblem"/);
+  assert.match(html, /<line x1="4" y1="10\.5" x2="4" y2="13\.5"\/>\s*<line x1="8" y1="7" x2="8" y2="17"\/>\s*<line x1="12" y1="4" x2="12" y2="20"\/>\s*<line x1="16" y1="7" x2="16" y2="17"\/>\s*<line x1="20" y1="10\.5" x2="20" y2="13\.5"\/>/);
+  assert.match(appSrc, /runtime\.reasoningEffort = "none"/);
+  assert.match(appSrc, /function feedLiveVoiceDelta\(/);
+  assert.match(appSrc, /bridge\.enqueueSpeech\(/);
+  assert.match(speechKt, /fun enqueue\(/);
+});

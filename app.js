@@ -243,6 +243,17 @@
     liveVoiceTime: $("liveVoiceTime"),
     liveVoiceAction: $("liveVoiceAction"),
     liveVoiceEnd: $("liveVoiceEnd"),
+    liveVoiceOverlay: $("liveVoiceOverlay"),
+    liveVoiceModelName: $("liveVoiceModelName"),
+    liveVoiceOverlayTimer: $("liveVoiceOverlayTimer"),
+    liveVoiceCaptionsBtn: $("liveVoiceCaptionsBtn"),
+    liveVoiceEmblem: $("liveVoiceEmblem"),
+    liveVoiceOverlayState: $("liveVoiceOverlayState"),
+    liveVoiceCaption: $("liveVoiceCaption"),
+    liveVoiceMuteBtn: $("liveVoiceMuteBtn"),
+    liveVoicePrimaryBtn: $("liveVoicePrimaryBtn"),
+    liveVoicePrimaryLabel: $("liveVoicePrimaryLabel"),
+    liveVoiceOverlayEnd: $("liveVoiceOverlayEnd"),
     localSearchToggle: $("localSearchToggle"),
     localSearchStatus: $("localSearchStatus"),
     statusBadge: $("statusBadge"),
@@ -797,6 +808,7 @@
   let modelsCache = safeParse(localStorage.getItem(STORAGE_KEYS.modelsCache), {});
   let activeArtifactCode = "";
   let activeArtifactMeta = { lang: "html", title: "Превью", filename: "page.html" };
+  let activeArtifactCleanup = null;
   let recognition = null;
   let voiceMode = null;
   let voiceMediaRecorder = null;
@@ -1596,7 +1608,7 @@
       els.personaStatusChip.hidden = !isCustom;
       els.personaStatusChip.setAttribute("aria-pressed", String(isCustom));
       els.personaStatusChip.title = isCustom
-        ? `Персона: ${persona.name} — нажми, чтобы сменить`
+        ? `Персона: ${persona.name}, нажми, чтобы сменить`
         : "Выбрать персону";
       els.personaStatusChip.setAttribute("aria-label", isCustom ? `Персона: ${persona.name}` : "Выбрать персону");
       els.personaStatusChipText.textContent = persona.name;
@@ -1827,9 +1839,35 @@
       `<line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>`,
   };
 
-  function openArtifactInNewTab() {
+  async function resolveActiveArtifactBlob() {
+    if (activeArtifactMeta.pdfBytes instanceof Uint8Array && activeArtifactMeta.pdfBytes.byteLength > 0) {
+      return new Blob([activeArtifactMeta.pdfBytes], { type: activeArtifactMeta.mime || "application/pdf" });
+    }
     if (activeArtifactMeta.blobUrl) {
-      window.open(activeArtifactMeta.blobUrl, "_blank", "noopener,noreferrer");
+      try {
+        const resp = await fetch(activeArtifactMeta.blobUrl);
+        if (resp.ok) return await resp.blob();
+      } catch {
+        // fall through
+      }
+    }
+    return null;
+  }
+
+  async function openArtifactInNewTab() {
+    if (activeArtifactMeta.blobUrl || activeArtifactMeta.pdfBytes) {
+      if (typeof window.__aezOpenBlob === "function") {
+        const blob = await resolveActiveArtifactBlob();
+        if (blob) {
+          const opened = await window.__aezOpenBlob(blob, activeArtifactMeta.filename || "document.pdf");
+          if (opened) return;
+        }
+      }
+      if (activeArtifactMeta.blobUrl) {
+        window.open(activeArtifactMeta.blobUrl, "_blank", "noopener,noreferrer");
+      } else {
+        showToast("Не удалось открыть файл", "error");
+      }
       return;
     }
     if (!activeArtifactCode) return;
@@ -1874,6 +1912,10 @@
   }
 
   function openArtifactPreview(code, lang, meta = {}) {
+    if (typeof activeArtifactCleanup === "function") {
+      try { activeArtifactCleanup(); } catch {}
+      activeArtifactCleanup = null;
+    }
     const lowerLang = String(lang || "html").toLowerCase();
     let previewKind = meta.previewKind || "html";
     if (!meta.previewKind) {
@@ -1902,6 +1944,8 @@
       title: meta.title || kindLabelMap[previewKind] || "Превью",
       filename: meta.filename || (previewKind === "svg" ? "graphic.svg" : previewKind === "html" ? "page.html" : `file.${lowerLang || "txt"}`),
       blobUrl: meta.blobUrl || "",
+      pdfBytes: meta.pdfBytes instanceof Uint8Array ? meta.pdfBytes : null,
+      mime: meta.mime || "",
     };
 
     els.artifactModalTitle.textContent = activeArtifactMeta.title;
@@ -1924,7 +1968,7 @@
       els.artifactCopyBtn.hidden = !activeArtifactCode;
     }
     if (els.artifactNewTabBtn) {
-      els.artifactNewTabBtn.hidden = !isWeb && !activeArtifactMeta.blobUrl;
+      els.artifactNewTabBtn.hidden = !isWeb && !activeArtifactMeta.blobUrl && !activeArtifactMeta.pdfBytes;
     }
 
     setArtifactViewport("desktop");
@@ -1950,7 +1994,16 @@
       els.artifactRichView.hidden = false;
 
       if (previewKind === "pdf") {
-        window.QChatPreview.renderPdfView(els.artifactRichView, activeArtifactMeta.blobUrl, activeArtifactMeta.filename);
+        activeArtifactCleanup = window.QChatPreview.renderPdfView(
+          els.artifactRichView,
+          activeArtifactMeta.blobUrl,
+          activeArtifactMeta.filename,
+          {
+            pdfBytes: activeArtifactMeta.pdfBytes,
+            plainText: activeArtifactCode,
+            onOpenExternal: () => openArtifactInNewTab(),
+          }
+        ) || null;
       } else if (previewKind === "video") {
         els.artifactRichView.replaceChildren();
         const video = document.createElement("video");
@@ -2000,10 +2053,16 @@
       previewKind: att.kind === "video" ? "video" : (att.previewKind || undefined),
       previewData: att.previewData || undefined,
       blobUrl: att.blobUrl || "",
+      pdfBytes: att.pdfBytes instanceof Uint8Array ? att.pdfBytes : undefined,
+      mime: att.mime || (att.kind === "pdf" ? "application/pdf" : ""),
     });
   }
 
   function closeArtifactPreview() {
+    if (typeof activeArtifactCleanup === "function") {
+      try { activeArtifactCleanup(); } catch {}
+      activeArtifactCleanup = null;
+    }
     closeModal(els.artifactModal);
     els.artifactFrame.srcdoc = "";
     if (els.artifactRichView) {
@@ -2083,9 +2142,211 @@
     btn.classList.toggle("active", activeSpeakMsgId === msg.id);
   }
 
+  function cleanTextForSpeech(raw) {
+    return stripThinkBlocks(String(raw || ""))
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\$\$?([^$\n]+)\$\$?/g, "$1")
+      .replace(/[#*_`>~]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function extractVisibleLiveText(raw) {
+    const str = String(raw || "");
+    const lower = str.toLowerCase();
+    let out = "";
+    let i = 0;
+    while (i < str.length) {
+      const open = lower.indexOf("<think>", i);
+      if (open === -1) {
+        out += str.slice(i);
+        break;
+      }
+      out += str.slice(i, open);
+      const close = lower.indexOf("</think>", open + 7);
+      if (close === -1) break;
+      i = close + 8;
+    }
+    return out.replace(/<(?:\/?t(?:h(?:i(?:n(?:k)?)?)?)?)?$/i, "").trimStart();
+  }
+
+  function createLiveSpeechStream(offline) {
+    stopSpeaking();
+    const id = uid();
+    const bridge = window.AndroidAgentBridge;
+    const synth = window.speechSynthesis;
+    let closed = false;
+    let errored = false;
+    let finishRequested = false;
+    let enqueuedCount = 0;
+    let completedCount = 0;
+    let settled = false;
+    let resolveDone = () => {};
+    const donePromise = new Promise((resolve) => {
+      resolveDone = (ok) => {
+        if (settled) return;
+        settled = true;
+        closed = true;
+        if (speechJob === job) speechJob = null;
+        resolve(ok);
+      };
+    });
+    const job = { id, resolve: resolveDone };
+    speechJob = job;
+
+    const fail = (event) => {
+      if (closed || errored) return;
+      errored = true;
+      showToast(
+        event === "missing_voice"
+          ? "Установи голос для этого языка в настройках синтеза речи"
+          : "Не удалось озвучить ответ",
+        "error"
+      );
+      resolveDone(false);
+    };
+
+    if (typeof bridge?.enqueueSpeech === "function" || typeof bridge?.speakText === "function") {
+      window.__aezAndroidSpeechEvent = (request, event) => {
+        if (request !== id || closed) return;
+        if (event === "done") {
+          completedCount += 1;
+          if (finishRequested && completedCount >= enqueuedCount) resolveDone(true);
+        } else if (event !== "chunk_done") {
+          fail(event);
+        }
+      };
+    }
+
+    return {
+      pushSentence(rawSentence) {
+        if (closed || errored) return false;
+        const clean = cleanTextForSpeech(rawSentence);
+        if (!clean) return false;
+        const language = /[а-яё]/i.test(clean) ? "ru-RU" : "en-US";
+        if (typeof bridge?.enqueueSpeech === "function") {
+          enqueuedCount += 1;
+          bridge.enqueueSpeech(id, clean, language, offline);
+          return true;
+        }
+        if (typeof bridge?.speakText === "function") {
+          enqueuedCount += 1;
+          bridge.speakText(id, clean, language, offline);
+          return true;
+        }
+        if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+          fail("error");
+          return false;
+        }
+        const utterance = new SpeechSynthesisUtterance(clean);
+        utterance.lang = language;
+        const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
+        utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
+        if (offline && !utterance.voice) {
+          fail("missing_voice");
+          return false;
+        }
+        enqueuedCount += 1;
+        utterance.onend = () => {
+          if (closed) return;
+          completedCount += 1;
+          if (finishRequested && completedCount >= enqueuedCount) resolveDone(true);
+        };
+        utterance.onerror = () => {
+          if (!closed) fail("error");
+        };
+        synth.speak(utterance);
+        return true;
+      },
+      finish() {
+        finishRequested = true;
+        if (closed || errored || enqueuedCount === 0) {
+          resolveDone(false);
+          return donePromise;
+        }
+        if (completedCount >= enqueuedCount) {
+          resolveDone(true);
+        }
+        return donePromise;
+      },
+      stop() {
+        if (closed) return;
+        closed = true;
+        stopSpeaking();
+        resolveDone(false);
+      },
+      hasEnqueued() {
+        return enqueuedCount > 0;
+      },
+    };
+  }
+
+  function feedLiveVoiceDelta(session, accumulated) {
+    if (!session || liveVoice !== session || !session.speechStream) return;
+    if (session.phase !== "waiting" && session.phase !== "speaking") return;
+    const visible = extractVisibleLiveText(accumulated);
+    if (!visible) {
+      if (session.replyCaption) {
+        session.replyCaption = "";
+        if (els.liveVoiceCaption && session.showCaptions !== false) {
+          els.liveVoiceCaption.textContent = "";
+        }
+      }
+      return;
+    }
+    session.replyCaption = cleanTextForSpeech(visible);
+    if (els.liveVoiceCaption && session.showCaptions !== false) {
+      els.liveVoiceCaption.textContent = session.replyCaption;
+      els.liveVoiceCaption.scrollTop = els.liveVoiceCaption.scrollHeight;
+    }
+
+    const unspoken = visible.slice(session.spokenOffset || 0);
+    if (unspoken.length < 18) return;
+
+    let cursor = 0;
+    while (cursor < unspoken.length) {
+      const slice = unspoken.slice(cursor);
+      let splitAt = -1;
+      const sentenceMatch = slice.match(/[.!?…](?:["'»)]?)(?:\s+|\n)/);
+      if (sentenceMatch && typeof sentenceMatch.index === "number") {
+        splitAt = sentenceMatch.index + sentenceMatch[0].length;
+      } else {
+        const nlIdx = slice.indexOf("\n");
+        if (nlIdx >= 24) {
+          splitAt = nlIdx + 1;
+        } else if (slice.length >= 115) {
+          const clauseMatch = slice.slice(45).match(/[,;:]\s+/);
+          if (clauseMatch && typeof clauseMatch.index === "number") {
+            splitAt = 45 + clauseMatch.index + clauseMatch[0].length;
+          }
+        }
+      }
+      if (splitAt <= 0) break;
+      const chunk = slice.slice(0, splitAt).trim();
+      cursor += splitAt;
+      if (chunk && session.speechStream.pushSentence(chunk)) {
+        if (session.phase !== "speaking") {
+          session.phase = "speaking";
+          updateLiveVoiceStrip();
+        }
+      }
+    }
+    if (cursor > 0) {
+      session.spokenOffset = (session.spokenOffset || 0) + cursor;
+    }
+  }
+
   function updateVoiceTranscript(text) {
     const box = els.voiceTranscript;
     const next = String(text || "");
+    if (liveVoice && els.liveVoiceCaption && liveVoice.phase === "listening") {
+      if (liveVoice.showCaptions !== false) {
+        els.liveVoiceCaption.textContent = next;
+        els.liveVoiceCaption.scrollTop = els.liveVoiceCaption.scrollHeight;
+      }
+    }
     const previous = box.textContent;
     if (next === previous) return;
     let shared = 0;
@@ -2098,7 +2359,7 @@
     incoming.className = "voice-transcript-new";
     incoming.textContent = next.slice(shared);
     box.replaceChildren(document.createTextNode(next.slice(0, shared)), incoming);
-    box.hidden = !next;
+    box.hidden = !next || Boolean(liveVoice);
     box.scrollTop = box.scrollHeight;
   }
 
@@ -2110,23 +2371,65 @@
 
   function updateLiveVoiceStrip() {
     const session = liveVoice;
-    els.liveVoiceStrip.hidden = !session;
+    if (els.liveVoiceStrip) els.liveVoiceStrip.hidden = true;
+    if (els.liveVoiceOverlay) els.liveVoiceOverlay.hidden = !session;
     els.liveModeBtn.classList.toggle("is-active", Boolean(session));
     els.liveModeBtn.setAttribute("aria-pressed", String(Boolean(session)));
     els.composerBox.classList.toggle("is-live-voice", Boolean(session));
-    if (!session) return;
-    els.liveVoiceStrip.dataset.phase = session.phase;
+    if (!session) {
+      els.liveVoiceEmblem?.style.setProperty("--voice-level", "0");
+      return;
+    }
+    const phase = session.phase;
+    if (els.liveVoiceOverlay) els.liveVoiceOverlay.dataset.phase = phase;
     const status = {
-      starting: "Подключаюсь…", listening: "Слушаю", waiting: "Готовлю ответ…", speaking: "Отвечаю",
-    }[session.phase];
-    if (els.liveVoiceState.textContent !== status) els.liveVoiceState.textContent = status;
-    els.liveVoiceAction.disabled = !["listening", "speaking", "waiting"].includes(session.phase);
-    els.liveVoiceAction.setAttribute("aria-label", session.phase === "listening" ? "Закончить фразу" : "Прервать ответ");
-    const seconds = Math.max(0, Math.ceil((session.expires - Date.now()) / 1000));
-    const time = session.access === "plus"
-      ? `${formatVoiceDuration((session.remaining + seconds) * 1000)} осталось`
-      : session.access === "local" ? "Локально" : "Свой ключ";
-    if (els.liveVoiceTime.textContent !== time) els.liveVoiceTime.textContent = time;
+      starting: "Подключаюсь…",
+      listening: "Слушаю",
+      waiting: "Думаю…",
+      speaking: "Отвечаю",
+      paused: "На паузе",
+    }[phase] || "Слушаю";
+    if (els.liveVoiceOverlayState && els.liveVoiceOverlayState.textContent !== status) {
+      els.liveVoiceOverlayState.textContent = status;
+    }
+    if (els.liveVoiceModelName) {
+      const modelLabel = els.modelPillText?.textContent?.trim() || "Live Mode";
+      if (els.liveVoiceModelName.textContent !== modelLabel) {
+        els.liveVoiceModelName.textContent = modelLabel;
+      }
+    }
+    if (els.liveVoiceOverlayTimer) {
+      if (session.access === "plus") {
+        const seconds = Math.max(0, Math.ceil((session.expires - Date.now()) / 1000));
+        const time = formatVoiceDuration((session.remaining + seconds) * 1000);
+        els.liveVoiceOverlayTimer.hidden = false;
+        if (els.liveVoiceOverlayTimer.textContent !== time) els.liveVoiceOverlayTimer.textContent = time;
+      } else {
+        els.liveVoiceOverlayTimer.hidden = true;
+      }
+    }
+    if (els.liveVoiceCaptionsBtn) {
+      const captionsOn = session.showCaptions !== false;
+      els.liveVoiceCaptionsBtn.setAttribute("aria-pressed", String(captionsOn));
+      if (els.liveVoiceCaption) els.liveVoiceCaption.hidden = !captionsOn;
+    }
+    if (els.liveVoiceMuteBtn) {
+      const isPaused = phase === "paused";
+      els.liveVoiceMuteBtn.setAttribute("aria-pressed", String(isPaused));
+      els.liveVoiceMuteBtn.setAttribute("aria-label", isPaused ? "Включить микрофон" : "Пауза микрофона");
+    }
+    if (els.liveVoicePrimaryBtn && els.liveVoicePrimaryLabel) {
+      const isListening = phase === "listening";
+      const isPaused = phase === "paused";
+      els.liveVoicePrimaryBtn.disabled = phase === "starting";
+      const primaryText = isListening ? "Ответить" : isPaused ? "Говорить" : "Перебить";
+      if (els.liveVoicePrimaryLabel.textContent !== primaryText) {
+        els.liveVoicePrimaryLabel.textContent = primaryText;
+      }
+    }
+    if (phase !== "listening") {
+      els.liveVoiceEmblem?.style.setProperty("--voice-level", "0");
+    }
   }
 
   function stopLiveVoice() {
@@ -2134,9 +2437,19 @@
     if (!session) return;
     liveVoice = null;
     clearInterval(session.timer);
+    if (session.listenRetryTimer) {
+      clearTimeout(session.listenRetryTimer);
+      session.listenRetryTimer = null;
+    }
+    if (session.speechStream) {
+      session.speechStream.stop();
+      session.speechStream = null;
+    }
     if (session.phase === "listening") cancelDictation();
-    if (session.phase === "waiting" && session.chatId) stopChatRun(session.chatId);
-    if (session.phase === "speaking") stopSpeaking();
+    if ((session.phase === "waiting" || session.phase === "speaking") && session.chatId) {
+      stopChatRun(session.chatId);
+    }
+    stopSpeaking();
     if (session.access === "plus" && session.expires > Date.now()) {
       void QChatProviders.updateLiveVoiceLease(session.settings, session.id, true).catch(() => {});
     }
@@ -2171,10 +2484,18 @@
     return session.renewal;
   }
 
-  function listenLiveVoice(session) {
+  function listenLiveVoice(session, { isRetry = false } = {}) {
     if (liveVoice !== session) return;
+    if (session.listenRetryTimer) {
+      clearTimeout(session.listenRetryTimer);
+      session.listenRetryTimer = null;
+    }
+    if (!isRetry) session.listenRetries = 0;
     session.phase = "listening";
     session.transcript = "";
+    session.replyCaption = "";
+    session.spokenOffset = 0;
+    if (els.liveVoiceCaption) els.liveVoiceCaption.textContent = "";
     updateLiveVoiceStrip();
     const prefs = localDictation ? localDictationPrefs() : null;
     if (prefs) {
@@ -2200,19 +2521,42 @@
     if (localDictation) {
       const language = localDictationPrefs().language;
       if (!getLocalDictationLanguages().some((entry) => entry.code === language && entry.installed)) {
-        showToast("Скачай языковой пакет в Настройки → Приложение → Офлайн-диктовка", "error");
+        const confirmed = await askConfirm({
+          title: "Скачать языковой пакет TinyASR?",
+          text: "Для Live Mode и офлайн-диктовки нужен пакет (~35 МБ). Скачать сейчас?",
+          okLabel: "Скачать",
+        });
+        if (confirmed && !localVoiceDownload) {
+          localVoiceDownload = uid();
+          localDictation.downloadDictation(localVoiceDownload, language);
+          showToast("Загружаю языковой пакет TinyASR…");
+        }
         return;
       }
     }
     stopSpeaking();
-    const session = { id: uid(), chatId: activeChatId, access, settings: getRuntimeSettings(), phase: "starting", expires: 0, remaining: 0 };
+    const session = {
+      id: uid(),
+      chatId: activeChatId,
+      access,
+      settings: getRuntimeSettings(),
+      phase: "starting",
+      expires: 0,
+      remaining: 0,
+      showCaptions: true,
+      transcript: "",
+      replyCaption: "",
+      spokenOffset: 0,
+      speechStream: null,
+    };
     liveVoice = session;
+    if (els.liveVoiceCaption) els.liveVoiceCaption.textContent = "";
     updateLiveVoiceStrip();
     if (access === "plus") {
       if (!(await renewLiveVoice(session))) return;
       session.timer = setInterval(() => {
         if (liveVoice !== session) return;
-        if (Date.now() >= session.expires) void renewLiveVoice(session);
+        if (Date.now() >= session.expires - 5000) void renewLiveVoice(session);
         updateLiveVoiceStrip();
       }, 350);
     }
@@ -2224,13 +2568,18 @@
     if (session?.phase !== "listening") return;
     const text = session.transcript.trim();
     if (!text) {
-      stopLiveVoice();
+      session.phase = "paused";
+      updateLiveVoiceStrip();
       return;
     }
     session.phase = "waiting";
+    session.spokenOffset = 0;
+    session.replyCaption = "";
+    const stream = createLiveSpeechStream(session.access === "local");
+    session.speechStream = stream;
     updateLiveVoiceStrip();
-    if (session.access === "plus" && Date.now() >= session.expires && !(await renewLiveVoice(session))) return;
-    if (liveVoice !== session) return;
+    if (session.access === "plus" && Date.now() >= session.expires - 5000 && !(await renewLiveVoice(session))) return;
+    if (liveVoice !== session || session.speechStream !== stream) return;
     if (!getActiveChat()) {
       const chat = createNewChat({ activate: false });
       chats.unshift(chat);
@@ -2239,14 +2588,70 @@
     }
     session.chatId = activeChatId;
     const result = await sendMessage(text, false);
-    if (liveVoice !== session) return;
-    if (!result?.content || result.error) return stopLiveVoice();
-    session.phase = "speaking";
-    updateLiveVoiceStrip();
-    const spoken = await speakResponse(result.content, session.access === "local", result.id);
-    if (liveVoice !== session || session.phase !== "speaking") return;
+    if (liveVoice !== session || session.speechStream !== stream) return;
+    if (!result?.content || result.error) {
+      stream.stop();
+      session.speechStream = null;
+      if (liveVoice === session) {
+        session.phase = "paused";
+        updateLiveVoiceStrip();
+      }
+      return;
+    }
+    const visible = extractVisibleLiveText(result.content);
+    const tail = visible.slice(session.spokenOffset || 0).trim();
+    if (tail) {
+      session.spokenOffset = visible.length;
+      if (stream.pushSentence(tail) && session.phase !== "speaking") {
+        session.phase = "speaking";
+        updateLiveVoiceStrip();
+      }
+    }
+    if (els.liveVoiceCaption && session.showCaptions !== false) {
+      els.liveVoiceCaption.textContent = cleanTextForSpeech(visible);
+    }
+    if (!stream.hasEnqueued()) {
+      stream.stop();
+      session.speechStream = null;
+      if (liveVoice === session) listenLiveVoice(session);
+      return;
+    }
+    if (session.phase !== "speaking") {
+      session.phase = "speaking";
+      updateLiveVoiceStrip();
+    }
+    const spoken = await stream.finish();
+    if (liveVoice !== session || session.speechStream !== stream) return;
+    session.speechStream = null;
     if (spoken) listenLiveVoice(session);
-    else stopLiveVoice();
+    else {
+      session.phase = "paused";
+      updateLiveVoiceStrip();
+    }
+  }
+
+  function toggleLiveVoiceMute() {
+    const session = liveVoice;
+    if (!session) return;
+    if (session.listenRetryTimer) {
+      clearTimeout(session.listenRetryTimer);
+      session.listenRetryTimer = null;
+    }
+    if (session.phase === "paused") {
+      listenLiveVoice(session);
+      return;
+    }
+    if (session.speechStream) {
+      session.speechStream.stop();
+      session.speechStream = null;
+    }
+    if (session.phase === "listening") cancelDictation();
+    if ((session.phase === "waiting" || session.phase === "speaking") && session.chatId) {
+      stopChatRun(session.chatId);
+    }
+    stopSpeaking();
+    session.phase = "paused";
+    updateLiveVoiceStrip();
   }
 
   function interruptLiveVoice() {
@@ -2254,10 +2659,25 @@
     if (!session) return;
     if (session.phase === "listening") {
       toggleDictation();
-    } else if (session.phase === "speaking") {
-      session.phase = "starting";
-      stopSpeaking();
+    } else if (session.phase === "paused") {
       listenLiveVoice(session);
+    } else if (session.phase === "speaking" || session.phase === "waiting") {
+      if (session.speechStream) {
+        session.speechStream.stop();
+        session.speechStream = null;
+      }
+      if (session.chatId) stopChatRun(session.chatId);
+      stopSpeaking();
+      if (session.listenRetryTimer) {
+        clearTimeout(session.listenRetryTimer);
+        session.listenRetryTimer = null;
+      }
+      session.phase = "starting";
+      updateLiveVoiceStrip();
+      session.listenRetryTimer = setTimeout(() => {
+        session.listenRetryTimer = null;
+        if (liveVoice === session) listenLiveVoice(session);
+      }, 90);
     } else {
       stopLiveVoice();
     }
@@ -2573,7 +2993,7 @@
       const blob = new Blob(chunks, { type: recordedMime });
       if (!blob.size) {
         stopVoiceVisualizer();
-        showToast("Запись пустая — попробуй ещё раз", "error");
+        showToast("Запись пустая, попробуй ещё раз", "error");
         return;
       }
 
@@ -2639,12 +3059,21 @@
 
     voiceMode = "speech";
     isRecording = true;
-    startVoiceVisualizer(null);
+    if (!liveVoice) startVoiceVisualizer(null);
 
     rec.onresult = (event) => {
       if (recognition !== rec) return;
       hadResultThisTurn = true;
       voiceSpeechEnergy = 1;
+      if (liveVoice?.phase === "listening" && els.liveVoiceEmblem) {
+        els.liveVoiceEmblem.style.setProperty("--voice-level", "0.78");
+        clearTimeout(liveVoice._levelDecay);
+        liveVoice._levelDecay = setTimeout(() => {
+          if (liveVoice?.phase === "listening") {
+            els.liveVoiceEmblem?.style.setProperty("--voice-level", "0.18");
+          }
+        }, 280);
+      }
       let interimChunk = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
@@ -2750,7 +3179,14 @@
   let localVoiceDownload = null;
 
   function localDictationPrefs() {
-    return safeParse(localStorage.getItem(STORAGE_KEYS.androidDictation), null) || { enabled: false, language: "ru" };
+    const saved = safeParse(localStorage.getItem(STORAGE_KEYS.androidDictation), null);
+    if (saved && typeof saved === "object") {
+      return {
+        enabled: typeof saved.enabled === "boolean" ? saved.enabled : true,
+        language: typeof saved.language === "string" && saved.language.trim() ? saved.language.trim() : "ru",
+      };
+    }
+    return { enabled: true, language: "ru" };
   }
 
   function getLocalDictationLanguages() {
@@ -2816,7 +3252,14 @@
       if (event === "ready") {
         voiceStarting = false;
         isRecording = true;
-        startVoiceVisualizer();
+        if (!liveVoice) startVoiceVisualizer();
+        return;
+      }
+      if (event === "level") {
+        if (liveVoice?.phase === "listening" && els.liveVoiceEmblem) {
+          const level = Math.max(0, Math.min(1, Number(text) || 0));
+          els.liveVoiceEmblem.style.setProperty("--voice-level", level.toFixed(2));
+        }
         return;
       }
       if (["speech_start", "speech_end", "partial", "final"].includes(event)) {
@@ -2837,8 +3280,22 @@
       localVoiceRequest = null;
       finishVoiceSession({ cancelled: event !== "done" });
       if (liveVoice?.phase === "listening") {
-        if (event === "done") void submitLiveVoice();
-        else stopLiveVoice();
+        if (event === "done") {
+          void submitLiveVoice();
+          return;
+        }
+        if (event === "busy" && (liveVoice.listenRetries || 0) < 12) {
+          const retrySession = liveVoice;
+          retrySession.listenRetries = (retrySession.listenRetries || 0) + 1;
+          retrySession.phase = "starting";
+          updateLiveVoiceStrip();
+          retrySession.listenRetryTimer = setTimeout(() => {
+            retrySession.listenRetryTimer = null;
+            if (liveVoice === retrySession) listenLiveVoice(retrySession, { isRetry: true });
+          }, 150);
+          return;
+        }
+        stopLiveVoice();
       }
       if (event === "missing") {
         const button = download;
@@ -3200,7 +3657,7 @@
     if (sources.length === 0) {
       const empty = document.createElement("div");
       empty.className = "sidebar-projects-empty";
-      empty.textContent = "Источников пока нет — добавь заметку, ссылку или файл выше.";
+      empty.textContent = "Источников пока нет: добавь заметку, ссылку или файл выше.";
       els.projectSourcesList.appendChild(empty);
       return;
     }
@@ -4080,7 +4537,7 @@
       if (isCloudAccountLinked() && !isTelegramMiniApp()) {
         if (ti?.expiresAt) {
           const dt = new Date(ti.expiresAt).toLocaleDateString("ru-RU");
-          els.tariffTokenExpiryHint.textContent = `Код доступа действует до ${dt}. Если код утёк — нажми «Отозвать».`;
+          els.tariffTokenExpiryHint.textContent = `Код доступа действует до ${dt}. Если код утёк, нажми "Отозвать".`;
           els.tariffTokenExpiryHint.hidden = false;
         } else {
           els.tariffTokenExpiryHint.textContent = "Используется старый бессрочный код. Получи новый со сроком действия командой /web в боте.";
@@ -4452,7 +4909,7 @@
     }
     if (next.chatId && next.chatId !== activeChatId) {
       if (!chats.some((c) => c.id === next.chatId)) {
-        showToast("Исходный чат удалён — отложенное сообщение пропущено", "error");
+        showToast("Исходный чат удалён, отложенное сообщение пропущено", "error");
         drainMessageQueue(forChatId);
         return;
       }
@@ -4534,7 +4991,9 @@
 
   function renderAttachmentTray() {
     els.attachmentTray.innerHTML = "";
-    els.attachmentTray.hidden = pendingAttachments.length === 0;
+    const hasAttachments = pendingAttachments.length > 0;
+    els.attachmentTray.hidden = !hasAttachments;
+    els.composerBox?.classList.toggle("has-attachments", hasAttachments);
 
     for (const att of pendingAttachments) {
       const chip = document.createElement("div");
@@ -4560,7 +5019,7 @@
       const nameEl = document.createElement("span");
       nameEl.className = "attachment-name";
       nameEl.textContent = att.name;
-      nameEl.title = `${att.name} — нажми для предпросмотра`;
+      nameEl.title = `${att.name}, нажми для предпросмотра`;
       const sizeEl = document.createElement("span");
       sizeEl.className = "attachment-size";
       sizeEl.textContent = formatBytes(att.size);
@@ -4718,7 +5177,7 @@
             continue;
           }
           if (file.size > MAX_TEXT_FILE_BYTES) {
-            showToast(`${file.name} больше 120 КБ — обрежь или вставь фрагмент`, "error");
+            showToast(`${file.name} больше 120 КБ, обрежь или вставь фрагмент`, "error");
             continue;
           }
           try {
@@ -6596,9 +7055,14 @@
     if (!canUseSelectedModelForChat(chat)) return null;
     const runtime = getRuntimeSettings();
     runtime.localOnly = Boolean(chat.localOnly);
-    if (liveVoice?.phase === "waiting" && liveVoice.chatId === chat.id) {
+    const activeLiveSession = liveVoice?.phase === "waiting" && liveVoice.chatId === chat.id ? liveVoice : null;
+    if (activeLiveSession) {
       runtime.liveVoice = true;
-      if (liveVoice.access === "plus") runtime.liveVoiceLease = liveVoice.id;
+      runtime.reasoningEffort = "none";
+      const voicePrompt =
+        "Ты в голосовом режиме Live Mode. Отвечай живо, коротко и естественно, как в обычном устном разговоре (обычно 1-3 предложения, если не просят подробнее). Не используй markdown-разметку, списки, таблицы и длинные перечисления.";
+      runtime.systemPrompt = [runtime.systemPrompt, voicePrompt].filter(Boolean).join("\n\n");
+      if (activeLiveSession.access === "plus") runtime.liveVoiceLease = activeLiveSession.id;
     }
     const assistantMsg = {
       id: uid(),
@@ -6904,6 +7368,7 @@
               assistantMsg.content = accumulated;
               streamTargetText = accumulated;
               if (accumulated.length < streamShownLen) streamShownLen = accumulated.length;
+              if (activeLiveSession) feedLiveVoiceDelta(activeLiveSession, accumulated);
               if (chat.id !== activeChatId) return;
               scheduleStreamRender();
             },
@@ -8306,7 +8771,17 @@
       els.buyPlusStarsBtn.addEventListener("click", async () => {
         const tg = window?.Telegram?.WebApp;
         if (!isTelegramMiniApp() || typeof tg?.openInvoice !== "function") {
-          window.open("https://t.me/aezakamiaibot?start=pay_stars", "_blank", "noopener,noreferrer");
+          const payUrl = "https://t.me/aezakamiaibot?start=pay_stars";
+          if (window.AndroidAgentBridge && typeof window.AndroidAgentBridge.openExternalUrl === "function") {
+            window.AndroidAgentBridge.openExternalUrl(payUrl);
+          } else {
+            const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+            if (typeof tauriInvoke === "function") {
+              tauriInvoke("open_external_url", { url: payUrl }).catch(() => window.open(payUrl, "_blank", "noopener,noreferrer"));
+            } else {
+              window.open(payUrl, "_blank", "noopener,noreferrer");
+            }
+          }
           els.tariffLinkStatus.textContent = "Открыт бот @aezakamiaibot для оплаты Telegram Stars.";
           els.tariffLinkStatus.className = "health-status";
           return;
@@ -8493,15 +8968,25 @@
       copyText(activeArtifactCode, "Скопировано");
     });
     if (els.artifactDownloadBtn) {
-      els.artifactDownloadBtn.addEventListener("click", () => {
-        if (activeArtifactMeta.blobUrl) {
-          const a = document.createElement("a");
-          a.href = activeArtifactMeta.blobUrl;
-          a.download = activeArtifactMeta.filename || "document.pdf";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          showToast(`Скачан файл ${a.download}`);
+      els.artifactDownloadBtn.addEventListener("click", async () => {
+        if (activeArtifactMeta.blobUrl || activeArtifactMeta.pdfBytes) {
+          const blob = await resolveActiveArtifactBlob();
+          const dlName = activeArtifactMeta.filename || "document.pdf";
+          if (blob) {
+            triggerBlobDownload(blob, dlName);
+            return;
+          }
+          if (activeArtifactMeta.blobUrl) {
+            const a = document.createElement("a");
+            a.href = activeArtifactMeta.blobUrl;
+            a.download = dlName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            showToast(`Скачан файл ${dlName}`);
+          } else {
+            showToast("Не удалось скачать файл", "error");
+          }
           return;
         }
         if (!activeArtifactCode) return;
@@ -9306,6 +9791,20 @@
     bindSegmentedSwipes();
     els.liveVoiceAction.addEventListener("click", interruptLiveVoice);
     els.liveVoiceEnd.addEventListener("click", stopLiveVoice);
+    els.liveVoicePrimaryBtn?.addEventListener("click", interruptLiveVoice);
+    els.liveVoiceMuteBtn?.addEventListener("click", toggleLiveVoiceMute);
+    els.liveVoiceOverlayEnd?.addEventListener("click", stopLiveVoice);
+    els.liveVoiceEmblem?.addEventListener("click", () => {
+      if (!liveVoice) return;
+      if (liveVoice.phase === "speaking" || liveVoice.phase === "waiting" || liveVoice.phase === "paused") {
+        interruptLiveVoice();
+      }
+    });
+    els.liveVoiceCaptionsBtn?.addEventListener("click", () => {
+      if (!liveVoice) return;
+      liveVoice.showCaptions = liveVoice.showCaptions === false;
+      updateLiveVoiceStrip();
+    });
     els.localSearchToggle.addEventListener("click", () => {
       localSearchEnabled = !localSearchEnabled;
       els.localSearchToggle.setAttribute("aria-pressed", String(localSearchEnabled));
@@ -9395,6 +9894,10 @@
       if (els.reasoningPopover && !els.reasoningPopover.hidden) {
         els.reasoningPopover.hidden = true;
         els.reasoningBtn?.setAttribute("aria-expanded", "false");
+        return true;
+      }
+      if (els.liveVoiceOverlay && !els.liveVoiceOverlay.hidden) {
+        if (typeof stopLiveVoice === "function") stopLiveVoice();
         return true;
       }
       if (els.composerSecondaryTools?.classList.contains("is-open")) {

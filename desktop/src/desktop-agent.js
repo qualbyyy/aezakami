@@ -151,6 +151,34 @@
         return false;
       }
     };
+    window.__aezOpenBlob = async function (blob, filename) {
+      if (!blob) return false;
+      const safeName = String(filename || "document.bin");
+      if (androidBridge && typeof androidBridge.openBase64File === "function") {
+        try {
+          const b64 = await blobToBase64(blob);
+          return Boolean(
+            androidBridge.openBase64File(
+              b64,
+              safeName,
+              blob?.type || "application/octet-stream"
+            )
+          );
+        } catch {
+          return false;
+        }
+      }
+      if (typeof invoke === "function") {
+        try {
+          const b64 = await blobToBase64(blob);
+          await invoke("open_temp_file_base64", { base64Data: b64, filename: safeName });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    };
     window.__aezExtractPdfText = async function (arrayBuffer) {
       if (typeof invoke !== "function" || !arrayBuffer) return "";
       try {
@@ -370,11 +398,22 @@
       }
     };
 
+    function decodeBase64Chunk(b64) {
+      const bin = atob(String(b64 || ""));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i);
+      }
+      return out;
+    }
+
     unlisten = await listen("http-proxy-chunk", (event) => {
       const payload = event?.payload;
       if (!payload || payload.id !== id) return;
       if (payload.data) {
-        const bytes = encoder.encode(String(payload.data));
+        const bytes = payload.isBase64
+          ? decodeBase64Chunk(payload.data)
+          : encoder.encode(String(payload.data));
         if (streamController && !streamClosed) {
           try {
             streamController.enqueue(bytes);
@@ -2213,7 +2252,15 @@
           img.src = src;
           img.alt = step.target || "Превью";
           img.addEventListener("click", () => {
-            window.open(src, "_blank", "noopener");
+            const lbImg = document.getElementById("lightboxImg");
+            const lbModal = document.getElementById("lightboxModal");
+            if (lbImg && lbModal) {
+              lbImg.src = src;
+              lbModal.classList.add("open");
+              lbModal.setAttribute("aria-hidden", "false");
+            } else {
+              window.open(src, "_blank", "noopener");
+            }
           });
           imgRow.appendChild(img);
         }

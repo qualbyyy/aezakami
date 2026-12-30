@@ -15,9 +15,563 @@
       .replace(/'/g, "&#39;");
   }
 
+  /* ---------- Лёгкий безопасный рендер LaTeX/математики (без CDN) ---------- */
+  const LATEX_SYMBOLS = {
+    // Стрелки
+    rightarrow: "→",
+    to: "→",
+    leftarrow: "←",
+    gets: "←",
+    leftrightarrow: "↔",
+    Rightarrow: "⇒",
+    implies: "⇒",
+    Leftarrow: "⇐",
+    Leftrightarrow: "⇔",
+    iff: "⇔",
+    mapsto: "↦",
+    longmapsto: "↦",
+    longrightarrow: "⟶",
+    longleftarrow: "⟵",
+    longleftrightarrow: "⟷",
+    Longrightarrow: "⟹",
+    Longleftarrow: "⟸",
+    Longleftrightarrow: "⟺",
+    uparrow: "↑",
+    downarrow: "↓",
+    updownarrow: "↕",
+    Uparrow: "⇑",
+    Downarrow: "⇓",
+    nearrow: "↗",
+    searrow: "↘",
+    swarrow: "↙",
+    nwarrow: "↖",
+    hookrightarrow: "↪",
+    hookleftarrow: "↩",
+    rightleftharpoons: "⇌",
+    // Греческие строчные
+    alpha: "α",
+    beta: "β",
+    gamma: "γ",
+    delta: "δ",
+    epsilon: "ϵ",
+    varepsilon: "ε",
+    zeta: "ζ",
+    eta: "η",
+    theta: "θ",
+    vartheta: "ϑ",
+    iota: "ι",
+    kappa: "κ",
+    lambda: "λ",
+    mu: "μ",
+    nu: "ν",
+    xi: "ξ",
+    pi: "π",
+    varpi: "ϖ",
+    rho: "ρ",
+    varrho: "ϱ",
+    sigma: "σ",
+    varsigma: "ς",
+    tau: "τ",
+    upsilon: "υ",
+    phi: "ϕ",
+    varphi: "φ",
+    chi: "χ",
+    psi: "ψ",
+    omega: "ω",
+    // Греческие заглавные
+    Gamma: "Γ",
+    Delta: "Δ",
+    Theta: "Θ",
+    Lambda: "Λ",
+    Xi: "Ξ",
+    Pi: "Π",
+    Sigma: "Σ",
+    Upsilon: "Υ",
+    Phi: "Φ",
+    Psi: "Ψ",
+    Omega: "Ω",
+    // Операторы, отношения, множества, логика
+    times: "×",
+    cdot: "·",
+    cdots: "⋯",
+    ldots: "…",
+    dots: "…",
+    vdots: "⋮",
+    ddots: "⋱",
+    div: "÷",
+    pm: "±",
+    mp: "∓",
+    ast: "∗",
+    star: "⋆",
+    circ: "∘",
+    bullet: "•",
+    neq: "≠",
+    ne: "≠",
+    leq: "≤",
+    le: "≤",
+    geq: "≥",
+    ge: "≥",
+    ll: "≪",
+    gg: "≫",
+    approx: "≈",
+    equiv: "≡",
+    sim: "∼",
+    simeq: "≃",
+    cong: "≅",
+    propto: "∝",
+    infty: "∞",
+    partial: "∂",
+    nabla: "∇",
+    sum: "∑",
+    prod: "∏",
+    coprod: "∐",
+    int: "∫",
+    iint: "∬",
+    iiint: "∭",
+    oint: "∮",
+    in: "∈",
+    notin: "∉",
+    ni: "∋",
+    subset: "⊂",
+    subseteq: "⊆",
+    supset: "⊃",
+    supseteq: "⊇",
+    nsubseteq: "⊈",
+    cup: "∪",
+    cap: "∩",
+    bigcup: "⋃",
+    bigcap: "⋂",
+    emptyset: "∅",
+    varnothing: "∅",
+    setminus: "∖",
+    forall: "∀",
+    exists: "∃",
+    nexists: "∄",
+    neg: "¬",
+    lnot: "¬",
+    land: "∧",
+    wedge: "∧",
+    lor: "∨",
+    vee: "∨",
+    oplus: "⊕",
+    otimes: "⊗",
+    odot: "⊙",
+    perp: "⊥",
+    parallel: "∥",
+    angle: "∠",
+    triangle: "△",
+    square: "□",
+    degree: "°",
+    prime: "′",
+    dagger: "†",
+    ddagger: "‡",
+    therefore: "∴",
+    because: "∵",
+    mid: "∣",
+    nmid: "∤",
+    lfloor: "⌊",
+    rfloor: "⌋",
+    lceil: "⌈",
+    rceil: "⌉",
+    langle: "⟨",
+    rangle: "⟩",
+    aleph: "ℵ",
+    hbar: "ℏ",
+    ell: "ℓ",
+    Re: "ℜ",
+    Im: "ℑ",
+    wp: "℘",
+    quad: "\u2001",
+    qquad: "\u2001\u2001",
+    enspace: "\u2002",
+    thinspace: "\u2009",
+  };
+
+  const BLACKBOARD_MAP = {
+    R: "ℝ",
+    N: "ℕ",
+    Z: "ℤ",
+    Q: "ℚ",
+    C: "ℂ",
+    P: "ℙ",
+    E: "𝔼",
+    F: "𝔽",
+    H: "ℍ",
+  };
+
+  function readBracedArg(src, startIdx) {
+    let i = startIdx;
+    while (i < src.length && (src[i] === " " || src[i] === "\t")) i += 1;
+    if (i >= src.length) return { content: "", next: i };
+    if (src[i] !== "{") {
+      if (src[i] === "\\") {
+        let j = i + 1;
+        while (j < src.length && /[A-Za-z]/.test(src[j])) j += 1;
+        if (j === i + 1 && j < src.length) j += 1;
+        return { content: src.slice(i, j), next: j };
+      }
+      return { content: src[i], next: i + 1 };
+    }
+    let depth = 1;
+    let j = i + 1;
+    while (j < src.length && depth > 0) {
+      if (src[j] === "\\") {
+        j += 2;
+        continue;
+      }
+      if (src[j] === "{") depth += 1;
+      else if (src[j] === "}") depth -= 1;
+      j += 1;
+    }
+    const inner = depth === 0 ? src.slice(i + 1, j - 1) : src.slice(i + 1);
+    return { content: inner, next: j };
+  }
+
+  function renderLatexExpr(rawExpr, depth = 0) {
+    if (depth > 8) return escapeHtml(rawExpr);
+    const src = String(rawExpr || "").trim();
+    if (!src) return "";
+    let out = "";
+    let i = 0;
+
+    while (i < src.length) {
+      const ch = src[i];
+
+      if (ch === "\\") {
+        const nextCh = src[i + 1];
+        if (!nextCh) {
+          out += "\\";
+          i += 1;
+          continue;
+        }
+        // Символьные эскейпы LaTeX
+        if (nextCh === "\\") {
+          out += "<br>";
+          i += 2;
+          continue;
+        }
+        if (nextCh === "," || nextCh === ";" || nextCh === ":") {
+          out += "\u2009";
+          i += 2;
+          continue;
+        }
+        if (nextCh === "!") {
+          i += 2;
+          continue;
+        }
+        if (nextCh === " ") {
+          out += "&nbsp;";
+          i += 2;
+          continue;
+        }
+        if ("$%{}&#_|".includes(nextCh)) {
+          out += nextCh === "|" ? "∥" : escapeHtml(nextCh);
+          i += 2;
+          continue;
+        }
+
+        // Команда \name
+        let j = i + 1;
+        while (j < src.length && /[A-Za-z]/.test(src[j])) j += 1;
+        if (j === i + 1) {
+          out += escapeHtml(nextCh);
+          i += 2;
+          continue;
+        }
+        const cmd = src.slice(i + 1, j);
+        i = j;
+
+        if (cmd === "left" || cmd === "right" || cmd === "big" || cmd === "Big" || cmd === "bigg" || cmd === "Bigg") {
+          while (i < src.length && src[i] === " ") i += 1;
+          if (src[i] === ".") {
+            i += 1;
+          }
+          continue;
+        }
+
+        if (cmd === "frac" || cmd === "dfrac" || cmd === "tfrac") {
+          const num = readBracedArg(src, i);
+          const den = readBracedArg(src, num.next);
+          i = den.next;
+          out +=
+            `<span class="math-frac">` +
+            `<span class="math-num">${renderLatexExpr(num.content, depth + 1)}</span>` +
+            `<span class="math-den">${renderLatexExpr(den.content, depth + 1)}</span>` +
+            `</span>`;
+          continue;
+        }
+
+        if (cmd === "binom" || cmd === "dbinom" || cmd === "tbinom") {
+          const top = readBracedArg(src, i);
+          const bot = readBracedArg(src, top.next);
+          i = bot.next;
+          out +=
+            `<span class="math-binom">(` +
+            `<span class="math-frac math-frac-nobar">` +
+            `<span class="math-num">${renderLatexExpr(top.content, depth + 1)}</span>` +
+            `<span class="math-den">${renderLatexExpr(bot.content, depth + 1)}</span>` +
+            `</span>)</span>`;
+          continue;
+        }
+
+        if (cmd === "sqrt") {
+          let rootHtml = "";
+          while (i < src.length && src[i] === " ") i += 1;
+          if (src[i] === "[") {
+            const closeBracket = src.indexOf("]", i + 1);
+            if (closeBracket > i) {
+              rootHtml = `<sup class="math-sqrt-idx">${renderLatexExpr(src.slice(i + 1, closeBracket), depth + 1)}</sup>`;
+              i = closeBracket + 1;
+            }
+          }
+          const body = readBracedArg(src, i);
+          i = body.next;
+          out += `${rootHtml}<span class="math-sqrt">√<span class="math-sqrt-body">${renderLatexExpr(body.content, depth + 1)}</span></span>`;
+          continue;
+        }
+
+        if (cmd === "text" || cmd === "textrm" || cmd === "mathrm" || cmd === "operatorname" || cmd === "mbox") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `<span class="math-rm">${escapeHtml(arg.content.replace(/\\([$%{}&#_])/g, "$1"))}</span>`;
+          continue;
+        }
+
+        if (cmd === "mathbf" || cmd === "textbf" || cmd === "boldsymbol" || cmd === "bm") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `<strong class="math-bf">${renderLatexExpr(arg.content, depth + 1)}</strong>`;
+          continue;
+        }
+
+        if (cmd === "mathbb") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          const mapped = arg.content
+            .split("")
+            .map((c) => BLACKBOARD_MAP[c] || c)
+            .join("");
+          out += `<span class="math-bb">${escapeHtml(mapped)}</span>`;
+          continue;
+        }
+
+        if (cmd === "overline" || cmd === "bar") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `<span class="math-overline">${renderLatexExpr(arg.content, depth + 1)}</span>`;
+          continue;
+        }
+
+        if (cmd === "hat" || cmd === "widehat") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `${renderLatexExpr(arg.content, depth + 1)}\u0302`;
+          continue;
+        }
+
+        if (cmd === "vec") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `${renderLatexExpr(arg.content, depth + 1)}\u20D7`;
+          continue;
+        }
+
+        if (cmd === "tilde" || cmd === "widetilde") {
+          const arg = readBracedArg(src, i);
+          i = arg.next;
+          out += `${renderLatexExpr(arg.content, depth + 1)}\u0303`;
+          continue;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(LATEX_SYMBOLS, cmd)) {
+          out += LATEX_SYMBOLS[cmd];
+          continue;
+        }
+
+        // Известные функции (sin, cos, log, lim и т.п.) без обратного слэша
+        if (/^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|lim|sup|inf|max|min|arg|deg|det|dim|gcd|hom|ker|Pr|mod|bmod|pmod)$/.test(cmd)) {
+          out += `<span class="math-fn">${escapeHtml(cmd === "bmod" || cmd === "pmod" ? "mod" : cmd)}</span>`;
+          continue;
+        }
+
+        // Незнакомая команда: оставляем читаемым без падения
+        out += escapeHtml(cmd);
+        continue;
+      }
+
+      if (ch === "^" || ch === "_") {
+        const tag = ch === "^" ? "sup" : "sub";
+        const arg = readBracedArg(src, i + 1);
+        i = arg.next;
+        if (ch === "^" && arg.content.trim() === "\\circ") {
+          out += "°";
+        } else {
+          out += `<${tag}>${renderLatexExpr(arg.content, depth + 1)}</${tag}>`;
+        }
+        continue;
+      }
+
+      if (ch === "{") {
+        const grp = readBracedArg(src, i);
+        i = grp.next;
+        out += renderLatexExpr(grp.content, depth + 1);
+        continue;
+      }
+
+      if (ch === "}") {
+        i += 1;
+        continue;
+      }
+
+      if (ch === "-") {
+        out += "−";
+        i += 1;
+        continue;
+      }
+
+      out += escapeHtml(ch);
+      i += 1;
+    }
+
+    return out;
+  }
+
+  function extractInlineMath(input, maths) {
+    const src = String(input || "");
+    if (!src.includes("$") && !src.includes("\\(") && !src.includes("\\[")) {
+      return src;
+    }
+    let out = "";
+    let i = 0;
+    const len = src.length;
+
+    const pushMath = (expr, isDisplay) => {
+      const rendered = renderLatexExpr(expr);
+      if (!rendered) return false;
+      const id = maths.length;
+      maths.push(
+        isDisplay
+          ? `<span class="math-inline math-display-inline">${rendered}</span>`
+          : `<span class="math-inline">${rendered}</span>`
+      );
+      out += `\u0000MATH${id}\u0000`;
+      return true;
+    };
+
+    while (i < len) {
+      // Экранированный знак доллара \$ вне формулы
+      if (src[i] === "\\" && src[i + 1] === "$") {
+        out += "$";
+        i += 2;
+        continue;
+      }
+
+      // \( ... \) inline LaTeX
+      if (src[i] === "\\" && src[i + 1] === "(") {
+        const close = src.indexOf("\\)", i + 2);
+        if (close > i + 2) {
+          const expr = src.slice(i + 2, close);
+          if (pushMath(expr, false)) {
+            i = close + 2;
+            continue;
+          }
+        }
+      }
+
+      // \[ ... \] display-style inline LaTeX
+      if (src[i] === "\\" && src[i + 1] === "[") {
+        const close = src.indexOf("\\]", i + 2);
+        if (close > i + 2) {
+          const expr = src.slice(i + 2, close);
+          if (pushMath(expr, true)) {
+            i = close + 2;
+            continue;
+          }
+        }
+      }
+
+      // $$ ... $$ inline display math
+      if (src[i] === "$" && src[i + 1] === "$") {
+        let j = i + 2;
+        let close = -1;
+        while (j + 1 < len) {
+          if (src[j] === "\\") {
+            j += 2;
+            continue;
+          }
+          if (src[j] === "$" && src[j + 1] === "$") {
+            close = j;
+            break;
+          }
+          j += 1;
+        }
+        if (close > i + 2) {
+          const expr = src.slice(i + 2, close).trim();
+          if (expr && pushMath(expr, true)) {
+            i = close + 2;
+            continue;
+          }
+        }
+        out += "$$";
+        i += 2;
+        continue;
+      }
+
+      // $ ... $ inline math с жёсткой защитой валютных сумм ($0.2688 $\rightarrow$ $0.60)
+      if (src[i] === "$") {
+        const prev = i > 0 ? src[i - 1] : "";
+        const next = i + 1 < len ? src[i + 1] : "";
+        const canOpen =
+          next &&
+          !/\s/.test(next) &&
+          next !== "$" &&
+          !/[0-9]/.test(prev);
+
+        if (canOpen) {
+          // Ищем ПЕРВЫЙ неэкранированный одиночный $ на этой строке.
+          // Если он невалиден как закрывающий (пробел перед ним или цифра после него — например $0.2688 $\rightarrow$),
+          // то текущий $ — это валюта, а не начало формулы; пропускаем его и не перепрыгиваем через $\rightarrow$.
+          let j = i + 1;
+          let close = -1;
+          while (j < len && src[j] !== "\n") {
+            if (src[j] === "\\") {
+              j += 2;
+              continue;
+            }
+            if (src[j] === "$") {
+              const beforeClose = src[j - 1];
+              const afterClose = j + 1 < len ? src[j + 1] : "";
+              if (!/\s/.test(beforeClose) && afterClose !== "$" && !/[0-9]/.test(afterClose)) {
+                close = j;
+              }
+              break;
+            }
+            j += 1;
+          }
+          if (close > i + 1) {
+            const expr = src.slice(i + 1, close);
+            if (pushMath(expr, false)) {
+              i = close + 1;
+              continue;
+            }
+          }
+        }
+        out += "$";
+        i += 1;
+        continue;
+      }
+
+      out += src[i];
+      i += 1;
+    }
+
+    return out;
+  }
+
   function renderInline(raw) {
     const codes = [];
     const links = [];
+    const maths = [];
 
     let text = String(raw || "").replace(/`([^`\n]+)`/g, (_, code) => {
       const id = codes.length;
@@ -25,12 +579,15 @@
       return `\u0000CODE${id}\u0000`;
     });
 
-    // Ссылки извлекаем до escapeHtml, чтобы не было двойного экранирования & в query
+    // Ссылки извлекаем до escapeHtml и до формул, чтобы URL с $ не ломались
     text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
       const id = links.length;
       links.push(`<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
       return `\u0000LINK${id}\u0000`;
     });
+
+    // Извлекаем LaTeX-формулы до escapeHtml и markdown-разметки
+    text = extractInlineMath(text, maths);
 
     text = escapeHtml(text);
 
@@ -46,7 +603,8 @@
     text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
     text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
 
-    // Возвращаем ссылки и inline code
+    // Возвращаем формулы, ссылки и inline code
+    text = text.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => maths[Number(idx)] || "");
     text = text.replace(/\u0000LINK(\d+)\u0000/g, (_, idx) => links[Number(idx)] || "");
     text = text.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codes[Number(idx)] || "");
     return text;
@@ -358,6 +916,65 @@
         continue;
       }
 
+      // Блочная формула $$ ... $$ или \[ ... \]
+      const trimmedLine = line.trim();
+      if (trimmedLine.startsWith("$$")) {
+        if (trimmedLine.length > 4 && trimmedLine.endsWith("$$")) {
+          const expr = trimmedLine.slice(2, -2).trim();
+          if (expr && !expr.includes("$$")) {
+            out.push(`<div class="math-display">${renderLatexExpr(expr)}</div>`);
+            i += 1;
+            continue;
+          }
+        } else if (trimmedLine === "$$") {
+          const mathLines = [];
+          let j = i + 1;
+          let foundClose = false;
+          while (j < lines.length) {
+            if (lines[j].trim() === "$$") {
+              foundClose = true;
+              break;
+            }
+            mathLines.push(lines[j]);
+            j += 1;
+          }
+          if (foundClose) {
+            const expr = mathLines.join("\n").trim();
+            if (expr) out.push(`<div class="math-display">${renderLatexExpr(expr)}</div>`);
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+      if (trimmedLine.startsWith("\\[")) {
+        if (trimmedLine.length > 4 && trimmedLine.endsWith("\\]")) {
+          const expr = trimmedLine.slice(2, -2).trim();
+          if (expr && !expr.includes("\\]") && !expr.includes("\\[")) {
+            out.push(`<div class="math-display">${renderLatexExpr(expr)}</div>`);
+            i += 1;
+            continue;
+          }
+        } else if (trimmedLine === "\\[") {
+          const mathLines = [];
+          let j = i + 1;
+          let foundClose = false;
+          while (j < lines.length) {
+            if (lines[j].trim() === "\\]") {
+              foundClose = true;
+              break;
+            }
+            mathLines.push(lines[j]);
+            j += 1;
+          }
+          if (foundClose) {
+            const expr = mathLines.join("\n").trim();
+            if (expr) out.push(`<div class="math-display">${renderLatexExpr(expr)}</div>`);
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+
       // Горизонтальная линия
       if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim())) {
         out.push("<hr>");
@@ -435,6 +1052,8 @@
         i < lines.length &&
         lines[i].trim() &&
         !/^```/.test(lines[i]) &&
+        !/^\s*\$\$\s*$/.test(lines[i]) &&
+        !/^\s*\\\[\s*$/.test(lines[i]) &&
         !/^(#{1,4})\s+/.test(lines[i]) &&
         !/^>\s?/.test(lines[i]) &&
         !/^\s*[-*+]\s+/.test(lines[i]) &&
