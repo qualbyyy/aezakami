@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aezakami-ai"
-version = "0.7.2-beta2"
+version = "0.7.2-beta3"
 dependencies = [
  "calamine",
  "futures-util",
