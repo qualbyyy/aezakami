@@ -2497,12 +2497,36 @@ async fn run_command(
     let cancels_map = state.active_cmd_cancels.clone();
     let cid_clean = call_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     if let Some(ref cid) = cid_clean {
-        if let Ok(mut map) = cancels_map.lock() {
-            map.insert(cid.clone(), cancel_flag.clone());
+        let mut map = cancels_map
+            .lock()
+            .map_err(|_| "Не удалось зарегистрировать отмену команды".to_string())?;
+        if map.contains_key(cid) {
+            return Err(format!("Команда с идентификатором {cid} уже выполняется."));
+        }
+        map.insert(cid.clone(), cancel_flag.clone());
+    }
+
+    struct CancelGuard {
+        map: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+        cid: Option<String>,
+    }
+    impl Drop for CancelGuard {
+        fn drop(&mut self) {
+            if let Some(ref cid) = self.cid {
+                if let Ok(mut map) = self.map.lock() {
+                    map.remove(cid);
+                }
+            }
         }
     }
 
+    let cancels_for_guard = cancels_map.clone();
+    let cid_for_guard = cid_clean.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = CancelGuard {
+            map: cancels_for_guard,
+            cid: cid_for_guard,
+        };
         let mut child = spawn_shell_command(&root, &cmd_str)?;
 
         let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
@@ -3167,8 +3191,9 @@ async fn open_temp_file_base64(base64_data: String, filename: String) -> Result<
             .unwrap_or(0);
         let clean_name = format!("aezakami-{ts}-{safe_stem}.{ext}");
         tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            use std::io::Write;
             let trimmed = base64_data.trim();
-            let payload = if trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+            let payload = if trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) {
                 trimmed.split_once(',').map(|(_, p)| p).unwrap_or(trimmed)
             } else {
                 trimmed
@@ -3177,8 +3202,22 @@ async fn open_temp_file_base64(base64_data: String, filename: String) -> Result<
             if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
                 return Err("Некорректный размер файла.".to_string());
             }
-            let path = std::env::temp_dir().join(clean_name);
-            fs::write(&path, &bytes).map_err(|e| format!("Не удалось сохранить файл: {e}"))?;
+            let tmp_dir = std::env::temp_dir().join(format!("aezakami-preview-{ts}-{}", std::process::id()));
+            fs::create_dir_all(&tmp_dir).map_err(|e| format!("Не удалось создать папку предпросмотра: {e}"))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700));
+            }
+            let path = tmp_dir.join(clean_name);
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|e| format!("Не удалось создать временный файл: {e}"))?;
+            file.write_all(&bytes)
+                .map_err(|e| format!("Не удалось сохранить файл: {e}"))?;
+            drop(file);
             let path_str = path.to_string_lossy().to_string();
 
             #[cfg(target_os = "windows")]
@@ -3676,17 +3715,6 @@ async fn read_image(
             .canonicalize()
             .map_err(|e| format!("Не удалось открыть рабочую папку: {e}"))?;
         let target = resolve_existing_in_workspace(&canonical_root, &path)?;
-        if !target.is_file() {
-            return Err("Указанный путь не является файлом".to_string());
-        }
-        let meta = fs::metadata(&target).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-        if meta.len() > MAX_IMAGE_BYTES {
-            return Err(format!(
-                "Изображение слишком большое ({} КБ, лимит {} КБ)",
-                meta.len() / 1024,
-                MAX_IMAGE_BYTES / 1024
-            ));
-        }
         let ext = target
             .extension()
             .and_then(|s| s.to_str())
@@ -3703,13 +3731,36 @@ async fn read_image(
                 ));
             }
         };
-        let bytes = fs::read(&target).map_err(|e| format!("Не удалось прочитать изображение: {e}"))?;
+        let file = fs::File::open(&target)
+            .map_err(|e| format!("Не удалось открыть изображение: {e}"))?;
+        let meta = file.metadata()
+            .map_err(|e| format!("Не удалось прочитать метаданные файла: {e}"))?;
+        if !meta.is_file() {
+            return Err("Указанный путь не является файлом изображения. Укажи точный путь к PNG/JPG/WebP/GIF.".to_string());
+        }
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "Изображение слишком большое ({} КБ, лимит {} КБ)",
+                meta.len() / 1024,
+                MAX_IMAGE_BYTES / 1024
+            ));
+        }
+        let mut bytes = Vec::with_capacity(meta.len().min(MAX_IMAGE_BYTES) as usize);
+        std::io::Read::take(file, MAX_IMAGE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("Не удалось прочитать изображение: {e}"))?;
+        if (bytes.len() as u64) > MAX_IMAGE_BYTES {
+            return Err(format!(
+                "Изображение слишком большое (лимит {} КБ)",
+                MAX_IMAGE_BYTES / 1024
+            ));
+        }
         let b64 = encode_base64(&bytes);
         let rel = rel_display(&canonical_root, &target);
         Ok(ReadImageResult {
             path: rel,
             mime_type: mime_type.to_string(),
-            size_bytes: meta.len(),
+            size_bytes: bytes.len() as u64,
             data_url: format!("data:{mime_type};base64,{b64}"),
         })
     })

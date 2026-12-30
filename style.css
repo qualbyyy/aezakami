@@ -1279,12 +1279,12 @@ input[type="number"] {
 }
 
 .chat-header-group.is-single .m3-group-btn {
-  border-radius: var(--shape-pill);
+  border-radius: var(--shape-pill) !important;
   width: 36px;
 }
 
 @media (min-width: 781px) {
-  .app-shell:not(.sidebar-collapsed) .chat-header-group .m3-group-btn:nth-last-child(2) {
+  .app-shell:not(.sidebar-collapsed) .chat-header-group:not(.is-single) .m3-group-btn:nth-last-child(2) {
     border-radius: 4px 18px 18px 4px;
   }
 }
@@ -9672,6 +9672,48 @@ button.sidebar-download-desktop {
 #settingsModal .tab-panel {
   min-width: 0;
   max-width: 100%;
+}
+
+.settings-unified-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pack-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+
+.pack-progress-bar {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--md-surface-container-highest);
+  overflow: hidden;
+}
+
+.pack-progress-bar .local-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--md-primary);
+  transition: width 180ms ease;
+}
+
+.pack-progress-label {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-on-surface-variant);
+  min-width: 34px;
+  text-align: right;
+}
+
+#settingsModal .modal-card {
+  scrollbar-width: thin;
 }
 
 #settingsModal .settings-modal-footer {

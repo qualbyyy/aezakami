@@ -27,7 +27,14 @@ class AndroidSpeechOutput(context: Context, private val emit: (String, String) -
       ready = status == TextToSpeech.SUCCESS
       if (ready == true) {
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-          override fun onStart(utteranceId: String) {}
+          override fun onStart(utteranceId: String) {
+            mainHandler.post {
+              val sessionId = activeSessionId ?: return@post
+              if (utteranceId.startsWith("$sessionId:") && utteranceId.endsWith(":0")) {
+                emit(sessionId, "chunk_start")
+              }
+            }
+          }
           override fun onDone(utteranceId: String) {
             mainHandler.post {
               val sessionId = activeSessionId ?: return@post
@@ -41,7 +48,7 @@ class AndroidSpeechOutput(context: Context, private val emit: (String, String) -
             mainHandler.post {
               val sessionId = activeSessionId ?: return@post
               if (utteranceId.startsWith("$sessionId:")) {
-                requestLastUtterances.clear()
+                stopInternal()
                 emit(sessionId, "error")
               }
             }

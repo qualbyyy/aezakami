@@ -64,7 +64,10 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
 
   @Synchronized
   fun download(request: String, language: String) {
-    val pack = packs[language] ?: return
+    val pack = packs[language] ?: run {
+      emit(request, "download_error", "")
+      return
+    }
     if (downloading || active != null) {
       emit(request, "busy", "")
       return
@@ -74,8 +77,22 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
       try {
         require(packDir.isDirectory || packDir.mkdirs())
         check(packDir.usableSpace > 120L * 1024 * 1024)
-        installFile("silero_vad.onnx", 4L * 1024 * 1024)
-        installFile("$pack.tzf", 100L * 1024 * 1024)
+        val vadDone = File(packDir, "silero_vad.onnx").isFile
+        var reportedPct = if (vadDone) 10 else 1
+        val emitMono = { nextPct: Int ->
+          val clamped = nextPct.coerceIn(0, 99)
+          if (clamped > reportedPct) {
+            reportedPct = clamped
+            emit(request, "progress", clamped.toString())
+          }
+        }
+        emit(request, "progress", reportedPct.toString())
+        installFile("silero_vad.onnx", 4L * 1024 * 1024) { pct ->
+          emitMono((pct * 12) / 100)
+        }
+        installFile("$pack.tzf", 100L * 1024 * 1024) { pct ->
+          emitMono(12 + (pct * 87) / 100)
+        }
         emit(request, "downloaded", "")
       } catch (_: Exception) {
         emit(request, "download_error", "")
@@ -85,16 +102,36 @@ class AndroidDictation(context: Context, private val emit: (String, String, Stri
     }
   }
 
-  private fun installFile(name: String, maxSize: Long) {
+  private fun installFile(name: String, maxSize: Long, onProgress: ((Int) -> Unit)? = null) {
     val target = File(packDir, name)
-    if (target.isFile) return
+    if (target.isFile) {
+      onProgress?.invoke(100)
+      return
+    }
     val temporary = File.createTempFile("speech-", ".part", packDir)
     val connection = URL("https://huggingface.co/TelegramMessenger/TinyASR/resolve/$PACK_REVISION/models/$name.gz")
       .openConnection() as HttpURLConnection
     try {
       connection.connectTimeout = 20_000
       connection.readTimeout = 30_000
-      GZIPInputStream(connection.inputStream.buffered()).use { input ->
+      val expectedBytes = connection.contentLengthLong.takeIf { it > 0L } ?: (if (name.endsWith(".onnx")) 2_000_000L else 36_000_000L)
+      var lastPct = -1
+      var rawRead = 0L
+      val countingStream = object : java.io.FilterInputStream(connection.inputStream.buffered()) {
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+          val n = super.read(b, off, len)
+          if (n > 0) {
+            rawRead += n
+            val pct = ((rawRead * 100L) / expectedBytes.coerceAtLeast(1L)).toInt().coerceIn(0, 99)
+            if (pct != lastPct && pct % 2 == 0) {
+              lastPct = pct
+              onProgress?.invoke(pct)
+            }
+          }
+          return n
+        }
+      }
+      GZIPInputStream(countingStream).use { input ->
         temporary.outputStream().buffered().use { output ->
           val buffer = ByteArray(64 * 1024)
           var total = 0L

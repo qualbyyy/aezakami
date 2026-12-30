@@ -16,19 +16,19 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей" data-i18n-content="meta.title">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки." data-i18n-content="meta.og_description">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=113">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=114">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi: Бесплатный веб-чат с ИИ для своих API-ключей" data-i18n-content="meta.image_alt">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi: Бесплатный веб-чат с ИИ для своих API-ключей" data-i18n-content="meta.image_alt">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели. Без лишней регистрации, прямо в браузере." data-i18n-content="meta.twitter_description">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=113">
-  <script src="theme-init.js?v=113"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=113">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=113">
-  <link rel="manifest" href="manifest.webmanifest?v=113">
-  <link rel="stylesheet" href="style.css?v=113">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=114">
+  <script src="theme-init.js?v=114"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=114">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=114">
+  <link rel="manifest" href="manifest.webmanifest?v=114">
+  <link rel="stylesheet" href="style.css?v=114">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -802,20 +802,135 @@
             <input type="range" id="searchMaxResultsInput" class="range-input" min="1" max="14" step="1" value="5">
           </div>
 
-          <!-- Tab: Params -->
+          <!-- Tab: Params (Unified General tab: Language & Speech, Appearance, App, Chat) -->
           <div class="tab-panel" id="tabParams" role="tabpanel" aria-labelledby="settingsTabParams" hidden>
-            <div class="settings-entry-list">
-              <button type="button" class="settings-entry" data-settings-page="appearance">
-                <span class="settings-entry-icon"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 1.5-3.3 1.4 1.4 0 0 1 1.1-2.3h2a3.4 3.4 0 0 0 3.4-3.5A9 9 0 0 0 12 3ZM7 11h.01M9.5 7.5h.01M14 7h.01M17.5 10h.01"/></svg></span>
-                <span class="switch-meta"><span class="switch-label" data-i18n="settings.appearance_entry">Оформление</span><span class="switch-sub" data-i18n="settings.appearance_entry_sub">Фон, темы и цвет акцента</span></span>
-                <svg class="icon-xs settings-entry-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-              </button>
-              <button type="button" class="settings-entry" data-settings-page="app">
-                <span class="settings-entry-icon"><svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 15h2"/></svg></span>
-                <span class="switch-meta"><span class="switch-label" data-i18n="settings.app_entry">Приложение</span><span class="switch-sub" data-i18n="settings.app_entry_sub">Размер текста, анимации и запуск</span></span>
-                <svg class="icon-xs settings-entry-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-              </button>
+            <div class="settings-preference-page settings-unified-group" id="settingsLanguageSpeechGroup">
+              <h3 class="field-label settings-chat-heading" data-i18n="settings.language_speech_heading">Язык и речь</h3>
+              <section class="settings-preference-group" id="uiLanguageSection" aria-labelledby="uiLanguageLabel">
+                <h3 class="field-label" id="uiLanguageLabel" data-i18n="settings.language">Язык интерфейса</h3>
+                <div id="uiLanguageSelectHost" class="m3-select" data-aria-labelledby="uiLanguageLabel"></div>
+                <p class="modal-hint" style="margin: 6px 0 0;" data-i18n="settings.language_hint">Язык речи и озвучки в Live Mode определяется автоматически по фразе.</p>
+              </section>
+              <section id="androidDictationSettings" hidden>
+                <label class="switch-card" for="localDictationCheckbox">
+                  <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.offline_dictation">Офлайн-диктовка</span><span class="switch-sub" data-i18n="app_prefs.offline_dictation_sub">Распознаёт речь на устройстве с TinyASR</span></span>
+                  <span class="toggle-wrap"><input type="checkbox" id="localDictationCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
+                </label>
+                <div id="localDictationLanguageRow" class="settings-preference-group" hidden>
+                  <label class="field-label" id="localDictationLanguageLabel" data-i18n="app_prefs.dictation_lang">Язык диктовки</label>
+                  <div class="m3-select" id="localDictationLanguage" data-aria-labelledby="localDictationLanguageLabel"></div>
+                  <div class="pack-progress-wrap" id="localDictationProgress" hidden>
+                    <div class="local-progress-bar pack-progress-bar"><div class="local-progress-fill" id="localDictationProgressFill"></div></div>
+                    <span class="pack-progress-label" id="localDictationProgressLabel">0%</span>
+                  </div>
+                  <button type="button" class="btn-secondary" id="localDictationDownload" data-i18n="app_prefs.download_lang_pack">Скачать языковой пакет</button>
+                </div>
+              </section>
+              <section class="settings-preference-group" id="piperVoicesSection" hidden aria-labelledby="piperVoicesLabel">
+                <h3 class="field-label" id="piperVoicesLabel" data-i18n="settings.offline_voices">Офлайн-голоса (Piper VITS)</h3>
+                <p class="modal-hint" style="margin: 0 0 8px;" data-i18n="settings.offline_voices_hint">Работают без интернета на телефоне. Качаются только по запросу.</p>
+                <div id="piperVoicesList" class="local-models-list"></div>
+              </section>
             </div>
+
+            <div class="settings-preference-page settings-unified-group" id="settingsAppearancePage">
+              <h3 class="field-label settings-chat-heading" data-i18n="settings.appearance_entry">Оформление</h3>
+              <section class="settings-preference-group" aria-labelledby="appearanceBackground">
+                <h3 class="field-label" id="appearanceBackground" data-i18n="appearance.background">Фон</h3>
+                <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appearanceBackground">
+                  <button type="button" class="m3-seg-tab" data-appearance-mode="auto" data-i18n="appearance.bg_system">Системный</button>
+                  <button type="button" class="m3-seg-tab" data-appearance-mode="light" data-i18n="appearance.bg_light">Светлый</button>
+                  <button type="button" class="m3-seg-tab" data-appearance-mode="dark" data-i18n="appearance.bg_dark">Тёмный</button>
+                  <button type="button" class="m3-seg-tab" data-appearance-mode="oled">OLED</button>
+                </div>
+              </section>
+              <section class="settings-preference-group" aria-labelledby="appearancePalettes">
+                <h3 class="field-label" id="appearancePalettes" data-i18n="appearance.palettes">Готовые темы</h3>
+                <div class="appearance-palettes" id="appearancePaletteButtons"></div>
+              </section>
+              <section class="settings-preference-group" aria-labelledby="appearanceAccent">
+                <h3 class="field-label" id="appearanceAccent" data-i18n="appearance.accent">Акцентный цвет</h3>
+                <div class="appearance-accents" id="appearanceAccentButtons"></div>
+                <form class="appearance-custom" id="appearanceCustomForm" hidden>
+                  <input type="text" class="text-input" id="appearanceHexInput" aria-label="HEX-цвет" data-i18n-aria-label="appearance.hex_color" maxlength="7" pattern="#?[A-Fa-f0-9]{6}" placeholder="#F3AAC0" required autocomplete="off">
+                  <button type="submit" class="btn-secondary" data-i18n="common.apply">Применить</button>
+                </form>
+              </section>
+              <section class="settings-preference-group" aria-labelledby="appTextScale">
+                <h3 class="field-label" id="appTextScale" data-i18n="app_prefs.text_size">Размер текста</h3>
+                <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appTextScale">
+                  <button type="button" class="m3-seg-tab" data-text-scale="0.9" data-i18n="app_prefs.text_small">Меньше</button>
+                  <button type="button" class="m3-seg-tab" data-text-scale="1" data-i18n="app_prefs.text_normal">Обычный</button>
+                  <button type="button" class="m3-seg-tab" data-text-scale="1.18" data-i18n="app_prefs.text_large">Крупнее</button>
+                </div>
+                <p class="appearance-sample-text" data-i18n="app_prefs.text_sample">Так будут выглядеть сообщения в чате.</p>
+              </section>
+              <label class="switch-card" for="thinkBlurCheckbox">
+                <span class="switch-meta">
+                  <span class="switch-label" data-i18n="appearance.think_blur">Блюр в размышлениях</span>
+                  <span class="switch-sub" data-i18n="appearance.think_blur_sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
+                </span>
+                <span class="toggle-wrap">
+                  <input type="checkbox" id="thinkBlurCheckbox" class="toggle-input" checked>
+                  <span class="toggle-track" aria-hidden="true">
+                    <span class="toggle-thumb">
+                      <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    </span>
+                  </span>
+                </span>
+              </label>
+              <section class="settings-preference-group appearance-preview" aria-labelledby="appearancePreview">
+                <h3 class="field-label" id="appearancePreview" data-i18n="appearance.preview">Предпросмотр чата</h3>
+                <div class="appearance-preview-frame" aria-hidden="true">
+                  <div class="appearance-preview-bar">
+                    <span class="appearance-preview-brand">
+                      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8c1.3 0 2.3.8 3.2 1.4.9.5 2.1.5 3.1 1.2 1 .7 1.4 1.9 1.9 2.9.6 1 1.4 1.9 1.4 3.2 0 1.3-.8 2.3-1.4 3.2-.5.9-.5 2.1-1.2 3.1-.7 1-1.9 1.4-2.9 1.9-1 .6-1.9 1.4-3.2 1.4-1.3 0-2.3-.8-3.2-1.4-.9-.5-2.1-.5-3.1-1.2-1-.7-1.4-1.9-1.9-2.9-.6-1-1.4-1.9-1.4-3.2 0-1.3.8-2.3 1.4-3.2.5-.9.5-2.1 1.2-3.1.7-1 1.9-1.4 2.9-1.9 1-.6 1.9-1.4 3.2-1.4Z"/></svg>
+                      <span>a</span>
+                    </span>
+                    <span class="appearance-preview-title" data-i18n="appearance.preview_title">Планирование поездки</span>
+                    <span class="appearance-preview-badge" data-i18n="app.search_chip">Поиск</span>
+                  </div>
+                  <div class="appearance-preview-thread">
+                    <p class="appearance-bubble" data-i18n="appearance.preview_q">Собери короткий список вещей в ручную кладь на 3 дня</p>
+                    <div class="appearance-answer">
+                      <span class="appearance-avatar">a</span>
+                      <div class="appearance-answer-body">
+                        <p><span data-i18n="appearance.preview_a1">Готово! Вот базовый набор без лишнего веса: документы, зарядка</span> <code>USB-C</code><span data-i18n="appearance.preview_a2">, сменная одежда и мини-аптечка.</span></p>
+                        <div class="appearance-answer-chips">
+                          <span class="appearance-chip is-accent" data-i18n="appearance.preview_file">Чек-лист.md</span>
+                          <span class="appearance-chip" data-i18n="appearance.preview_sources">4 источника</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="appearance-preview-composer">
+                    <span class="appearance-preview-placeholder" data-i18n="app.prompt_placeholder">Спроси что угодно…</span>
+                    <span class="appearance-preview-send">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="settings-preference-page settings-unified-group" id="settingsAppPage">
+              <h3 class="field-label settings-chat-heading" data-i18n="settings.app_entry">Приложение</h3>
+              <label class="switch-card" for="appMotionCheckbox">
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.animations">Анимации</span><span class="switch-sub" data-i18n="app_prefs.animations_sub">Плавное открытие меню и панелей</span></span>
+                <span class="toggle-wrap"><input type="checkbox" id="appMotionCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
+              </label>
+              <label class="switch-card" for="appHapticsCheckbox" id="appHapticsRow" hidden>
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.haptics">Виброотклик</span><span class="switch-sub" data-i18n="app_prefs.haptics_sub">Короткая вибрация при важных нажатиях</span></span>
+                <span class="toggle-wrap"><input type="checkbox" id="appHapticsCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
+              </label>
+              <label class="switch-card" for="appRestoreCheckbox">
+                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.restore_chat">Открывать последний чат</span><span class="switch-sub" data-i18n="app_prefs.restore_chat_sub">Возвращаться к нему при запуске</span></span>
+                <span class="toggle-wrap"><input type="checkbox" id="appRestoreCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
+              </label>
+            </div>
+
             <h3 class="field-label settings-chat-heading" data-i18n="params.chat_heading">Чат</h3>
 
             <label class="field-label" for="systemPromptInput" data-i18n="params.system_prompt">Системный промпт</label>
@@ -874,123 +989,6 @@
             </div>
             <p class="prices-note" data-i18n="prices.note">Цены в ₽ за 1M токенов (вход · выход · кэш). Справа указана примерная цена одного сообщения (~2 тыс. вход + 600 выход).</p>
             <div class="prices-list" id="pricesList"></div>
-          </div>
-
-          <div class="settings-preference-page" id="settingsAppearancePage" hidden>
-            <section class="settings-preference-group" aria-labelledby="appearanceBackground">
-              <h3 class="field-label" id="appearanceBackground" data-i18n="appearance.background">Фон</h3>
-              <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appearanceBackground">
-                <button type="button" class="m3-seg-tab" data-appearance-mode="auto" data-i18n="appearance.bg_system">Системный</button>
-                <button type="button" class="m3-seg-tab" data-appearance-mode="light" data-i18n="appearance.bg_light">Светлый</button>
-                <button type="button" class="m3-seg-tab" data-appearance-mode="dark" data-i18n="appearance.bg_dark">Тёмный</button>
-                <button type="button" class="m3-seg-tab" data-appearance-mode="oled">OLED</button>
-              </div>
-            </section>
-            <section class="settings-preference-group" aria-labelledby="appearancePalettes">
-              <h3 class="field-label" id="appearancePalettes" data-i18n="appearance.palettes">Готовые темы</h3>
-              <div class="appearance-palettes" id="appearancePaletteButtons"></div>
-            </section>
-            <section class="settings-preference-group" aria-labelledby="appearanceAccent">
-              <h3 class="field-label" id="appearanceAccent" data-i18n="appearance.accent">Акцентный цвет</h3>
-              <div class="appearance-accents" id="appearanceAccentButtons"></div>
-              <form class="appearance-custom" id="appearanceCustomForm" hidden>
-                <input type="text" class="text-input" id="appearanceHexInput" aria-label="HEX-цвет" data-i18n-aria-label="appearance.hex_color" maxlength="7" pattern="#?[A-Fa-f0-9]{6}" placeholder="#F3AAC0" required autocomplete="off">
-                <button type="submit" class="btn-secondary" data-i18n="common.apply">Применить</button>
-              </form>
-            </section>
-            <section class="settings-preference-group" id="uiLanguageSection" aria-labelledby="uiLanguageLabel">
-              <h3 class="field-label" id="uiLanguageLabel" data-i18n="settings.language">Язык интерфейса</h3>
-              <div id="uiLanguageSelectHost" class="m3-select" data-aria-labelledby="uiLanguageLabel"></div>
-              <p class="modal-hint" style="margin: 6px 0 0;" data-i18n="settings.language_hint">Язык речи и озвучки в Live Mode определяется автоматически по фразе.</p>
-            </section>
-            <section class="settings-preference-group" id="piperVoicesSection" hidden aria-labelledby="piperVoicesLabel">
-              <h3 class="field-label" id="piperVoicesLabel" data-i18n="settings.offline_voices">Офлайн-голоса (Piper VITS)</h3>
-              <p class="modal-hint" style="margin: 0 0 8px;" data-i18n="settings.offline_voices_hint">Работают без интернета на телефоне. Качаются только по запросу.</p>
-              <div id="piperVoicesList" class="local-models-list"></div>
-            </section>
-            <label class="switch-card" for="thinkBlurCheckbox">
-              <span class="switch-meta">
-                <span class="switch-label" data-i18n="appearance.think_blur">Блюр в размышлениях</span>
-                <span class="switch-sub" data-i18n="appearance.think_blur_sub">Мягкое размытие строк сверху при генерации и прокрутке</span>
-              </span>
-              <span class="toggle-wrap">
-                <input type="checkbox" id="thinkBlurCheckbox" class="toggle-input" checked>
-                <span class="toggle-track" aria-hidden="true">
-                  <span class="toggle-thumb">
-                    <svg class="toggle-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  </span>
-                </span>
-              </span>
-            </label>
-            <section class="settings-preference-group appearance-preview" aria-labelledby="appearancePreview">
-              <h3 class="field-label" id="appearancePreview" data-i18n="appearance.preview">Предпросмотр чата</h3>
-              <div class="appearance-preview-frame" aria-hidden="true">
-                <div class="appearance-preview-bar">
-                  <span class="appearance-preview-brand">
-                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.8c1.3 0 2.3.8 3.2 1.4.9.5 2.1.5 3.1 1.2 1 .7 1.4 1.9 1.9 2.9.6 1 1.4 1.9 1.4 3.2 0 1.3-.8 2.3-1.4 3.2-.5.9-.5 2.1-1.2 3.1-.7 1-1.9 1.4-2.9 1.9-1 .6-1.9 1.4-3.2 1.4-1.3 0-2.3-.8-3.2-1.4-.9-.5-2.1-.5-3.1-1.2-1-.7-1.4-1.9-1.9-2.9-.6-1-1.4-1.9-1.4-3.2 0-1.3.8-2.3 1.4-3.2.5-.9.5-2.1 1.2-3.1.7-1 1.9-1.4 2.9-1.9 1-.6 1.9-1.4 3.2-1.4Z"/></svg>
-                    <span>a</span>
-                  </span>
-                  <span class="appearance-preview-title" data-i18n="appearance.preview_title">Планирование поездки</span>
-                  <span class="appearance-preview-badge" data-i18n="app.search_chip">Поиск</span>
-                </div>
-                <div class="appearance-preview-thread">
-                  <p class="appearance-bubble" data-i18n="appearance.preview_q">Собери короткий список вещей в ручную кладь на 3 дня</p>
-                  <div class="appearance-answer">
-                    <span class="appearance-avatar">a</span>
-                    <div class="appearance-answer-body">
-                      <p><span data-i18n="appearance.preview_a1">Готово! Вот базовый набор без лишнего веса: документы, зарядка</span> <code>USB-C</code><span data-i18n="appearance.preview_a2">, сменная одежда и мини-аптечка.</span></p>
-                      <div class="appearance-answer-chips">
-                        <span class="appearance-chip is-accent" data-i18n="appearance.preview_file">Чек-лист.md</span>
-                        <span class="appearance-chip" data-i18n="appearance.preview_sources">4 источника</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div class="appearance-preview-composer">
-                  <span class="appearance-preview-placeholder" data-i18n="app.prompt_placeholder">Спроси что угодно…</span>
-                  <span class="appearance-preview-send">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-                  </span>
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <div class="settings-preference-page" id="settingsAppPage" hidden>
-            <section class="settings-preference-group" aria-labelledby="appTextScale">
-              <h3 class="field-label" id="appTextScale" data-i18n="app_prefs.text_size">Размер текста</h3>
-              <div class="m3-segmented-tabs preference-segments" role="group" aria-labelledby="appTextScale">
-                <button type="button" class="m3-seg-tab" data-text-scale="0.9" data-i18n="app_prefs.text_small">Меньше</button>
-                <button type="button" class="m3-seg-tab" data-text-scale="1" data-i18n="app_prefs.text_normal">Обычный</button>
-                <button type="button" class="m3-seg-tab" data-text-scale="1.18" data-i18n="app_prefs.text_large">Крупнее</button>
-              </div>
-              <p class="appearance-sample-text" data-i18n="app_prefs.text_sample">Так будут выглядеть сообщения в чате.</p>
-            </section>
-              <label class="switch-card" for="appMotionCheckbox">
-                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.animations">Анимации</span><span class="switch-sub" data-i18n="app_prefs.animations_sub">Плавное открытие меню и панелей</span></span>
-                <span class="toggle-wrap"><input type="checkbox" id="appMotionCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
-              </label>
-              <label class="switch-card" for="appHapticsCheckbox" id="appHapticsRow" hidden>
-                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.haptics">Виброотклик</span><span class="switch-sub" data-i18n="app_prefs.haptics_sub">Короткая вибрация при важных нажатиях</span></span>
-                <span class="toggle-wrap"><input type="checkbox" id="appHapticsCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
-              </label>
-              <label class="switch-card" for="appRestoreCheckbox">
-                <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.restore_chat">Открывать последний чат</span><span class="switch-sub" data-i18n="app_prefs.restore_chat_sub">Возвращаться к нему при запуске</span></span>
-                <span class="toggle-wrap"><input type="checkbox" id="appRestoreCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
-              </label>
-              <section id="androidDictationSettings" hidden>
-                <label class="switch-card" for="localDictationCheckbox">
-                  <span class="switch-meta"><span class="switch-label" data-i18n="app_prefs.offline_dictation">Офлайн-диктовка</span><span class="switch-sub" data-i18n="app_prefs.offline_dictation_sub">Распознаёт речь на устройстве с TinyASR</span></span>
-                  <span class="toggle-wrap"><input type="checkbox" id="localDictationCheckbox" class="toggle-input"><span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span></span>
-                </label>
-                <div id="localDictationLanguageRow" class="settings-preference-group" hidden>
-                  <label class="field-label" id="localDictationLanguageLabel" data-i18n="app_prefs.dictation_lang">Язык диктовки</label>
-                  <div class="m3-select" id="localDictationLanguage" data-aria-labelledby="localDictationLanguageLabel"></div>
-                  <button type="button" class="btn-secondary" id="localDictationDownload" data-i18n="app_prefs.download_lang_pack">Скачать языковой пакет</button>
-                </div>
-              </section>
           </div>
         </div>
 
@@ -1248,7 +1246,7 @@
       <div class="modal-inner">
         <div class="modal-header">
           <h2 class="modal-title agent-dl-title" id="agentDownloadTitle">
-            <span>αezαkαmi</span><span class="agent-dl-sub">agent<sup class="agent-dl-beta" title="Бета-клиент" data-i18n-title="agent_dl.beta_title">β</sup></span>
+            <span>αezαkαmi</span><span class="agent-dl-sub">agent</span>
           </h2>
           <button class="icon-btn close-modal-btn" id="closeAgentDownloadBtn" type="button" aria-label="Закрыть" data-i18n-aria-label="app.close">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -1415,11 +1413,11 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="i18n.js?v=113"></script>
-  <script src="config.js?v=113"></script>
-  <script src="markdown.js?v=113"></script>
-  <script src="preview.js?v=113"></script>
-  <script src="providers.js?v=113"></script>
-  <script src="app.js?v=113"></script>
+  <script src="i18n.js?v=114"></script>
+  <script src="config.js?v=114"></script>
+  <script src="markdown.js?v=114"></script>
+  <script src="preview.js?v=114"></script>
+  <script src="providers.js?v=114"></script>
+  <script src="app.js?v=114"></script>
 </body>
 </html>

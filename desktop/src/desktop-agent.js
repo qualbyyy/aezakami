@@ -5,6 +5,11 @@
 (function () {
   "use strict";
 
+  function tr(key, fallback) {
+    if (window.AezI18n?.t) return window.AezI18n.t(key, fallback);
+    return fallback;
+  }
+
   function isTouchDevice() {
     return (
       typeof window !== "undefined" &&
@@ -25,6 +30,7 @@
       ? window.AndroidAgentBridge
       : null;
   let activeAgentAbortController = null;
+  let activeAgentRunCount = 0;
   function applyAndroidInsetsObj(data) {
     if (!data || typeof data !== "object" || typeof document === "undefined") return;
     const root = document.documentElement?.style;
@@ -2525,7 +2531,7 @@
       } else {
         document.body.appendChild(dock);
       }
-      notifyUserIfHidden("Нужно подтверждение", title);
+      notifyUserIfHidden(tr("notify.approval_needed", "Нужно подтверждение"), title);
       if (signal?.aborted) finish(false);
       else allowBtn.focus();
     });
@@ -2636,7 +2642,7 @@
       } else {
         document.body.appendChild(dock);
       }
-      notifyUserIfHidden("Агент спрашивает", question);
+      notifyUserIfHidden(tr("notify.agent_asks", "Агент спрашивает"), question);
       if (signal?.aborted) finish(null);
     });
   }
@@ -2645,7 +2651,7 @@
     if (!needsApproval) {
       return { approved: true, token: null };
     }
-    const isNormalEdit = (dialogOpts?.riskLevel || "normal") === "normal";
+    const isNormalEdit = dialogOpts?.riskLevel === "normal";
     if (
       isNormalEdit &&
       trustMode === "ask" &&
@@ -4686,8 +4692,17 @@
 
       if (name === "read_image") {
         const path = String(args?.path || "").trim();
-        setLiveStepStatus(`Открываю изображение ${path}…`);
-        const res = await invoke("read_image", { path });
+        setLiveStepStatus(`${tr("agent.opening_image", "Открываю изображение")} ${path}…`);
+        let res;
+        try {
+          res = await invoke("read_image", { path });
+        } catch (err) {
+          const msg = String(err?.message || err || "");
+          if (/не является файлом|not a file/i.test(msg)) {
+            throw new Error(tr("agent.read_image_not_file", "Указанный путь не является файлом изображения. Сначала вызови list_dir или find_files и передай точный путь к PNG/JPG/WebP/GIF."));
+          }
+          throw err;
+        }
         if (Array.isArray(opts.pendingImages) && res?.dataUrl) {
           opts.pendingImages.push({ label: res.path || path, dataUrl: res.dataUrl });
         }
@@ -6039,24 +6054,36 @@
         heartbeatTimer = null;
       }
     };
-    if (typeof onDelta === "function") {
-      heartbeatTimer = setInterval(() => {
-        if (!signal?.aborted) onDelta("");
-      }, 5000);
-    }
-
-    const allowWebSearch = Boolean(webSearch) && (P.hasConfiguredWebSearch?.(settings) ?? false);
-    systemPrompt = [systemPrompt, allowWebSearch
-      ? "Используй веб-поиск только для актуальных фактов, проверки источников или по просьбе пользователя. На разговорные реплики и задачи по данному тексту отвечай напрямую."
-      : "Веб-поиск отключён для этого запроса."].filter(Boolean).join("\n");
-    const apiMessages = buildInitialOpenAIMessages(systemPrompt, messages);
-    const steps = [];
-    lastTurnSteps = steps;
-    activeAgentMsgId = getActiveAssistantMsgId();
+    let apiMessages;
+    let steps;
     let finalAnswer = "";
     let supportsNativeTools = !usesWebApi;
     let supportsReasoningEffort = true;
     let quotaUpdate = null;
+    let allowStream = !usesWebApi;
+    let hasTextFiles = false;
+    let mcpSummaryText = "";
+    try {
+      if (typeof onDelta === "function") {
+        heartbeatTimer = setInterval(() => {
+          if (!signal?.aborted) onDelta("");
+        }, 5000);
+      }
+
+      const allowWebSearch = Boolean(webSearch) && (P.hasConfiguredWebSearch?.(settings) ?? false);
+      systemPrompt = [systemPrompt, allowWebSearch
+        ? "Используй веб-поиск только для актуальных фактов, проверки источников или по просьбе пользователя. На разговорные реплики и задачи по данному тексту отвечай напрямую."
+        : "Веб-поиск отключён для этого запроса."].filter(Boolean).join("\n");
+      apiMessages = buildInitialOpenAIMessages(systemPrompt, messages);
+      steps = [];
+      lastTurnSteps = steps;
+      activeAgentMsgId = getActiveAssistantMsgId();
+      hasTextFiles = hasAnyTextFileAttachments(messages);
+      mcpSummaryText = buildMcpPromptSection(true);
+    } catch (prepErr) {
+      stopHeartbeat();
+      throw prepErr;
+    }
 
     const maxTokensRaw = Number(settings.maxTokens);
     const maxTokens =
@@ -6069,9 +6096,6 @@
         ? effortRaw
         : undefined;
 
-    const hasTextFiles = hasAnyTextFileAttachments(messages);
-    const mcpSummaryText = buildMcpPromptSection(true);
-    let allowStream = !usesWebApi;
     const buildBody = (msgs, includeTools = true, wantStream = false) => {
       const body = { messages: msgs, stream: Boolean(wantStream && allowStream) };
       if (usesWebApi) {
@@ -6506,8 +6530,8 @@
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 40);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 160);
       notifyUserIfHidden(
-        "Задача завершена",
-        summarizeSteps(steps) || "Агент закончил выполнение задачи."
+        tr("notify.task_done", "Задача завершена"),
+        summarizeSteps(steps) || tr("notify.task_done_body", "Агент закончил выполнение задачи.")
       );
     }
 
@@ -6701,8 +6725,8 @@
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 40);
       setTimeout(() => attachLiveSteps(steps, activeAgentMsgId), 160);
       notifyUserIfHidden(
-        "Задача завершена",
-        summarizeSteps(steps) || "Агент закончил выполнение задачи."
+        tr("notify.task_done", "Задача завершена"),
+        summarizeSteps(steps) || tr("notify.task_done_body", "Агент закончил выполнение задачи.")
       );
     }
 
@@ -6891,15 +6915,22 @@
           "Чтобы запустить агента, добавь свой API-ключ в «Настройки → Подключение» или привяжи Telegram-аккаунт в «Настройки → Тариф»."
         );
       }
+      if (effectiveParams.signal?.aborted) {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
       const preset = window.QChatProviders.getPreset(effectiveParams.settings.providerId);
       const localAbort = new AbortController();
       activeAgentAbortController = localAbort;
+      activeAgentRunCount += 1;
+      const runMsgId = activeAgentMsgId;
       const onOuterAbort = () => localAbort.abort();
       if (effectiveParams.signal) {
         if (effectiveParams.signal.aborted) localAbort.abort();
         else effectiveParams.signal.addEventListener("abort", onOuterAbort, { once: true });
       }
-      if (androidBridge) {
+      if (androidBridge && activeAgentRunCount === 1) {
         try {
           androidBridge.startAgentService(
             workspace ? `Папка: ${workspace.name}` : hasActiveGitHubRepo() ? `GitHub: ${githubStatus.activeRepo}` : "Выполняет задачу…"
@@ -6915,16 +6946,18 @@
         }
         return await runOpenAIAgentLoop(nextParams);
       } finally {
+        activeAgentRunCount = Math.max(0, activeAgentRunCount - 1);
         if (effectiveParams.signal) effectiveParams.signal.removeEventListener("abort", onOuterAbort);
         if (activeAgentAbortController === localAbort) {
           activeAgentAbortController = null;
-          const todo = todosByMsgId.get(activeAgentMsgId);
-          if (todo?.running) {
-            todosByMsgId.set(activeAgentMsgId, { ...todo, running: false });
-            reattachStoredSteps();
-          }
         }
-        if (androidBridge) {
+        const targetId = activeAgentMsgId || runMsgId;
+        const todo = todosByMsgId.get(targetId);
+        if (todo?.running && activeAgentRunCount === 0) {
+          todosByMsgId.set(targetId, { ...todo, running: false });
+          reattachStoredSteps();
+        }
+        if (androidBridge && activeAgentRunCount === 0) {
           try {
             androidBridge.stopAgentService();
           } catch {
@@ -6935,9 +6968,13 @@
     };
   }
 
+  let mcpRefreshSeq = 0;
+
   async function refreshMcpSnapshot(connect = false) {
+    const seq = ++mcpRefreshSeq;
     try {
       const snap = await invoke(connect ? "mcp_connect_all" : "mcp_get_snapshot");
+      if (seq !== mcpRefreshSeq) return;
       if (snap && Array.isArray(snap.servers)) {
         mcpSnapshot = snap;
         rebuildMcpToolMap();
@@ -6947,7 +6984,7 @@
         }
       }
     } catch (err) {
-      showAgentError(err);
+      if (seq === mcpRefreshSeq) showAgentError(err);
     }
   }
 
@@ -7067,12 +7104,17 @@
     if (githubMenuRow) {
       if (agentCapabilities.github) {
         githubMenuRow.hidden = false;
+        const ghBtn = githubMenuRow.querySelector(".composer-menu-item");
+        if (ghBtn) {
+          ghBtn.setAttribute("aria-pressed", String(ghActive));
+          ghBtn.classList.toggle("is-active", ghActive);
+        }
         if (ghActive) {
           const shortRepo = String(githubStatus.activeRepo || "").split("/").pop() || githubStatus.activeRepo;
           if (githubMenuLabel) githubMenuLabel.textContent = `GitHub · ${shortRepo}`;
           if (githubMenuClearBtn) githubMenuClearBtn.hidden = false;
         } else {
-          if (githubMenuLabel) githubMenuLabel.textContent = githubStatus.connected ? "GitHub · выбрать репо" : "Подключить GitHub";
+          if (githubMenuLabel) githubMenuLabel.textContent = githubStatus.connected ? tr("github.pick_repo", "GitHub · выбрать репо") : tr("github.connect", "Подключить GitHub");
           if (githubMenuClearBtn) githubMenuClearBtn.hidden = true;
         }
       } else {
@@ -7650,10 +7692,16 @@
     const fallbackAnchor = document.getElementById("mobileToolsBtn");
     const rect = rawRect.width > 0 ? rawRect : fallbackAnchor ? fallbackAnchor.getBoundingClientRect() : rawRect;
     const popW = skillsPopover.offsetWidth || 316;
-    const popH = skillsPopover.offsetHeight || 280;
+    const spaceAbove = Math.max(0, rect.top - 14);
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 14);
+    const popH = skillsPopover.scrollHeight || skillsPopover.offsetHeight || 280;
+    const openAbove = spaceAbove >= popH || spaceAbove >= spaceBelow;
+    const availH = Math.max(0, openAbove ? spaceAbove : spaceBelow);
+    skillsPopover.style.maxHeight = `${availH}px`;
+    skillsPopover.style.overflowY = "auto";
+    const clampedH = Math.min(popH, availH);
     const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
-    const spaceAbove = rect.top - 14;
-    const top = spaceAbove >= popH ? rect.top - popH - 8 : Math.max(10, rect.bottom + 8);
+    const top = openAbove ? Math.max(10, rect.top - clampedH - 8) : Math.max(10, rect.bottom + 8);
     skillsPopover.style.left = `${Math.round(left)}px`;
     skillsPopover.style.top = `${Math.round(top)}px`;
   }
@@ -7664,9 +7712,18 @@
     const header = document.createElement("div");
     header.className = "desktop-settings-head agent-settings-header";
     const stateLabel = document.createElement("span");
+    const hasConnections = Boolean(
+      workspace?.path ||
+      githubStatus?.connected ||
+      mcpSnapshot?.servers?.some((s) => canUseMcpServer(s))
+    );
     stateLabel.className = "agent-connection-state";
-    stateLabel.classList.toggle("is-active", isAgentActive());
-    stateLabel.textContent = isAgentActive() ? (agentMode === "plan" ? "План · только чтение" : "Агент активен") : "Нет подключений";
+    stateLabel.classList.toggle("is-active", isAgentActive() || hasConnections);
+    stateLabel.textContent = isAgentActive()
+      ? (agentMode === "plan" ? tr("agent.state_plan", "План · только чтение") : tr("agent.state_active", "Агент активен"))
+      : hasConnections
+        ? tr("agent.state_connected_off", "Подключено · выкл")
+        : tr("agent.state_none", "Нет подключений");
     const version = document.createElement("span");
     version.className = "agent-version";
     version.textContent = agentCapabilities.version ? `aezakami ${agentCapabilities.version}` : "aezakami";
@@ -7744,27 +7801,35 @@
     nav.setAttribute("aria-label", "Разделы агента");
     settingsSkillsPane.append(header, updateBanner, nav);
     const sections = {};
-    const selectSection = (id) => {
+    const selectSection = (id, instant = false) => {
       agentSettingsSection = id;
       for (const [key, section] of Object.entries(sections)) {
         section.panel.hidden = key !== id;
         section.button.classList.toggle("active", key === id);
         section.button.setAttribute("aria-pressed", String(key === id));
       }
+      if (typeof window.__aezSyncSelectionIndicator === "function") {
+        const activeBtn = sections[id]?.button;
+        requestAnimationFrame(() => window.__aezSyncSelectionIndicator(nav, activeBtn, instant));
+      }
     };
-    for (const [id, label] of [["connections", "Подключения"], ["rules", "Правила"], ["skills", "Навыки"]]) {
+    for (const [id, label] of [
+      ["connections", tr("agent.tab_connections", "Подключения")],
+      ["rules", tr("agent.tab_rules", "Правила")],
+      ["skills", tr("agent.tab_skills", "Навыки")],
+    ]) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "m3-seg-tab";
       button.textContent = label;
-      button.addEventListener("click", () => selectSection(id));
+      button.addEventListener("click", () => selectSection(id, false));
       const panel = document.createElement("div");
       panel.className = "agent-settings-panel";
       sections[id] = { button, panel };
       nav.appendChild(button);
       settingsSkillsPane.appendChild(panel);
     }
-    selectSection(agentSettingsSection);
+    selectSection(agentSettingsSection, true);
     const prefs = loadSkillPrefs();
     const agentPrefs = loadAgentPrefs();
     const disabledSet = new Set(prefs.disabledBuiltins);
@@ -9099,7 +9164,7 @@
       checked: agentEnabled,
       onChange: (checked) => {
         setAgentEnabled(checked);
-        notifySavedToast(checked ? "Режим агента включён" : "Режим агента выключен");
+        notifySavedToast(checked ? tr("agent.enabled_toast", "Режим агента включён") : tr("agent.disabled_toast", "Режим агента выключен"));
       },
     });
 
@@ -9752,13 +9817,8 @@
       el.classList.add("has-agent-mark");
       const sub = document.createElement("span");
       sub.className = "agent-brand-sub";
-      sub.title = "Бета-клиент";
+      sub.title = "αezαkαmi agent";
       sub.appendChild(document.createTextNode("agent"));
-      const beta = document.createElement("sup");
-      beta.className = "agent-brand-beta";
-      beta.textContent = "β";
-      beta.setAttribute("aria-label", "бета");
-      sub.appendChild(beta);
       el.appendChild(sub);
     };
     appendMark(document.querySelector(".brand-wordmark"));
@@ -9837,7 +9897,7 @@
       const ghOpenBtn = document.createElement("button");
       ghOpenBtn.type = "button";
       ghOpenBtn.className = "tool-chip composer-menu-item";
-      ghOpenBtn.setAttribute("aria-pressed", "true");
+      ghOpenBtn.setAttribute("aria-pressed", "false");
       ghOpenBtn.innerHTML = `${GITHUB_ICON_SVG}<span class="tool-chip-label">GitHub</span>`;
       githubMenuLabel = ghOpenBtn.querySelector(".tool-chip-label");
       ghOpenBtn.addEventListener("click", () => {
@@ -9875,7 +9935,7 @@
       agentToggleMenuBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         setAgentEnabled(!agentEnabled);
-        notifySavedToast(agentEnabled ? "Режим агента включён" : "Режим агента выключен");
+        notifySavedToast(agentEnabled ? tr("agent.enabled_toast", "Режим агента включён") : tr("agent.disabled_toast", "Режим агента выключен"));
       });
 
       if (!androidBridge) {
@@ -10604,7 +10664,7 @@
       agentToggleBtn.textContent = agentEnabled ? "Выключить агента" : "Включить агента";
       agentToggleBtn.addEventListener("click", () => {
         setAgentEnabled(!agentEnabled);
-        notifySavedToast(agentEnabled ? "Режим агента включён" : "Режим агента выключен");
+        notifySavedToast(agentEnabled ? tr("agent.enabled_toast", "Режим агента включён") : tr("agent.disabled_toast", "Режим агента выключен"));
         openFolderQuickPopover();
       });
 
@@ -10941,7 +11001,7 @@
             });
             if (res && !res.cancelled && res.path) {
               await selectWorkspacePath(res.path);
-              notifySavedToast(`Клонировано и открыто: ${res.path}`);
+              notifySavedToast(`${tr("github.cloned_opened", "Клонировано и открыто:")} ${res.path}`);
               close();
             }
           });
@@ -11197,7 +11257,7 @@
                   });
                   if (!gate.approved) return;
                   await invoke("github_rerun_workflow", { runId: r.id, failedOnly: true, repo: githubStatus.activeRepo, approvalToken: gate.token });
-                  notifySavedToast("Перезапуск сборки отправлен.");
+                  notifySavedToast(tr("github.rerun_sent", "Перезапуск сборки отправлен."));
                   loadTab("actions");
                 });
                 acts.append(diagBtn, rerunBtn);
@@ -11548,16 +11608,31 @@
         const info = await invoke("set_workspace_root", { path: first });
         if (info?.path) {
           applyWorkspace(info);
-          notifySavedToast(`Открыта папка: ${info.name}`);
+          notifySavedToast(`${tr("agent.folder_opened", "Открыта папка:")} ${info.name}`);
         }
       } catch {
-        // Not a folder: if inside current workspace, insert @path mention
-        if (workspace?.path && first.startsWith(workspace.path)) {
-          const rel = first.slice(workspace.path.length).replace(/^[\\/]+/, "").replace(/\\/g, "/");
-          const inp = document.getElementById("promptInput");
-          if (inp && rel) {
+        // Not a folder: never strip the leading "/" when workspace root is "/"
+        const isAudio = /\.(?:mp3|wav|ogg|m4a|flac|aac|opus)$/i.test(first);
+        if (isAudio) {
+          notifySavedToast(tr("agent.audio_drop_unsupported", "Аудиофайлы пока не поддерживаются для анализа в чате."));
+          return;
+        }
+        const root = String(workspace?.path || "").replace(/[\\/]+$/, "");
+        const hasRealWorkspace = Boolean(root && !/^[A-Za-z]:$/.test(root));
+        const inp = document.getElementById("promptInput");
+        if (inp) {
+          let labelPath = first;
+          const insideRoot = hasRealWorkspace && (
+            first.startsWith(`${root}/`) ||
+            first.startsWith(`${root}\\`) ||
+            first === root
+          );
+          if (insideRoot) {
+            labelPath = first.slice(root.length).replace(/^[\\/]+/, "").replace(/\\/g, "/");
+          }
+          if (labelPath) {
             const sep = inp.value && !/\s$/.test(inp.value) ? " " : "";
-            inp.value = `${inp.value}${sep}@${rel} `;
+            inp.value = `${inp.value}${sep}@${labelPath} `;
             inp.dispatchEvent(new Event("input", { bubbles: true }));
             inp.focus();
           }
@@ -11982,6 +12057,38 @@
     }
     ctxRow.append(ctxLabel, ctxSeg);
     strip.appendChild(ctxRow);
+
+    // Local semantic search (auto-RAG via EmbeddingGemma 270M) moved here from the main composer bar
+    const hasEmbedding = models.some((m) => m.id === "embeddinggemma-270m" && m.downloaded);
+    if (hasEmbedding) {
+      const ragRow = document.createElement("label");
+      ragRow.className = "switch-card local-rag-switch";
+      const ragMeta = document.createElement("span");
+      ragMeta.className = "switch-meta";
+      const ragTitle = document.createElement("span");
+      ragTitle.className = "switch-label";
+      ragTitle.textContent = tr("local.rag_title", "Локальный поиск по папке и чату");
+      const ragSub = document.createElement("span");
+      ragSub.className = "switch-sub";
+      ragSub.textContent = tr("local.rag_sub", "Подбирает выдержки через EmbeddingGemma для малого окна контекста");
+      ragMeta.append(ragTitle, ragSub);
+      const ragWrap = document.createElement("span");
+      ragWrap.className = "toggle-wrap";
+      const ragInput = document.createElement("input");
+      ragInput.type = "checkbox";
+      ragInput.className = "toggle-input";
+      ragInput.checked = typeof window.__aezGetLocalSearchEnabled === "function" ? window.__aezGetLocalSearchEnabled() : true;
+      ragInput.addEventListener("change", () => {
+        window.__aezSetLocalSearchEnabled?.(ragInput.checked);
+      });
+      const ragTrack = document.createElement("span");
+      ragTrack.className = "toggle-track";
+      ragTrack.setAttribute("aria-hidden", "true");
+      ragTrack.innerHTML = `<span class="toggle-thumb"></span>`;
+      ragWrap.append(ragInput, ragTrack);
+      ragRow.append(ragMeta, ragWrap);
+      strip.appendChild(ragRow);
+    }
     const usedBytes = Number(storage.usedModelsBytes) || 0;
     const freeBytes = Number(storage.freeBytes) || 0;
     const summaryParts = [];
@@ -12307,7 +12414,7 @@
           }
           repoInp.value = "";
           fileInp.value = "";
-          notifySavedToast(`Скачивание ${res.name || "модели"} начато`);
+          notifySavedToast(`${tr("local.download_started", "Скачивание начато:")} ${res.name || tr("local.model_fallback", "модель")}`);
           renderAndroidLocalPanel(container, opts);
         } catch (err) {
           addErr.textContent = err?.message || "Ошибка добавления модели";
@@ -12347,7 +12454,7 @@
     hfSaveBtn.addEventListener("click", () => {
       androidLocalBridge.setHfToken(hfInp.value.trim());
       hfInp.value = "";
-      notifySavedToast("Токен Hugging Face обновлён");
+      notifySavedToast(tr("local.hf_token_updated", "Токен Hugging Face обновлён"));
       renderAndroidLocalPanel(container, opts);
     });
     hfRow.append(hfInp, hfSaveBtn);
@@ -12435,7 +12542,7 @@
             if (typeof opts.onSelectModel === "function") {
               opts.onSelectModel(modelId, srv.baseUrl);
             }
-            notifySavedToast(`Локальная модель: ${modelId}`);
+            notifySavedToast(`${tr("local.model_selected", "Локальная модель:")} ${modelId}`);
             renderDesktopLocalPanel(container, { ...opts, activeModel: modelId, activeBaseUrl: srv.baseUrl });
           });
           chipsWrap.appendChild(btn);
@@ -12456,9 +12563,9 @@
   window.__AEZAKAMI_LOCAL_LLM_EVENT__ = (eventName) => {
     const ev = String(eventName || "");
     if (ev === "model_import_started") {
-      notifySavedToast("Импортирую файл модели…");
+      notifySavedToast(tr("local.importing_model", "Импортирую файл модели…"));
     } else if (ev === "model_imported") {
-      notifySavedToast("Модель добавлена в локальный каталог");
+      notifySavedToast(tr("local.model_added", "Модель добавлена в локальный каталог"));
     } else if (ev === "model_import_error:unsupported_format") {
       showAgentError("Поддерживаются только файлы .gguf и .litertlm");
     } else if (ev === "model_import_error:no_space") {

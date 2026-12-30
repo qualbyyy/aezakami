@@ -369,7 +369,10 @@ class AndroidPiperTts(
       }
       var track: AudioTrack? = null
       try {
-        val audio = tts.generate(text = clean, sid = 0, speed = 1.0f)
+        val audio = synchronized(engineLock) {
+          if (engine !== tts || sessionSeq.get() != mySeq || activeSessionId != id) return@execute
+          tts.generate(text = clean, sid = 0, speed = 1.0f)
+        }
         if (sessionSeq.get() != mySeq || activeSessionId != id) return@execute
         val samples = audio.samples
         val sr = audio.sampleRate
@@ -401,22 +404,37 @@ class AndroidPiperTts(
           .build()
         currentTrack = track
         track.play()
+        if (sessionSeq.get() == mySeq && activeSessionId == id) {
+          emitSpeechEvent(id, "chunk_start")
+        }
 
         var offset = 0
+        var writeFailed = false
         val chunk = 4096
         while (offset < samples.size) {
           if (sessionSeq.get() != mySeq || activeSessionId != id) break
           val len = minOf(chunk, samples.size - offset)
           val written = track.write(samples, offset, len, AudioTrack.WRITE_BLOCKING)
-          if (written <= 0) break
+          if (written <= 0) {
+            writeFailed = true
+            break
+          }
           offset += written
         }
         if (sessionSeq.get() == mySeq && activeSessionId == id) {
-          // Allow hardware ring buffer to drain briefly before signaling done
-          val drainMs = ((minBuf.toLong() * 250L) / (sr.coerceAtLeast(1) * 4L)).coerceIn(80L, 420L)
-          try { Thread.sleep(drainMs) } catch (_: InterruptedException) {}
-          if (sessionSeq.get() == mySeq && activeSessionId == id) {
-            emitSpeechEvent(id, "done")
+          if (writeFailed) {
+            emitSpeechEvent(id, "error")
+          } else {
+            val totalFrames = offset.toLong()
+            val maxWaitMs = ((totalFrames * 1000L) / sr.coerceAtLeast(1) + 400L).coerceIn(250L, 4500L)
+            val deadline = android.os.SystemClock.elapsedRealtime() + maxWaitMs
+            while (sessionSeq.get() == mySeq && activeSessionId == id && android.os.SystemClock.elapsedRealtime() < deadline) {
+              if (track.playbackHeadPosition.toLong() >= totalFrames) break
+              try { Thread.sleep(25L) } catch (_: InterruptedException) { break }
+            }
+            if (sessionSeq.get() == mySeq && activeSessionId == id) {
+              emitSpeechEvent(id, "done")
+            }
           }
         }
       } catch (_: Throwable) {

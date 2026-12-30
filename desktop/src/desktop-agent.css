@@ -2515,8 +2515,16 @@ body.is-android-app .modal-inner {
 .agent-settings-header {
   font-size: 12px;
   color: var(--md-on-surface-variant);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 10px;
+  padding-right: 4px;
+}
+.agent-settings-nav:not(.has-seg-indicator) > .m3-seg-tab.active {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
 }
 .agent-connection-state {
   display: inline-flex;

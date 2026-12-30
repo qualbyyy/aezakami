@@ -62,23 +62,43 @@ class AgentForegroundService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  private data class NotifCopy(
+    val channelName: String,
+    val channelDesc: String,
+    val title: String,
+    val stop: String,
+  )
+
+  private fun localizedCopy(): NotifCopy {
+    val lang = java.util.Locale.getDefault().language.lowercase()
+    return when (lang) {
+      "en" -> NotifCopy("Agent background tasks", "Keeps αezαkαmi agent active in the background", "αezαkαmi agent is running", "Stop")
+      "es" -> NotifCopy("Tareas en segundo plano", "Mantiene activo αezαkαmi agent al minimizar", "αezαkαmi agent está activo", "Detener")
+      "de" -> NotifCopy("Hintergrundaufgaben", "Hält αezαkαmi agent im Hintergrund aktiv", "αezαkαmi agent läuft", "Stopp")
+      "zh" -> NotifCopy("后台任务", "在后台保持 αezαkαmi agent 运行", "αezαkαmi agent 正在运行", "停止")
+      else -> NotifCopy("Фоновая работа агента", "Удерживает задачу αezαkαmi agent активной при сворачивании", "αezαkαmi agent работает", "Остановить")
+    }
+  }
+
   private fun createChannel() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-      if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+      val copy = localizedCopy()
       val ch = NotificationChannel(
         CHANNEL_ID,
-        "Фоновая работа агента",
+        copy.channelName,
         NotificationManager.IMPORTANCE_LOW
       ).apply {
-        description = "Удерживает задачу αezαkαmi agent активной при сворачивании"
+        description = copy.channelDesc
         setShowBadge(false)
       }
+      // createNotificationChannel is idempotent and refreshes localized name/description
       nm.createNotificationChannel(ch)
     }
   }
 
   private fun buildNotification(text: String): Notification {
+    val copy = localizedCopy()
     val openIntent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
@@ -100,13 +120,13 @@ class AgentForegroundService : Service() {
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("αezαkαmi agent работает")
+      .setContentTitle(copy.title)
       .setContentText(text)
       .setContentIntent(openPending)
       .setOngoing(true)
       .setSilent(true)
       .setPriority(NotificationCompat.PRIORITY_LOW)
-      .addAction(0, "Остановить", stopPending)
+      .addAction(0, copy.stop, stopPending)
       .build()
   }
 }

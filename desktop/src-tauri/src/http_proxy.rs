@@ -278,21 +278,14 @@ fn validate_target_url(raw: &str) -> Result<Url, String> {
 }
 
 fn build_client() -> Result<Client, String> {
-    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 3 {
-            return attempt.error("Слишком много перенаправлений.");
-        }
-        match validate_target_url(attempt.url().as_str()) {
-            Ok(_) => attempt.follow(),
-            Err(msg) => attempt.error(msg),
-        }
-    });
+    // Reject all automatic redirects at client level; http_proxy_stream follows
+    // same-origin redirects manually with strict validation to prevent header leaks.
     Client::builder()
         .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
         .read_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .tcp_keepalive(Duration::from_secs(TCP_KEEPALIVE_SECS))
         .pool_idle_timeout(Duration::from_secs(POOL_IDLE_TIMEOUT_SECS))
-        .redirect(redirect_policy)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Не удалось инициализировать встроенный HTTP-клиент: {e}"))
 }
@@ -336,7 +329,14 @@ pub async fn http_proxy_abort(
     Ok(false)
 }
 
-fn resolve_and_validate_target_url(raw: &str) -> Result<Url, String> {
+fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme().eq_ignore_ascii_case(b.scheme())
+        && a.host_str().map(|h| h.to_ascii_lowercase())
+            == b.host_str().map(|h| h.to_ascii_lowercase())
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+fn resolve_and_validate_target_url(raw: &str) -> Result<(Url, Vec<std::net::SocketAddr>), String> {
     let parsed = validate_target_url(raw)?;
     let host = parsed
         .host_str()
@@ -347,24 +347,43 @@ fn resolve_and_validate_target_url(raw: &str) -> Result<Url, String> {
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_string();
-    if parsed.scheme() == "http" && is_loopback_host(&host_unbracketed) {
-        return Ok(parsed);
-    }
-    if host_unbracketed.parse::<IpAddr>().is_ok() {
-        return Ok(parsed);
-    }
     let port = parsed.port_or_known_default().unwrap_or(443);
-    if let Ok(addrs) = (host_unbracketed.as_str(), port).to_socket_addrs() {
-        for addr in addrs {
-            if is_disallowed_ip(addr.ip()) {
-                return Err(
-                    "Адрес указывает на локальную или приватную сеть, запрос заблокирован."
-                        .to_string(),
-                );
-            }
+    if parsed.scheme() == "http" && is_loopback_host(&host_unbracketed) {
+        return Ok((parsed, Vec::new()));
+    }
+    if let Ok(ip) = host_unbracketed.parse::<IpAddr>() {
+        return Ok((parsed, vec![std::net::SocketAddr::new(ip, port)]));
+    }
+    let addrs: Vec<std::net::SocketAddr> = (host_unbracketed.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| "Не удалось разрешить адрес сервера (DNS).".to_string())?
+        .collect();
+    if addrs.is_empty() {
+        return Err("Не удалось разрешить адрес сервера (DNS).".to_string());
+    }
+    for addr in &addrs {
+        if is_disallowed_ip(addr.ip()) {
+            return Err(
+                "Адрес указывает на локальную или приватную сеть, запрос заблокирован."
+                    .to_string(),
+            );
         }
     }
-    Ok(parsed)
+    Ok((parsed, addrs))
+}
+
+fn build_pinned_client(host: &str, addrs: &[std::net::SocketAddr]) -> Result<Client, String> {
+    let mut b = Client::builder()
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .read_timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .tcp_keepalive(Duration::from_secs(TCP_KEEPALIVE_SECS))
+        .pool_idle_timeout(Duration::from_secs(POOL_IDLE_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::none());
+    if !addrs.is_empty() {
+        b = b.resolve_to_addrs(host, addrs);
+    }
+    b.build()
+        .map_err(|e| format!("Не удалось инициализировать встроенный HTTP-клиент: {e}"))
 }
 
 #[tauri::command]
@@ -377,7 +396,7 @@ pub async fn http_proxy_stream(
     if req_id.is_empty() || req_id.len() > 80 {
         return Err("Некорректный идентификатор запроса.".to_string());
     }
-    let url = {
+    let (url, resolved_addrs) = {
         let candidate = req.url.clone();
         tauri::async_runtime::spawn_blocking(move || resolve_and_validate_target_url(&candidate))
             .await
@@ -459,39 +478,123 @@ pub async fn http_proxy_stream(
         guard.insert(req_id.clone(), cancel_tx);
     }
 
-    let client = match get_or_build_client(&state) {
-        Ok(c) => c,
-        Err(e) => {
-            if let Ok(mut g) = state.aborts.lock() {
-                g.remove(&req_id);
+    let client = if resolved_addrs.is_empty() {
+        match get_or_build_client(&state) {
+            Ok(c) => c,
+            Err(e) => {
+                if let Ok(mut g) = state.aborts.lock() {
+                    g.remove(&req_id);
+                }
+                return Err(e);
             }
-            return Err(e);
+        }
+    } else {
+        let host_for_pin = url
+            .host_str()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        match build_pinned_client(&host_for_pin, &resolved_addrs) {
+            Ok(c) => c,
+            Err(e) => {
+                if let Ok(mut g) = state.aborts.lock() {
+                    g.remove(&req_id);
+                }
+                return Err(e);
+            }
         }
     };
 
-    let mut builder = client.request(method, url).headers(headers);
-    if let Some(body) = body_bytes {
-        builder = builder.body(body);
+    let mut current_url = url.clone();
+    let mut current_client = client;
+    let mut response = {
+        let mut builder = current_client.request(method.clone(), current_url.clone()).headers(headers.clone());
+        if let Some(ref body) = body_bytes {
+            builder = builder.body(body.clone());
+        }
+        tokio::select! {
+            res = builder.send() => res.map_err(|e| {
+                if let Ok(mut g) = state.aborts.lock() {
+                    g.remove(&req_id);
+                }
+                if e.is_timeout() {
+                    "Сервер модели не ответил вовремя (таймаут).".to_string()
+                } else {
+                    format!("Ошибка соединения с провайдером: {}", e.without_url())
+                }
+            })?,
+            _ = &mut cancel_rx => {
+                if let Ok(mut g) = state.aborts.lock() {
+                    g.remove(&req_id);
+                }
+                return Err("Запрос отменён пользователем.".to_string());
+            }
+        }
+    };
+
+    // Follow up to 3 same-origin redirects manually with strict validation and DNS pinning
+    for _ in 0..3 {
+        if !response.status().is_redirection() {
+            break;
+        }
+        let loc = match response.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) {
+            Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+            _ => break,
+        };
+        let next_raw = match current_url.join(&loc) {
+            Ok(u) => u.to_string(),
+            Err(_) => {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                return Err("Некорректный адрес перенаправления.".to_string());
+            }
+        };
+        let (next_url, next_addrs) = match tauri::async_runtime::spawn_blocking(move || resolve_and_validate_target_url(&next_raw)).await {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                return Err(e);
+            }
+            Err(e) => {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                return Err(format!("Ошибка проверки перенаправления: {e}"));
+            }
+        };
+        if !is_same_origin(&current_url, &next_url) {
+            if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+            return Err("Перенаправление на другой хост или протокол заблокировано политикой безопасности.".to_string());
+        }
+        let status = response.status();
+        let next_method = if status == reqwest::StatusCode::SEE_OTHER { Method::GET } else { method.clone() };
+        let next_host = next_url.host_str().unwrap_or("").trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+        current_client = if next_addrs.is_empty() {
+            current_client
+        } else {
+            build_pinned_client(&next_host, &next_addrs).map_err(|e| {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                e
+            })?
+        };
+        current_url = next_url;
+        let mut builder = current_client.request(next_method.clone(), current_url.clone()).headers(headers.clone());
+        if next_method != Method::GET {
+            if let Some(ref body) = body_bytes {
+                builder = builder.body(body.clone());
+            }
+        }
+        response = tokio::select! {
+            res = builder.send() => res.map_err(|e| {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                if e.is_timeout() { "Сервер модели не ответил вовремя (таймаут).".to_string() }
+                else { format!("Ошибка соединения с провайдером: {}", e.without_url()) }
+            })?,
+            _ = &mut cancel_rx => {
+                if let Ok(mut g) = state.aborts.lock() { g.remove(&req_id); }
+                return Err("Запрос отменён пользователем.".to_string());
+            }
+        };
     }
-
-    let response = tokio::select! {
-        res = builder.send() => res.map_err(|e| {
-            if let Ok(mut g) = state.aborts.lock() {
-                g.remove(&req_id);
-            }
-            if e.is_timeout() {
-                "Сервер модели не ответил вовремя (таймаут).".to_string()
-            } else {
-                format!("Ошибка соединения с провайдером: {}", e.without_url())
-            }
-        })?,
-        _ = &mut cancel_rx => {
-            if let Ok(mut g) = state.aborts.lock() {
-                g.remove(&req_id);
-            }
-            return Err("Запрос отменён пользователем.".to_string());
-        }
-    };
 
     let status = response.status().as_u16();
     let status_text = response
