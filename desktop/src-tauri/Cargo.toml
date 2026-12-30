@@ -1,6 +1,6 @@
 [package]
 name = "aezakami-ai"
-version = "0.7.2-beta1"
+version = "0.7.2-beta2"
 edition = "2021"
 description = "aezakami autonomous client with workspace agent tools"
 
@@ -25,3 +25,7 @@ tokio = { version = "1", features = ["rt", "macros", "sync"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.17"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+tinyasr = { path = "vendor/tinyasr" }

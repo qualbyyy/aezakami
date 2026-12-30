@@ -8,6 +8,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep class ru.qualby.aezakamiai.AgentForegroundService { *; }
+-keep class ru.qualby.aezakamiai.AndroidDictation { *; }
+-keep class ru.qualby.aezakamiai.AndroidDictation$AudioSource { *; }
 -keep class ru.qualby.aezakamiai.LlamaCppNative { *; }
 -keep interface ru.qualby.aezakamiai.LlamaCppNative$TokenCallback { *; }
 -keepclassmembers class * implements ru.qualby.aezakamiai.LlamaCppNative$TokenCallback {

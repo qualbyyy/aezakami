@@ -39,6 +39,7 @@ object LlamaCppNative {
     contents: Array<String>,
     addAssistant: Boolean,
   ): String
+  @JvmStatic external fun nativeCountPromptTokens(handle: Long, prompt: String): Int
   @JvmStatic external fun nativeGenerate(
     handle: Long,
     prompt: String,

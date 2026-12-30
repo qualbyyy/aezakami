@@ -19,10 +19,11 @@ dependencies = [
 
 [[package]]
 name = "aezakami-ai"
-version = "0.7.2-beta1"
+version = "0.7.2-beta2"
 dependencies = [
  "calamine",
  "futures-util",
+ "jni",
  "pdf-extract",
  "quick-xml 0.37.5",
  "reqwest 0.12.28",
@@ -31,6 +32,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tinyasr",
  "tokio",
  "zip 2.6.1",
 ]
@@ -3640,6 +3642,10 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

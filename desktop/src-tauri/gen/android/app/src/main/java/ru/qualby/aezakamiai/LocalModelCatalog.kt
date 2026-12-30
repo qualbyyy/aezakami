@@ -461,12 +461,18 @@ object LocalModelCatalog {
       }
     }
     val dir = getModelsDir(context)
-    dir.listFiles()?.forEach { f ->
+    val knownIds = curated.mapTo(mutableSetOf()) { it.id.lowercase() }
+    dir.listFiles()?.sortedBy { it.name }?.forEach { f ->
       val isLitert = f.isFile && f.name.endsWith(".litertlm", true)
       val isGguf = f.isFile && f.name.endsWith(".gguf", true)
       if ((isLitert || isGguf) && f.name.lowercase() !in knownFiles) {
         val base = f.name.substringBeforeLast('.')
-        val id = "custom:${base.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")}"
+        val legacyId = "custom:${base.lowercase().replace(Regex("[^a-z0-9._-]+"), "-")}"
+        val id = if (knownIds.add(legacyId)) legacyId else {
+          val uniqueId = "custom-file:${f.name}"
+          knownIds.add(uniqueId.lowercase())
+          uniqueId
+        }
         curated.add(
           LocalModelSpec(
             id = id,
@@ -480,8 +486,8 @@ object LocalModelCatalog {
             ramMb = 2800,
             maxContextTokens = if (isGguf) 8192 else 2048,
             supportsVision = false,
-            supportsThinking = true,
-            supportsTools = true,
+            supportsThinking = false,
+            supportsTools = false,
             prefersNpu = isLitert && (f.name.contains("sm8", true) || f.name.contains("npu", true)),
             gated = false,
             recommended = false,

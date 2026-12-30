@@ -70,6 +70,7 @@ function createAgentEnv({ androidLocalBridge = null, invokeImpl = async () => ({
       value: '',
       type: '',
       style: {},
+      dataset: {},
       children: [],
       listeners: {},
       setAttribute() {},
@@ -167,7 +168,7 @@ test('providers.js registers local_llm preset with Локально badge and ze
       stream: true,
       searchProvider: 'ddg',
     },
-    messages: [{ role: 'user', content: 'Проверь работу офлайн' }],
+    messages: [{ role: 'user', content: 'Поищи в интернете способы проверить работу офлайн' }],
     webSearch: true, // Should gracefully ignore offline search failure for local models
     onDelta: (t) => deltas.push(t),
   });
@@ -200,7 +201,8 @@ test('desktop-agent.js allows local_llm offline without registration or API key 
       totalRamBytes: 12_000_000_000,
     },
     models: [
-      { id: 'gemma-4-e2b-it', name: 'Gemma 4 E2B', role: 'chat', downloaded: true, loaded: true, sizeBytes: 2_481_885_184 },
+      { id: 'gemma-4-e2b-it', name: 'Gemma 4 E2B', role: 'chat', engine: 'litert-lm', downloaded: true, loaded: true, sizeBytes: 2_481_885_184 },
+      { id: 'qwen-gguf', name: 'Qwen GGUF', role: 'chat', engine: 'llama-cpp', downloaded: true, loaded: false },
       { id: 'embeddinggemma-270m', name: 'EmbeddingGemma 270M', role: 'embedding', downloaded: true, loaded: false, sizeBytes: 187_600_000 },
       { id: 'gemma-4-e4b-it', name: 'Gemma 4 E4B', role: 'chat', downloaded: false, loaded: false, sizeBytes: 3_486_048_256 },
     ],
@@ -225,10 +227,17 @@ test('desktop-agent.js allows local_llm offline without registration or API key 
   assert.equal(window.QChatLocalBridge.platform, 'android');
 
   const entries = window.QChatLocalBridge.getModelEntries();
-  assert.equal(entries.length, 1);
+  assert.equal(entries.length, 2);
   assert.equal(entries[0].id, 'gemma-4-e2b-it');
   assert.equal(entries[0].badge, 'Локально');
-  assert.equal(entries[0].subLabel, 'GPU');
+  assert.equal(entries[0].subLabel, 'LiteRT-LM · GPU');
+  assert.equal(entries[1].subLabel, 'llama.cpp');
+  const liteRtSnapshot = androidState.runtime;
+  androidState.runtime = { ...liteRtSnapshot, loadedModelId: 'qwen-gguf', loadedBackend: 'CPU · llama.cpp' };
+  const switched = window.QChatLocalBridge.getModelEntries();
+  assert.equal(switched[0].subLabel, 'LiteRT-LM');
+  assert.equal(switched[1].subLabel, 'llama.cpp · CPU');
+  androidState.runtime = liteRtSnapshot;
 
   const resolved = await window.QChatLocalBridge.resolveEndpoint({ providerId: 'local_llm', model: '' });
   assert.equal(resolved.baseUrl, 'http://127.0.0.1:51234/v1');
@@ -390,4 +399,50 @@ test('desktop-agent.js agentEnabled toggle disables and restores agent mode', ()
   tools.setAgentEnabled(false);
   assert.equal(tools.isAgentActive(), false);
   tools.setAgentEnabled(true);
+});
+
+
+test('web search distinguishes conversation, supplied text, and external evidence', () => {
+  const { providers } = createProvidersEnv();
+  const cases = [
+    ['ВСЕМ ХОРОШЕГО ДНЯ', false],
+    ['Сегодня устал, хочется выдохнуть', false],
+    ['Как ты думаешь, мне взять перерыв?', false],
+    ['Переведи: "найди в интернете источники"', false],
+    ['Покажи файлы в рабочей папке', false],
+    ['Кто такие передвижники', true],
+    ['Какая сейчас погода в Казани?', true],
+    ['Найди официальную документацию по WebGPU', true],
+    ['Поищи в интернете отзывы о книге', true],
+    ['Search the web for museum opening hours', true],
+    ['What is the latest release of llama.cpp?', true],
+  ];
+  for (const [content, expected] of cases) {
+    assert.equal(providers.shouldRunWebSearch(content, [{role:'user',content}]), expected, content);
+  }
+  const content = 'Поищи в интернете отзывы о книге';
+  assert.equal(providers.shouldRunWebSearch(content, [{role:'user',content}], false), false);
+  const followup = 'Поищи в интернете';
+  assert.equal(providers.shouldRunWebSearch(followup, [
+    { role: 'user', content: 'Книга про историю фотографии' }, { role: 'user', content: followup },
+  ]), true);
+  assert.equal(providers.shouldRunWebSearch('История фотографии', [{role:'user',content:'История фотографии'}], 'required'), true);
+  assert.equal(providers.shouldRunWebSearch('Что на фото?', [{
+    role: 'user', content: 'Что на фото?', attachments: [{kind:'image',dataUrl:'data:image/png;base64,AA=='}],
+  }]), false);
+});
+
+test('local evidence is bounded and deduplicated without changing source cards', () => {
+  const { providers } = createProvidersEnv();
+  const sources = [
+    { title: 'Первый', url: 'https://example.org/article?utm_source=source', snippet: 'Факт. '.repeat(120) },
+    { title: 'Дубликат', url: 'https://example.org/article', snippet: 'Повтор' },
+    { title: 'Второй', url: 'https://example.net/resources', snippet: 'Другой источник' },
+  ];
+  const compact = providers.compactSearchEvidence(sources, {maxChars: 420, maxResults: 3});
+  assert.ok(compact.length <= 420);
+  assert.match(compact, /Первый/);
+  assert.match(compact, /Второй/);
+  assert.doesNotMatch(compact, /Дубликат|https:/);
+  assert.equal(sources.length, 3);
 });

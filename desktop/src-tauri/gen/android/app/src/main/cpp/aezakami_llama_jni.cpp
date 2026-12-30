@@ -324,6 +324,21 @@ Java_ru_qualby_aezakamiai_LlamaCppNative_nativeApplyChatTemplate(
 }
 
 JNIEXPORT jint JNICALL
+Java_ru_qualby_aezakamiai_LlamaCppNative_nativeCountPromptTokens(
+    JNIEnv * env, jclass, jlong ptr, jstring jprompt
+) {
+    if (ptr == 0 || !jprompt) return -1;
+    auto * handle = reinterpret_cast<LlamaSessionHandle *>(ptr);
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    const std::string prompt = from_jstring(env, jprompt);
+    const int32_t count = llama_tokenize(
+        handle->vocab, prompt.data(), static_cast<int32_t>(prompt.size()),
+        nullptr, 0, true, true
+    );
+    return count == INT32_MIN ? -1 : -count;
+}
+
+JNIEXPORT jint JNICALL
 Java_ru_qualby_aezakamiai_LlamaCppNative_nativeGenerate(
     JNIEnv * env,
     jclass,
@@ -375,15 +390,9 @@ Java_ru_qualby_aezakamiai_LlamaCppNative_nativeGenerate(
     if (actual < 0) return -2;
     prompt_tokens.resize(static_cast<size_t>(actual));
 
-    // If prompt exceeds context budget, keep BOS + tail tokens to avoid OOM/crash
     if (static_cast<int32_t>(prompt_tokens.size()) > max_prompt_tokens) {
-        llama_token bos = prompt_tokens.front();
-        std::vector<llama_token> trimmed;
-        trimmed.reserve(static_cast<size_t>(max_prompt_tokens));
-        trimmed.push_back(bos);
-        size_t keep_tail = static_cast<size_t>(max_prompt_tokens - 1);
-        trimmed.insert(trimmed.end(), prompt_tokens.end() - keep_tail, prompt_tokens.end());
-        prompt_tokens.swap(trimmed);
+        LOGE("Rendered prompt exceeds context budget");
+        return -5;
     }
 
     // Prefill in n_batch chunks

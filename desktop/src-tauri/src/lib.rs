@@ -2,6 +2,8 @@ mod documents;
 mod github;
 mod http_proxy;
 mod local_llm;
+#[cfg(target_os = "android")]
+mod android_speech;
 mod mcp;
 mod window_chrome;
 

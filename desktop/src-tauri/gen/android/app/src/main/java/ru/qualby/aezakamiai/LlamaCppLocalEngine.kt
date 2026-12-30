@@ -13,7 +13,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.ceil
 
 object LlamaCppLocalEngine {
   private const val TAG = "AezakamiLlamaCpp"
@@ -225,7 +224,7 @@ object LlamaCppLocalEngine {
   private fun buildToolSystemBlock(tools: JSONArray?): String {
     if (tools == null || tools.length() == 0) return ""
     val sb = StringBuilder()
-    sb.append("\n\nДоступные инструменты (вызывай строго через XML-блок <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>):\n")
+    sb.append("\n\nЕсли можешь ответить сам, ответь текстом. Если для задачи нужен инструмент, вызови один из списка в формате <tool_call>{\"name\":\"имя\",\"arguments\":{}}</tool_call>. После результата продолжи задачу.\n")
     for (i in 0 until tools.length()) {
       val t = tools.optJSONObject(i) ?: continue
       val fn = t.optJSONObject("function") ?: t
@@ -233,6 +232,10 @@ object LlamaCppLocalEngine {
       if (name.isEmpty()) continue
       val desc = fn.optString("description", "").replace("\n", " ").trim().take(180)
       sb.append("- ").append(name)
+      val required = fn.optJSONObject("parameters")?.optJSONArray("required")
+      if (required != null && required.length() > 0) {
+        sb.append((0 until required.length()).joinToString(", ", "(", ")") { required.optString(it) })
+      }
       if (desc.isNotEmpty()) sb.append(": ").append(desc)
       sb.append('\n')
     }
@@ -281,6 +284,8 @@ object LlamaCppLocalEngine {
 
       val roles = mutableListOf<String>()
       val contents = mutableListOf<String>()
+      val userTurns = mutableListOf<Int>()
+      val toolNames = mutableMapOf<String, String>()
       val toolsBlock = buildToolSystemBlock(request.tools)
       var injectedTools = false
 
@@ -290,7 +295,7 @@ object LlamaCppLocalEngine {
         var text = flattenContent(m.opt("content")).trim()
 
         if (role == "tool") {
-          val tname = m.optString("name", "tool")
+          val tname = toolNames[m.optString("tool_call_id")] ?: m.optString("name", "tool")
           role = "user"
           text = "<tool_result name=\"$tname\">\n$text\n</tool_result>"
         } else if (role == "assistant") {
@@ -301,8 +306,11 @@ object LlamaCppLocalEngine {
               for (j in 0 until tcArr.length()) {
                 val tc = tcArr.optJSONObject(j) ?: continue
                 val fn = tc.optJSONObject("function") ?: continue
+                val callId = tc.optString("id", "")
+                val fnName = fn.optString("name", "")
+                if (callId.isNotEmpty() && fnName.isNotEmpty()) toolNames[callId] = fnName
                 val callObj = JSONObject()
-                  .put("name", fn.optString("name", ""))
+                  .put("name", fnName)
                   .put("arguments", try { JSONObject(fn.optString("arguments", "{}")) } catch (_: Exception) { JSONObject() })
                 append("<tool_call>").append(callObj.toString()).append("</tool_call>\n")
               }
@@ -316,6 +324,7 @@ object LlamaCppLocalEngine {
           injectedTools = true
         }
         if (text.isEmpty()) continue
+        if (m.optString("role") == "user" && !text.startsWith("<tool_result")) userTurns.add(roles.size)
         roles.add(role)
         contents.add(text)
       }
@@ -323,17 +332,50 @@ object LlamaCppLocalEngine {
       if (toolsBlock.isNotEmpty() && !injectedTools) {
         roles.add(0, "system")
         contents.add(0, "Ты локальный AI-ассистент Aezakami.$toolsBlock")
+        for (i in userTurns.indices) userTurns[i]++
       }
 
-      val prompt = LlamaCppNative.nativeApplyChatTemplate(
+      val contextLimit = loadedContextTokens
+      val temp = (request.temperature ?: 0.7).toFloat().coerceIn(0f, 2f)
+      val maxOut = (request.maxTokens ?: 1536).coerceIn(64, (contextLimit / 2).coerceAtLeast(256))
+      val inputLimit = contextLimit - maxOut - 64
+      val lead = roles.indexOfFirst { it != "system" }.let { if (it < 0) roles.size else it }
+      fun renderPrompt(from: Int): String = LlamaCppNative.nativeApplyChatTemplate(
         handle,
-        roles.toTypedArray(),
-        contents.toTypedArray(),
+        (roles.take(lead) + roles.drop(from)).toTypedArray(),
+        (contents.take(lead) + contents.drop(from)).toTypedArray(),
         true,
       )
+      fun tokenCount(prompt: String): Int = LlamaCppNative.nativeCountPromptTokens(handle, prompt)
+        .also { if (it <= 0) throw IllegalArgumentException("Не удалось измерить контекст модели.") }
 
-      val temp = (request.temperature ?: 0.7).toFloat().coerceIn(0f, 2f)
-      val maxOut = (request.maxTokens ?: 1536).coerceIn(64, (loadedContextTokens / 2).coerceAtLeast(256))
+      var prompt = renderPrompt(lead)
+      var promptTokens = tokenCount(prompt)
+      val lastUser = userTurns.lastOrNull() ?: lead
+      if (promptTokens > inputLimit) {
+        var low = 0
+        var high = userTurns.lastIndex
+        prompt = renderPrompt(lastUser)
+        while (low < high) {
+          val middle = (low + high) / 2
+          val candidate = renderPrompt(userTurns[middle])
+          if (tokenCount(candidate) <= inputLimit) {
+            high = middle
+            prompt = candidate
+          } else {
+            low = middle + 1
+          }
+        }
+      }
+      promptTokens = tokenCount(prompt)
+      if (promptTokens > inputLimit) {
+        // Leave the latest request and its tool exchange intact when only the
+        // requested answer allowance needs to shrink on a small context.
+        val remaining = contextLimit - promptTokens - 64
+        if (remaining < 64) {
+          throw IllegalArgumentException("Запрос и результаты инструментов не помещаются в контекст. Увеличь контекст или сократи ввод.")
+        }
+      }
 
       val fullContent = StringBuilder()
       val fullReasoning = StringBuilder()
@@ -355,7 +397,7 @@ object LlamaCppLocalEngine {
       val generatedCount = LlamaCppNative.nativeGenerate(
         handle,
         prompt,
-        maxOut,
+        minOf(maxOut, contextLimit - promptTokens - 64),
         temp,
         0.95f,
         40,
@@ -378,12 +420,11 @@ object LlamaCppLocalEngine {
       val durationMs = ((endNs - startNs) / 1_000_000L).coerceAtLeast(1L)
       val ttftMs = if (firstTokenNs.get() > 0L) ((firstTokenNs.get() - startNs) / 1_000_000L).coerceAtLeast(1L) else durationMs
       val genMs = if (firstTokenNs.get() > 0L) ((endNs - firstTokenNs.get()) / 1_000_000L).coerceAtLeast(1L) else durationMs
-      val estPromptTok = ceil(prompt.length / 3.6).toInt().coerceAtLeast(1)
       val outTok = generatedCount.coerceAtLeast(0)
 
       lastDurationMs = durationMs
       lastTtftMs = ttftMs
-      lastPromptTokens = estPromptTok
+      lastPromptTokens = promptTokens
       lastOutputTokens = outTok
       lastTokensPerSec = if (outTok > 0) (outTok * 1000.0) / genMs else 0.0
       totalSessionRequests += 1
@@ -393,7 +434,7 @@ object LlamaCppLocalEngine {
       return JSONObject()
         .put("content", fullContent.toString())
         .put("reasoning", fullReasoning.toString())
-        .put("promptTokens", estPromptTok)
+        .put("promptTokens", promptTokens)
         .put("outputTokens", outTok)
         .put("tokensPerSec", lastTokensPerSec)
         .put("ttftMs", ttftMs)

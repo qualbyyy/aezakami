@@ -1,6 +1,9 @@
 package ru.qualby.aezakamiai
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import android.util.Log
 import com.google.ai.edge.litertlm.ToolCall
 import org.json.JSONArray
@@ -14,6 +17,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,6 +29,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
   companion object {
     private const val TAG = "AezakamiLocalBridge"
     private const val MAX_BODY_BYTES = 16 * 1024 * 1024
+    private const val MAX_MEDIA_BYTES = 24L * 1024 * 1024
   }
 
   val authToken: String = generateToken()
@@ -32,6 +37,67 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
   @Volatile private var boundPort: Int = 0
   private val running = AtomicBoolean(false)
   private val workers = Executors.newCachedThreadPool()
+
+  private val pickedMedia = ConcurrentHashMap<String, Uri>()
+
+  fun registerPickedMedia(uris: List<Uri>): JSONArray {
+    pickedMedia.clear()
+    val result = JSONArray()
+    if (uris.isEmpty() || !start()) return result
+    for (uri in uris) {
+      if (uri.scheme != "content") continue
+      val token = UUID.randomUUID().toString()
+      pickedMedia[token] = uri
+      result.put(token)
+    }
+    return result
+  }
+
+  private fun handlePickedMedia(output: OutputStream, token: String) {
+    val uri = pickedMedia.remove(token)
+    if (uri == null) {
+      sendJson(output, 404, "Not Found", JSONObject().put("error", "Media selection expired"))
+      return
+    }
+    val resolver = appContext.contentResolver
+    val mime = resolver.getType(uri)?.lowercase().orEmpty()
+    if (!Regex("^(image|video)/[a-z0-9.+_-]+$").matches(mime)) {
+      sendJson(output, 415, "Unsupported Media Type", JSONObject().put("error", "Unsupported media"))
+      return
+    }
+    var name = "media." + (MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin")
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst()) {
+        val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (column >= 0) name = cursor.getString(column)?.take(180) ?: name
+        val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (size >= 0 && cursor.getLong(size) > MAX_MEDIA_BYTES) {
+          sendJson(output, 413, "Payload Too Large", JSONObject().put("error", "Media exceeds 24 MiB"))
+          return
+        }
+      }
+    }
+    val input = resolver.openInputStream(uri)
+    if (input == null) {
+      sendJson(output, 404, "Not Found", JSONObject().put("error", "Cannot open picked media"))
+      return
+    }
+    input.use {
+      val headers = "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\n" +
+        "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-Media-Name\r\n" +
+        "Content-Type: $mime\r\nX-Media-Name: ${Uri.encode(name)}\r\n\r\n"
+      output.write(headers.toByteArray(Charsets.US_ASCII))
+      val buffer = ByteArray(64 * 1024)
+      var remaining = MAX_MEDIA_BYTES + 1
+      while (remaining > 0) {
+        val read = it.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+        if (read < 0) break
+        output.write(buffer, 0, read)
+        remaining -= read
+      }
+      output.flush()
+    }
+  }
 
   fun start(): Boolean {
     if (running.get() && boundPort > 0) return true
@@ -49,6 +115,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
   }
 
   fun stop() {
+    pickedMedia.clear()
     running.set(false)
     try {
       serverSocket?.close()
@@ -113,6 +180,11 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
             "Unauthorized",
             JSONObject().put("error", JSONObject().put("message", "Unauthorized local bridge request")),
           )
+          return
+        }
+
+        if (method == "GET" && rawPath.startsWith("/v1/picked-media/")) {
+          handlePickedMedia(output, rawPath.substringAfterLast('/'))
           return
         }
 

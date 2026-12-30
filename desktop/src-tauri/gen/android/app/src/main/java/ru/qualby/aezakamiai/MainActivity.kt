@@ -25,6 +25,7 @@ import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
@@ -39,6 +40,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.EOFException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class MainActivity : TauriActivity() {
   private var attachedWebView: WebView? = null
@@ -50,7 +54,74 @@ class MainActivity : TauriActivity() {
   @Volatile private var lastRightDp: Float = 0f
   @Volatile private var lastImeDp: Float = 0f
 
+  private val dictation by lazy { AndroidDictation(applicationContext, ::deliverDictationEvent) }
+  private var dictationPermissionRequest: Pair<String, String>? = null
+  private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val (request, language) = dictationPermissionRequest ?: return@registerForActivityResult
+    dictationPermissionRequest = null
+    if (granted) dictation.start(request, language)
+    else deliverDictationEvent(request, "permission", "")
+  }
+
+  private fun deliverDictationEvent(request: String, event: String, text: String) {
+    val webView = attachedWebView ?: return
+    val arguments = listOf(request, event, text).joinToString(",") { JSONObject.quote(it) }
+    webView.post { webView.evaluateJavascript("window.__aezAndroidDictationEvent?.($arguments)", null) }
+  }
+
+  fun getDictationLanguages(): String = dictation.languages()
+
+  fun downloadDictation(request: String, language: String) = dictation.download(request, language)
+
+  fun startDictation(request: String, language: String) {
+    when {
+      ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ->
+        dictation.start(request, language)
+      dictationPermissionRequest != null -> deliverDictationEvent(request, "busy", "")
+      else -> {
+        dictationPermissionRequest = request to language
+        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+      }
+    }
+  }
+
+  fun stopDictation(request: String, cancelled: Boolean) {
+    if (dictationPermissionRequest?.first == request) dictationPermissionRequest = null
+    dictation.stop(request, cancelled)
+  }
+
   private val importExecutor = Executors.newSingleThreadExecutor()
+
+  private var mediaPickerRequest: String? = null
+  private val mediaPickerLauncher = registerForActivityResult(
+    ActivityResultContracts.PickMultipleVisualMedia(8)
+  ) { uris ->
+    val request = mediaPickerRequest ?: return@registerForActivityResult
+    mediaPickerRequest = null
+    val media = localBridgeServer.registerPickedMedia(uris.take(8))
+    deliverPickedMedia(request, media, if (uris.isNotEmpty() && media.length() == 0) "unavailable" else "")
+  }
+
+  private fun deliverPickedMedia(request: String, media: JSONArray, error: String = "") {
+    attachedWebView?.evaluateJavascript(
+      "window.__aezAndroidMediaPicked?.(${JSONObject.quote(request)},$media,${JSONObject.quote(error)})",
+      null,
+    )
+  }
+
+  fun launchMediaPicker(request: String) {
+    if (mediaPickerRequest != null) {
+      deliverPickedMedia(request, JSONArray(), "busy")
+      return
+    }
+    mediaPickerRequest = request
+    try {
+      mediaPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+    } catch (_: Exception) {
+      mediaPickerRequest = null
+      deliverPickedMedia(request, JSONArray(), "unavailable")
+    }
+  }
 
   private val modelFilePickerLauncher = registerForActivityResult(
     ActivityResultContracts.OpenDocument()
@@ -70,62 +141,61 @@ class MainActivity : TauriActivity() {
 
   private fun importModelFromUri(uri: Uri) {
     importExecutor.execute {
+      var temporary: File? = null
       try {
-        var displayName = "imported_model.gguf"
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-          if (cursor.moveToFirst()) {
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) {
-              val raw = cursor.getString(idx)
-              if (!raw.isNullOrBlank()) displayName = raw
-            }
-          }
+        val metadata = contentResolver.query(
+          uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null,
+        )?.use { cursor ->
+          if (!cursor.moveToFirst()) return@use null
+          val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+          Pair(if (name >= 0) cursor.getString(name) else null, if (size >= 0 && !cursor.isNull(size)) cursor.getLong(size) else null)
         }
-        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val isGguf = safeName.endsWith(".gguf", ignoreCase = true)
-        val isLitert = safeName.endsWith(".litertlm", ignoreCase = true)
-        if (!isGguf && !isLitert) {
+        val displayName = metadata?.first ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
+        val extension = displayName.substringAfterLast('.', "").lowercase()
+        if (extension !in setOf("gguf", "litertlm")) {
           notifyLocalLlmEvent("model_import_error:unsupported_format")
           return@execute
         }
-
+        val stem = displayName.substringBeforeLast('.').replace(Regex("""[^\p{L}\p{N}._-]"""), "_")
+          .trim('.', '_').take(60).ifBlank { "model" }
         val modelsDir = LocalModelCatalog.getModelsDir(applicationContext)
-        val tmpFile = File(modelsDir, "$safeName.import.part")
-        val targetFile = File(modelsDir, safeName)
+        if (metadata?.second?.let { it > modelsDir.usableSpace } == true) {
+          notifyLocalLlmEvent("model_import_error:no_space")
+          return@execute
+        }
+        val targetFile = generateSequence(0) { it + 1 }.map { index ->
+          File(modelsDir, if (index == 0) "$stem.$extension" else "${stem}_$index.$extension")
+        }.first { !it.exists() }
+        val part = File.createTempFile("model-import-", ".part", modelsDir)
+        temporary = part
         notifyLocalLlmEvent("model_import_started")
 
-        contentResolver.openInputStream(uri)?.use { input ->
-          val header = ByteArray(4)
-          val hdrRead = input.read(header)
-          if (hdrRead < 4) {
-            throw IllegalArgumentException("Файл слишком маленький")
+        contentResolver.openInputStream(uri)?.buffered()?.use { input ->
+          val header = ByteArray(4) {
+            val byte = input.read()
+            if (byte == -1) throw EOFException("Incomplete model header")
+            byte.toByte()
           }
-          if (isGguf) {
-            val magic = String(header, Charsets.US_ASCII)
-            if (magic != "GGUF") {
-              throw IllegalArgumentException("Файл не является корректным GGUF")
-            }
+          if (extension == "gguf" && String(header, Charsets.US_ASCII) != "GGUF") {
+            throw IllegalArgumentException("Invalid GGUF magic")
           }
-          FileOutputStream(tmpFile).use { out ->
-            out.write(header, 0, hdrRead)
-            val buf = ByteArray(1024 * 1024)
-            while (true) {
-              val n = input.read(buf)
-              if (n <= 0) break
-              out.write(buf, 0, n)
-            }
-            out.flush()
+          FileOutputStream(part).buffered().use { output ->
+            output.write(header)
+            input.copyTo(output, bufferSize = 256 * 1024)
           }
-        } ?: throw IllegalStateException("Не удалось открыть выбранный файл")
-
-        if (targetFile.exists()) targetFile.delete()
-        if (!tmpFile.renameTo(targetFile)) {
-          tmpFile.delete()
-          throw IllegalStateException("Не удалось сохранить файл модели")
+        } ?: throw IllegalStateException("Unable to open model")
+        val declaredSize = metadata?.second
+        if (declaredSize != null && declaredSize > 0 && part.length() != declaredSize) {
+          throw EOFException("Incomplete model file")
         }
+        if (extension == "gguf" && part.length() < 24) throw EOFException("Incomplete GGUF header")
+        Files.move(part.toPath(), targetFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
         notifyLocalLlmEvent("model_imported")
       } catch (_: Exception) {
         notifyLocalLlmEvent("model_import_error")
+      } finally {
+        temporary?.delete()
       }
     }
   }
@@ -222,7 +292,14 @@ class MainActivity : TauriActivity() {
     LlamaCppLocalEngine.onTrimMemory(level)
   }
 
+  override fun onStop() {
+    dictation.stop(cancelled = true)
+    super.onStop()
+  }
+
   override fun onDestroy() {
+    dictation.close()
+    importExecutor.shutdown()
     LiteRtLocalEngine.setStateListener(null)
     LiteRtLocalEngine.cancelActiveGeneration()
     LiteRtLocalEngine.unload("activity_destroy")
@@ -379,6 +456,29 @@ class MainActivity : TauriActivity() {
 }
 
 class AndroidAgentBridge(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun dictationLanguages(): String = activity.getDictationLanguages()
+
+  @JavascriptInterface
+  fun downloadDictation(request: String, language: String) {
+    activity.runOnUiThread { activity.downloadDictation(request, language) }
+  }
+
+  @JavascriptInterface
+  fun startDictation(request: String, language: String) {
+    activity.runOnUiThread { activity.startDictation(request, language) }
+  }
+
+  @JavascriptInterface
+  fun stopDictation(request: String, cancelled: Boolean) {
+    activity.runOnUiThread { activity.stopDictation(request, cancelled) }
+  }
+
+  @JavascriptInterface
+  fun pickMedia(request: String) {
+    if (request.length in 1..64) activity.runOnUiThread { activity.launchMediaPicker(request) }
+  }
+
   @JavascriptInterface
   fun isAvailable(): Boolean = true
 
