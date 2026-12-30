@@ -5734,10 +5734,6 @@
   function renderModelPopoverList() {
     const rawQ = els.modelPopoverSearch.value.trim();
     const q = rawQ.toLowerCase();
-    const previousScroll = els.modelPopoverList.scrollTop;
-    els.modelPopoverList.innerHTML = "";
-    els.modelPopoverList.classList.remove("has-seg-indicator");
-
     const all = getUnifiedModelEntries();
     const filtered = all.filter((e) => {
       if (!q) return true;
@@ -5747,6 +5743,22 @@
         e.group.toLowerCase().includes(q)
       );
     });
+    const hasLocalEntries = all.some((e) => e.providerId === "local_llm");
+    const renderSig = JSON.stringify({
+      q,
+      p: settings.providerId,
+      m: settings.model,
+      b: settings.baseUrl ? normalizeBaseUrl(settings.baseUrl) : "",
+      l: Boolean(window.QChatLocalBridge && hasLocalEntries),
+      items: filtered.map((e) => [e.providerId, e.id, e.group, e.label, e.subLabel || e.badge || "", e.isBuiltin ? 1 : 0, e.baseUrl || ""]),
+    });
+    if (els.modelPopoverList.dataset.renderSig === renderSig) {
+      return;
+    }
+    els.modelPopoverList.dataset.renderSig = renderSig;
+    const previousScroll = els.modelPopoverList.scrollTop;
+    els.modelPopoverList.innerHTML = "";
+    els.modelPopoverList.classList.remove("has-seg-indicator");
 
     let lastGroup = "";
     for (const entry of filtered) {
@@ -5900,15 +5912,15 @@
     const margin = 10;
     const gap = 8;
     const anchorRect = anchorEl.getBoundingClientRect();
-    // Сбрасываем ограничения перед замером реальной высоты
+    // Сбрасываем только ограничение высоты перед замером, не прыгая в (0, 0)
+    const prevMaxHeight = popover.style.maxHeight;
     popover.style.maxHeight = "";
-    popover.style.top = "0px";
-    popover.style.left = "0px";
     popover.style.right = "auto";
     popover.style.bottom = "auto";
 
     const popW = popover.offsetWidth || 290;
     const popH = Math.max(popover.scrollHeight, popover.offsetHeight) || 220;
+    if (prevMaxHeight) popover.style.maxHeight = prevMaxHeight;
 
     const align =
       preferredAlign === "auto"
@@ -9630,13 +9642,11 @@
 
     // Вложения: кнопка, drag-and-drop, Ctrl+V картинки
     const androidMediaBtn = $("attachMediaBtn");
+    const mediaInput = $("mediaInput");
     const androidMediaBridge = window.AndroidAgentBridge;
     const androidLocalBridge = window.AndroidLocalLlmBridge;
     if (typeof androidMediaBridge?.pickMedia === "function" && typeof androidLocalBridge?.getBridgeInfo === "function") {
       androidMediaBtn.hidden = false;
-      els.attachBtn.querySelector(".tool-chip-label").textContent = "Файлы";
-      els.attachBtn.title = "Прикрепить файлы";
-      els.attachBtn.setAttribute("aria-label", "Прикрепить файлы");
       els.fileInput.removeAttribute("accept");
       let pick = null;
       androidMediaBtn.addEventListener("click", () => {
@@ -9698,6 +9708,21 @@
           updateComposerState();
         }
       };
+    } else if (androidMediaBtn && mediaInput) {
+      androidMediaBtn.hidden = false;
+      androidMediaBtn.addEventListener("click", () => {
+        const capabilities = currentMediaCapabilities();
+        if (capabilities?.image === false && capabilities.video === false) {
+          showToast(rejectedMedia("image", capabilities), "error");
+          return;
+        }
+        closeMobileToolsDrawer();
+        mediaInput.click();
+      });
+      mediaInput.addEventListener("change", () => {
+        addFiles(mediaInput.files);
+        mediaInput.value = "";
+      });
     }
     els.attachBtn.addEventListener("click", () => {
       closeMobileToolsDrawer();
