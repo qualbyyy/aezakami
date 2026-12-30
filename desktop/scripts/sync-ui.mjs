@@ -23,6 +23,7 @@ const filesToCopy = [
   "index.html",
   "theme-init.js",
   "style.css",
+  "i18n.js",
   "config.js",
   "markdown.js",
   "preview.js",
@@ -46,6 +47,17 @@ for (const rel of optionalNestedAssets) {
     const to = path.join(distDir, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(from, to);
+  }
+}
+
+const localesSrcDir = path.join(webChatDir, "locales");
+if (fs.existsSync(localesSrcDir)) {
+  const localesDestDir = path.join(distDir, "locales");
+  fs.mkdirSync(localesDestDir, { recursive: true });
+  for (const file of fs.readdirSync(localesSrcDir)) {
+    if (file.endsWith(".json")) {
+      fs.copyFileSync(path.join(localesSrcDir, file), path.join(localesDestDir, file));
+    }
   }
 }
 
@@ -114,6 +126,8 @@ html = html.replace(/(href=["']favicon\.svg)\?v=\d+"/g, '$1"');
 html = html.replace(/(href=["']manifest\.webmanifest)\?v=\d+"/g, '$1"');
 html = html.replace(/(href=["']assets\/logo\/apple-touch-icon\.png)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']theme-init\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']i18n\.js)\?v=\d+"/g, '$1"');
+html = html.replace(/(src=["']config\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']app\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']providers\.js)\?v=\d+"/g, '$1"');
 html = html.replace(/(src=["']preview\.js)\?v=\d+"/g, '$1"');

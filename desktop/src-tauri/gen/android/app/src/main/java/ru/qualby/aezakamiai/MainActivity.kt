@@ -62,6 +62,8 @@ class MainActivity : TauriActivity() {
   @Volatile private var lastImeDp: Float = 0f
 
   private val dictation by lazy { AndroidDictation(applicationContext, ::deliverDictationEvent) }
+  @Volatile private var piperTts: AndroidPiperTts? = null
+  private val piperLock = Any()
   private var speechOutput: AndroidSpeechOutput? = null
   private var dictationPermissionRequest: Pair<String, String>? = null
   private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -79,24 +81,64 @@ class MainActivity : TauriActivity() {
 
   fun getDictationLanguages(): String = dictation.languages()
 
-  private fun ensureSpeechOutput(): AndroidSpeechOutput {
-    return speechOutput ?: AndroidSpeechOutput(applicationContext) { id, event ->
-      val webView = attachedWebView ?: return@AndroidSpeechOutput
-      val args = listOf(id, event).joinToString(",") { JSONObject.quote(it) }
-      webView.post { webView.evaluateJavascript("window.__aezAndroidSpeechEvent?.($args)", null) }
-    }.also { speechOutput = it }
+  private fun deliverSpeechEvent(id: String, event: String) {
+    val webView = attachedWebView ?: return
+    val args = listOf(id, event).joinToString(",") { JSONObject.quote(it) }
+    webView.post { webView.evaluateJavascript("window.__aezAndroidSpeechEvent?.($args)", null) }
   }
 
+  private fun deliverPiperEvent(request: String, event: String, data: String) {
+    val webView = attachedWebView ?: return
+    val args = listOf(request, event, data).joinToString(",") { JSONObject.quote(it) }
+    webView.post { webView.evaluateJavascript("window.__aezAndroidPiperEvent?.($args)", null) }
+  }
+
+  private fun ensurePiperTts(): AndroidPiperTts {
+    piperTts?.let { return it }
+    synchronized(piperLock) {
+      return piperTts ?: AndroidPiperTts(applicationContext, ::deliverSpeechEvent, ::deliverPiperEvent).also { piperTts = it }
+    }
+  }
+
+  private fun ensureSpeechOutput(): AndroidSpeechOutput {
+    return speechOutput ?: AndroidSpeechOutput(applicationContext, ::deliverSpeechEvent).also { speechOutput = it }
+  }
+
+  fun getPiperVoices(): String = ensurePiperTts().packsJson()
+  fun downloadPiperVoice(request: String, language: String) = ensurePiperTts().download(request, language)
+  fun deletePiperVoice(language: String): Boolean = ensurePiperTts().deletePack(language)
+
   fun speakText(request: String, text: String, language: String, offline: Boolean) {
-    runOnUiThread { ensureSpeechOutput().start(request, text.take(32_000), language, offline) }
+    runOnUiThread {
+      val trimmed = text.take(32_000)
+      val piper = ensurePiperTts()
+      if (piper.isInstalled(language)) {
+        speechOutput?.stop()
+        if (piper.speak(request, trimmed, language, append = false)) return@runOnUiThread
+      }
+      piper.stop()
+      ensureSpeechOutput().start(request, trimmed, language, offline)
+    }
   }
 
   fun enqueueSpeech(request: String, text: String, language: String, offline: Boolean) {
-    runOnUiThread { ensureSpeechOutput().enqueue(request, text.take(32_000), language, offline) }
+    runOnUiThread {
+      val trimmed = text.take(32_000)
+      val piper = ensurePiperTts()
+      if (piper.isInstalled(language)) {
+        speechOutput?.stop()
+        if (piper.speak(request, trimmed, language, append = true)) return@runOnUiThread
+      }
+      piper.stop()
+      ensureSpeechOutput().enqueue(request, trimmed, language, offline)
+    }
   }
 
   fun stopSpeech() {
-    runOnUiThread { speechOutput?.stop() }
+    runOnUiThread {
+      piperTts?.stop()
+      speechOutput?.stop()
+    }
   }
 
   fun downloadDictation(request: String, language: String) = dictation.download(request, language)
@@ -593,6 +635,18 @@ class AndroidAgentBridge(private val activity: MainActivity) {
 
   @JavascriptInterface
   fun stopSpeech() { activity.runOnUiThread { activity.stopSpeech() } }
+
+  @JavascriptInterface
+  fun getPiperVoices(): String = activity.getPiperVoices()
+
+  @JavascriptInterface
+  fun downloadPiperVoice(request: String, language: String) {
+    activity.runOnUiThread { activity.downloadPiperVoice(request, language) }
+  }
+
+  @JavascriptInterface
+  fun deletePiperVoice(language: String): Boolean = activity.deletePiperVoice(language)
+
   @JavascriptInterface
   fun dictationLanguages(): String = activity.getDictationLanguages()
 

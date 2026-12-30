@@ -6250,7 +6250,7 @@ button.badge {
   .voice-transcript-new { animation: none; }
 }
 
-.composer-card.is-live-voice .composer-pill-row {
+.composer-card.is-live-voice:has(.live-voice-strip:not([hidden])) .composer-pill-row {
   display: none;
 }
 
@@ -9699,7 +9699,8 @@ button.sidebar-download-desktop {
   display: flex;
   align-items: stretch;
   justify-content: center;
-  animation: liveOverlayIn 240ms var(--ease-standard) both;
+  backdrop-filter: blur(22px) saturate(1.12);
+  -webkit-backdrop-filter: blur(22px) saturate(1.12);
 }
 
 .live-voice-overlay[hidden] {
@@ -9713,9 +9714,7 @@ button.sidebar-download-desktop {
   justify-content: space-between;
   align-items: center;
   padding: max(18px, var(--safe-top)) max(20px, var(--safe-right)) max(26px, calc(var(--safe-bottom) + 14px)) max(20px, var(--safe-left));
-  background: color-mix(in srgb, var(--md-surface) 74%, transparent);
-  backdrop-filter: blur(22px) saturate(1.12);
-  -webkit-backdrop-filter: blur(22px) saturate(1.12);
+  background: color-mix(in srgb, var(--md-surface) 35%, transparent);
 }
 
 .live-voice-topbar {
@@ -10039,7 +10038,6 @@ button.sidebar-download-desktop {
   gap: 8px;
   cursor: pointer;
   transition:
-    border-radius 240ms var(--spring-spatial),
     background-color 180ms var(--ease-standard),
     color 180ms var(--ease-standard),
     transform 180ms var(--spring-fast-spatial),
@@ -10063,7 +10061,7 @@ button.sidebar-download-desktop {
 
 .live-voice-overlay[data-phase="speaking"] .live-dock-main,
 .live-voice-overlay[data-phase="waiting"] .live-dock-main {
-  border-radius: 18px;
+  border-radius: var(--shape-pill);
   background: var(--md-primary-container);
   color: var(--md-on-primary-container);
 }

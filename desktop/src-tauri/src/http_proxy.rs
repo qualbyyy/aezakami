@@ -39,6 +39,7 @@ const ALLOWED_WEB_PREFIXES: &[&str] = &[
     "/web/personas",
     "/web/projects",
     "/web/live-voice",
+    "/web/tts",
     "/web/avatar",
     "/web/bot",
 ];

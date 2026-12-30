@@ -1374,6 +1374,28 @@
     return res.ok ? res.blob() : null;
   }
 
+  async function fetchWebTts(settings, { text, lang, voice, gender, rate, signal } = {}) {
+    const webApiUrl = getWebApiUrl(settings);
+    if (!webApiUrl) throw new Error("Не задан адрес сервера TTS");
+    const cleanText = String(text || "").trim().slice(0, 1500);
+    if (!cleanText) throw new Error("Пустой текст для озвучки");
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      "/tts",
+      {
+        method: "POST",
+        body: JSON.stringify({ text: cleanText, lang, voice, gender, rate }),
+        signal: signal || AbortSignal.timeout(18_000),
+      },
+      buildWebHeaders(settings, true),
+      { settings }
+    );
+    if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (!blob || blob.size < 256) throw new Error("Пустой аудио-ответ TTS");
+    return blob;
+  }
+
   async function fetchWebStatus(settings) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) throw new Error("Не задан адрес сервера встроенной модели");
@@ -2739,6 +2761,7 @@
     fetchWebStatus,
     updateLiveVoiceLease,
     fetchWebAvatar,
+    fetchWebTts,
     requestWebPro,
     createWebStarsInvoice,
     revokeWebToken,

@@ -9,7 +9,7 @@
 **Чат и агент для работы с нейросетями по своим API-ключам и локально на устройстве, сделанные для русскоязычных пользователей.**
 
 [![Открыть веб-чат](https://img.shields.io/badge/Веб--чат-chat.qualby.ru-0D3358?style=for-the-badge)](https://chat.qualby.ru/)
-[![Релизы](https://img.shields.io/badge/Скачать-v0.7.3-1D4ED8?style=for-the-badge)](https://github.com/qualbyyy/aezakami/releases/latest)
+[![Релизы](https://img.shields.io/badge/Скачать-v0.7.4-1D4ED8?style=for-the-badge)](https://github.com/qualbyyy/aezakami/releases/latest)
 [![Telegram-бот](https://img.shields.io/badge/Telegram-@aezakamiaibot-26A5E4?style=for-the-badge)](https://t.me/aezakamiaibot)
 
 </div>
@@ -27,8 +27,10 @@
 * один интерфейс в браузере, на компьютере, на Android и в Telegram;
 * переключение между облачными и локальными моделями прямо во время работы;
 * агент с доступом к локальной папке, GitHub и MCP-серверам на ПК и Android;
+* живые нейроголоса в вебе, на ПК и на Android (потоковый Edge Neural онлайн и офлайн-пакеты Piper VITS на телефоне);
+* интерфейс на 5 языках (Русский, English, 中文, Español, Deutsch) с автоопределением языка речи и озвучки;
 * контроль трат в рублях по вашим тарифам, чтобы понимать, во сколько обходятся запросы;
-* понятные настройки на русском языке без лишнего шума.
+* понятные настройки без лишнего шума.
 
 ## Какие модели можно подключить
 

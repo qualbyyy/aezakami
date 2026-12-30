@@ -2072,9 +2072,67 @@
     els.artifactFrame.hidden = false;
   }
 
+  let activeNeuralAudio = null;
+  let activeNeuralAudioUrl = null;
+  let activeNeuralAbort = null;
+
+  function detectSpeechLang(text) {
+    const i18n = window.AezI18n;
+    const base = i18n?.detectLanguage
+      ? i18n.detectLanguage(text, i18n.getLanguage?.() || "ru")
+      : (/[а-яё]/i.test(String(text || "")) ? "ru" : "en");
+    const bcp47 = i18n?.getBcp47 ? i18n.getBcp47(base) : (base === "ru" ? "ru-RU" : "en-US");
+    return { base, bcp47 };
+  }
+
+  function stopNeuralAudio() {
+    if (activeNeuralAbort) {
+      try { activeNeuralAbort.abort(); } catch { /* ignore */ }
+      activeNeuralAbort = null;
+    }
+    if (activeNeuralAudio) {
+      try { activeNeuralAudio.pause(); activeNeuralAudio.src = ""; } catch { /* ignore */ }
+      activeNeuralAudio = null;
+    }
+    if (activeNeuralAudioUrl) {
+      try { URL.revokeObjectURL(activeNeuralAudioUrl); } catch { /* ignore */ }
+      activeNeuralAudioUrl = null;
+    }
+  }
+
+  function playAudioBlob(blob, signal) {
+    return new Promise((resolve) => {
+      if (!blob || signal?.aborted || typeof Audio !== "function") return resolve(false);
+      stopNeuralAudio();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      activeNeuralAudio = audio;
+      activeNeuralAudioUrl = url;
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        if (activeNeuralAudio === audio) {
+          activeNeuralAudio = null;
+          activeNeuralAudioUrl = null;
+        }
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        resolve(ok);
+      };
+      signal?.addEventListener("abort", () => {
+        try { audio.pause(); } catch { /* ignore */ }
+        finish(false);
+      }, { once: true });
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      Promise.resolve(audio.play()).catch(() => finish(false));
+    });
+  }
+
   function stopSpeaking() {
     const job = speechJob;
     speechJob = null;
+    stopNeuralAudio();
     window.speechSynthesis?.cancel();
     window.AndroidAgentBridge?.stopSpeech?.();
     activeSpeakMsgId = null;
@@ -2085,13 +2143,14 @@
   function speakResponse(content, offline = false, messageId = null) {
     stopSpeaking();
     const text = stripThinkBlocks(String(content || ""))
-      .replace(/```[\s\S]*?```/g, " [блок кода] ")
+      .replace(/```[\s\S]*?```/g, " ")
       .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
       .replace(/[#*_`>~]/g, "").trim();
     if (!text) return Promise.resolve(false);
-    const language = /[а-яё]/i.test(text) ? "ru-RU" : "en-US";
+    const { base: baseLang, bcp47: language } = detectSpeechLang(text);
     const bridge = window.AndroidAgentBridge;
     const synth = window.speechSynthesis;
+    const t = (k, fb) => (window.AezI18n?.t ? window.AezI18n.t(k, fb) : fb);
     return new Promise((resolve) => {
       const id = uid();
       const job = { id, resolve };
@@ -2101,34 +2160,64 @@
         activeSpeakMsgId = null;
         document.querySelectorAll(".msg-speak-btn.active").forEach((el) => el.classList.remove("active"));
         if (event !== "done") {
-          showToast(event === "missing_voice" ? "Установи голос для этого языка в настройках синтеза речи" : "Не удалось озвучить ответ", "error");
+          showToast(
+            event === "missing_voice"
+              ? t("tts.missing_voice", "Установи голос для этого языка в настройках синтеза речи")
+              : t("tts.error", "Не удалось озвучить ответ"),
+            "error"
+          );
         }
         resolve(event === "done");
       };
+      const runFallback = () => {
+        if (speechJob !== job) return;
+        if (typeof bridge?.speakText === "function") {
+          window.__aezAndroidSpeechEvent = (request, event) => {
+            if (request === id) done(event);
+          };
+          bridge.speakText(id, text, language, offline);
+          return;
+        }
+        if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+          done("error");
+          return;
+        }
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = language;
+        const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
+        utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
+        if (offline && !utterance.voice) {
+          done("missing_voice");
+          return;
+        }
+        utterance.onend = () => done("done");
+        utterance.onerror = () => done("error");
+        synth.speak(utterance);
+      };
+
       speechJob = job;
       activeSpeakMsgId = messageId;
-      if (typeof bridge?.speakText === "function") {
-        window.__aezAndroidSpeechEvent = (request, event) => {
-          if (request === id) done(event);
-        };
-        bridge.speakText(id, text, language, offline);
+
+      if (!offline && typeof QChatProviders?.fetchWebTts === "function" && typeof Audio === "function") {
+        const ac = new AbortController();
+        activeNeuralAbort = ac;
+        QChatProviders.fetchWebTts(getRuntimeSettings(), { text: text.slice(0, 1400), lang: baseLang, signal: ac.signal })
+          .then((blob) => {
+            if (speechJob !== job) return false;
+            return playAudioBlob(blob, ac.signal);
+          })
+          .then((ok) => {
+            if (speechJob !== job || ac.signal.aborted) return;
+            if (ok) done("done");
+            else runFallback();
+          })
+          .catch(() => {
+            if (speechJob !== job || ac.signal.aborted) return;
+            runFallback();
+          });
         return;
       }
-      if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
-        done("error");
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = language;
-      const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
-      utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
-      if (offline && !utterance.voice) {
-        done("missing_voice");
-        return;
-      }
-      utterance.onend = () => done("done");
-      utterance.onerror = () => done("error");
-      synth.speak(utterance);
+      runFallback();
     });
   }
 
@@ -2177,6 +2266,11 @@
     const id = uid();
     const bridge = window.AndroidAgentBridge;
     const synth = window.speechSynthesis;
+    const useNeuralOnline = !offline && typeof QChatProviders?.fetchWebTts === "function" && typeof Audio === "function";
+    const neuralQueue = [];
+    const neuralAbort = useNeuralOnline ? new AbortController() : null;
+    if (neuralAbort) activeNeuralAbort = neuralAbort;
+    let neuralPlaying = false;
     let closed = false;
     let errored = false;
     let finishRequested = false;
@@ -2196,13 +2290,14 @@
     const job = { id, resolve: resolveDone };
     speechJob = job;
 
+    const t = (k, fb) => (window.AezI18n?.t ? window.AezI18n.t(k, fb) : fb);
     const fail = (event) => {
       if (closed || errored) return;
       errored = true;
       showToast(
         event === "missing_voice"
-          ? "Установи голос для этого языка в настройках синтеза речи"
-          : "Не удалось озвучить ответ",
+          ? t("tts.missing_voice", "Установи голос для этого языка в настройках синтеза речи")
+          : t("tts.error", "Не удалось озвучить ответ"),
         "error"
       );
       resolveDone(false);
@@ -2220,12 +2315,90 @@
       };
     }
 
+    const playFallbackSentence = (clean, language) =>
+      new Promise((resolve) => {
+        if (closed || errored) return resolve(false);
+        if (typeof bridge?.enqueueSpeech === "function") {
+          const prevHandler = window.__aezAndroidSpeechEvent;
+          window.__aezAndroidSpeechEvent = (request, event) => {
+            if (request !== id) return prevHandler?.(request, event);
+            if (event === "done") resolve(true);
+            else if (event !== "chunk_done") resolve(false);
+          };
+          bridge.enqueueSpeech(id, clean, language, offline);
+          return;
+        }
+        if (typeof bridge?.speakText === "function") {
+          window.__aezAndroidSpeechEvent = (request, event) => {
+            if (request !== id) return;
+            resolve(event === "done");
+          };
+          bridge.speakText(id, clean, language, offline);
+          return;
+        }
+        if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return resolve(false);
+        const utterance = new SpeechSynthesisUtterance(clean);
+        utterance.lang = language;
+        const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
+        utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
+        if (offline && !utterance.voice) return resolve(false);
+        utterance.onend = () => resolve(true);
+        utterance.onerror = () => resolve(false);
+        synth.speak(utterance);
+      });
+
+    const pumpNeuralQueue = async () => {
+      if (neuralPlaying) return;
+      neuralPlaying = true;
+      try {
+        while (!closed && !errored && neuralQueue.length > 0) {
+          const item = neuralQueue.shift();
+          let played = false;
+          try {
+            const blob = await item.promise;
+            if (closed || errored) break;
+            if (blob) played = await playAudioBlob(blob, neuralAbort?.signal);
+          } catch {
+            played = false;
+          }
+          if (closed || errored) break;
+          if (!played) {
+            await playFallbackSentence(item.clean, item.language);
+          }
+          if (closed || errored) break;
+          completedCount += 1;
+          if (finishRequested && completedCount >= enqueuedCount && neuralQueue.length === 0) {
+            resolveDone(true);
+            return;
+          }
+        }
+      } finally {
+        neuralPlaying = false;
+        if (!closed && !errored && finishRequested && completedCount >= enqueuedCount && neuralQueue.length === 0) {
+          resolveDone(true);
+        }
+      }
+    };
+
     return {
       pushSentence(rawSentence) {
         if (closed || errored) return false;
         const clean = cleanTextForSpeech(rawSentence);
         if (!clean) return false;
-        const language = /[а-яё]/i.test(clean) ? "ru-RU" : "en-US";
+        const { base: baseLang, bcp47: language } = detectSpeechLang(clean);
+
+        if (useNeuralOnline) {
+          enqueuedCount += 1;
+          const promise = QChatProviders.fetchWebTts(getRuntimeSettings(), {
+            text: clean.slice(0, 1400),
+            lang: baseLang,
+            signal: neuralAbort?.signal,
+          }).catch(() => null);
+          neuralQueue.push({ clean, language, promise });
+          void pumpNeuralQueue();
+          return true;
+        }
+
         if (typeof bridge?.enqueueSpeech === "function") {
           enqueuedCount += 1;
           bridge.enqueueSpeech(id, clean, language, offline);
@@ -2266,7 +2439,7 @@
           resolveDone(false);
           return donePromise;
         }
-        if (completedCount >= enqueuedCount) {
+        if (completedCount >= enqueuedCount && neuralQueue.length === 0) {
           resolveDone(true);
         }
         return donePromise;
@@ -2274,6 +2447,8 @@
       stop() {
         if (closed) return;
         closed = true;
+        try { neuralAbort?.abort(); } catch { /* ignore */ }
+        neuralQueue.length = 0;
         stopSpeaking();
         resolveDone(false);
       },
@@ -2367,6 +2542,21 @@
     if (!isConfigured()) return null;
     if (isBuiltinMode() || isPremiumProviderMode()) return webStatus?.linked && webStatus?.isPro ? "plus" : null;
     return isAnyLocalMode() ? "local" : "byok";
+  }
+
+  function releaseLiveVoiceLease(session) {
+    if (!session || session.access !== "plus" || session.expires <= Date.now()) return;
+    const refundSec = Math.max(0, Math.floor((session.expires - Date.now()) / 1000));
+    session.remaining = Math.max(0, (Number(session.remaining) || 0) + refundSec);
+    session.expires = 0;
+    void QChatProviders.updateLiveVoiceLease(session.settings, session.id, true).catch(() => {});
+  }
+
+  function isLiveVoiceActivelyUsed(session) {
+    if (!session) return false;
+    if (session.phase === "waiting" || session.phase === "speaking") return true;
+    if (session.phase === "listening" && String(session.transcript || "").trim().length > 0) return true;
+    return false;
   }
 
   function updateLiveVoiceStrip() {
@@ -2556,7 +2746,16 @@
       if (!(await renewLiveVoice(session))) return;
       session.timer = setInterval(() => {
         if (liveVoice !== session) return;
-        if (Date.now() >= session.expires - 5000) void renewLiveVoice(session);
+        const active = isLiveVoiceActivelyUsed(session);
+        if (active) {
+          session.idleSince = 0;
+          if (Date.now() >= session.expires - 5000) void renewLiveVoice(session);
+        } else if (session.phase === "paused") {
+          releaseLiveVoiceLease(session);
+        } else if (session.phase === "listening") {
+          if (!session.idleSince) session.idleSince = Date.now();
+          if (Date.now() - session.idleSince >= 3000) releaseLiveVoiceLease(session);
+        }
         updateLiveVoiceStrip();
       }, 350);
     }
@@ -2651,6 +2850,7 @@
     }
     stopSpeaking();
     session.phase = "paused";
+    releaseLiveVoiceLease(session);
     updateLiveVoiceStrip();
   }
 
@@ -3051,7 +3251,7 @@
 
     const rec = new SpeechRec();
     recognition = rec;
-    rec.lang = "ru-RU";
+    rec.lang = window.AezI18n?.getBcp47 ? window.AezI18n.getBcp47() : (navigator?.language || "ru-RU");
     rec.interimResults = true;
     rec.continuous = !isMobileUa && !liveVoice;
     if (liveVoice?.access === "local") rec.processLocally = true;
@@ -4276,7 +4476,7 @@
     const isPlus = Boolean(webStatus?.isPro) || isPremium;
     const isLinked = Boolean(webStatus?.linked);
     const dayUsed = Number(webStatus?.quota?.dayUsed ?? 0);
-    const dayLimit = Number(webStatus?.quota?.dailyLimit ?? (isPlus ? 300 : isLinked ? 50 : 25));
+    const dayLimit = Number(webStatus?.quota?.dailyLimit ?? (isPlus ? 150 : isLinked ? 40 : 15));
     const syncedNick =
       webStatus?.linked
         ? webStatus.username || (webStatus.telegramId ? `ID ${webStatus.telegramId}` : "")
@@ -4320,11 +4520,12 @@
         avatarEl.textContent = ch || "A";
       }
     }
+    const tierLabel = isPremium ? "Премиум" : isPlus ? "Plus" : isLinked ? "Стандарт" : "Гость";
     if (syncedNick) {
       els.sidebarTariffLabel.textContent = syncedNick;
-      els.sidebarTariffQuota.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
+      els.sidebarTariffQuota.textContent = tierLabel;
     } else {
-      els.sidebarTariffLabel.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
+      els.sidebarTariffLabel.textContent = tierLabel;
       els.sidebarTariffQuota.textContent = "";
     }
 
@@ -4453,14 +4654,14 @@
     const isPlus = Boolean(webStatus?.isPro) || isPremium;
     const linked = Boolean(webStatus?.linked);
     const quota = webStatus?.quota || {
-      rpmLimit: isPlus ? 20 : 5,
-      dailyLimit: isPlus ? 300 : linked ? 50 : 25,
+      rpmLimit: isPlus ? 15 : linked ? 5 : 3,
+      dailyLimit: isPlus ? 150 : linked ? 40 : 15,
       dayUsed: 0,
-      imageDailyLimit: isPlus ? 20 : linked ? 5 : 2,
+      imageDailyLimit: isPlus ? 15 : linked ? 3 : 0,
       imageDayUsed: 0,
     };
 
-    els.tariffPlanBadge.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : "Стандарт";
+    els.tariffPlanBadge.textContent = isPremium ? "Премиум" : isPlus ? "Plus" : linked ? "Стандарт" : "Гость";
     els.tariffPlanBadge.classList.toggle("is-plus", isPlus && !isPremium);
     els.tariffPlanBadge.classList.toggle("is-premium", isPremium);
 
@@ -4714,8 +4915,10 @@
         renderChatList();
         if (!isChatRunning(activeChatId)) renderMessages();
       }
-    } catch {
-      // не мешаем работе офлайн
+    } catch (err) {
+      if (typeof console !== "undefined" && typeof console.warn === "function") {
+        console.warn("[cloud-sync] pull failed:", err?.message || err);
+      }
     } finally {
       cloudPullInFlight = false;
       deletedDuringCloudPull.clear();
@@ -5705,6 +5908,7 @@
     if (isMobile()) {
       const open = els.appShell.classList.toggle("sidebar-open");
       els.sidebarToggleBtn.setAttribute("aria-expanded", String(open));
+      if (open && isCloudAccountLinked()) pullAndMergeCloudChats();
     } else {
       const collapsed = els.appShell.classList.toggle("sidebar-collapsed");
       localStorage.setItem(STORAGE_KEYS.sidebarCollapsed, collapsed ? "1" : "0");
@@ -7733,7 +7937,113 @@
     els.settingsModal.querySelectorAll(".preference-segments").forEach((bar) => syncSegmentedIndicator(bar, false));
   }
 
+  function bindUiLanguageAndVoices() {
+    const i18n = window.AezI18n;
+    const host = $("uiLanguageSelectHost");
+    if (i18n && host) {
+      const ctrl = createM3Select(host, {
+        onChange(val) {
+          void i18n.setLanguage(val).then(() => {
+            renderTariffUI();
+            updateHeaderStatus();
+            renderChatList();
+            renderPiperVoicesPanel();
+          });
+        },
+      });
+      if (ctrl) {
+        const opts = ["auto", ...i18n.SUPPORTED_LANGS].map((code) => ({
+          value: code,
+          label: i18n.LOCALE_LABELS[code] || code,
+        }));
+        ctrl.setOptions(opts);
+        ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
+      }
+    }
+    bindPiperVoicesPanel();
+  }
+
+  function renderPiperVoicesPanel() {
+    const bridge = window.AndroidAgentBridge;
+    const section = $("piperVoicesSection");
+    const listEl = $("piperVoicesList");
+    if (!section || !listEl || typeof bridge?.getPiperVoices !== "function") return;
+    let packs = [];
+    try {
+      packs = JSON.parse(bridge.getPiperVoices());
+    } catch {
+      packs = [];
+    }
+    if (!Array.isArray(packs) || packs.length === 0) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    const t = (k, fb) => (window.AezI18n?.t ? window.AezI18n.t(k, fb) : fb);
+    listEl.replaceChildren();
+    for (const pack of packs) {
+      const card = document.createElement("div");
+      card.className = "local-model-card";
+      const head = document.createElement("div");
+      head.className = "local-model-head";
+      const name = document.createElement("span");
+      name.className = "local-model-name";
+      name.textContent = pack.label || pack.code;
+      const meta = document.createElement("span");
+      meta.className = "local-model-caps";
+      const mb = Math.max(1, Math.round((Number(pack.sizeBytes) || 0) / (1024 * 1024)));
+      meta.textContent = pack.installed ? `${t("settings.voice_installed", "Установлен")} · ${mb} МБ` : `${mb} МБ`;
+      head.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "local-model-actions";
+      if (pack.installed) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn-secondary btn-danger local-compact-btn";
+        del.textContent = t("settings.voice_delete", "Удалить");
+        del.addEventListener("click", () => {
+          bridge.deletePiperVoice(pack.code);
+          renderPiperVoicesPanel();
+        });
+        actions.appendChild(del);
+      } else {
+        const dl = document.createElement("button");
+        dl.type = "button";
+        dl.className = "save-btn local-compact-btn";
+        dl.disabled = Boolean(pack.downloading);
+        dl.textContent = pack.downloading
+          ? t("settings.voice_downloading", "Загрузка…")
+          : t("settings.voice_download", "Скачать");
+        dl.addEventListener("click", () => {
+          const reqId = uid();
+          bridge.downloadPiperVoice(reqId, pack.code);
+          renderPiperVoicesPanel();
+        });
+        actions.appendChild(dl);
+      }
+      card.append(head, actions);
+      listEl.appendChild(card);
+    }
+  }
+
+  function bindPiperVoicesPanel() {
+    if (typeof window.AndroidAgentBridge?.getPiperVoices !== "function") return;
+    window.__aezAndroidPiperEvent = (_req, event, data) => {
+      if (event === "downloaded") {
+        showToast("Офлайн-голос установлен");
+        renderPiperVoicesPanel();
+      } else if (event === "error") {
+        showToast(data || "Не удалось скачать голос", "error");
+        renderPiperVoicesPanel();
+      } else if (event === "downloading" || event === "busy") {
+        renderPiperVoicesPanel();
+      }
+    };
+    renderPiperVoicesPanel();
+  }
+
   function bindAppearanceSettings() {
+    bindUiLanguageAndVoices();
     const saveAppearance = () => {
       applyTheme(settings.theme);
       saveSettingsToStorage();
@@ -8445,6 +8755,9 @@
   function bindEvents() {
     window.addEventListener("online", pullAndMergeCloudChats);
     window.addEventListener("focus", pullAndMergeCloudChats);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") pullAndMergeCloudChats();
+    });
 
     els.sidebarToggleBtn.addEventListener("click", toggleSidebar);
     els.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
@@ -10533,6 +10846,13 @@
     }
 
     safeInit("applyTheme", () => applyTheme(settings.theme));
+    safeInit("i18n", () => {
+      if (window.AezI18n?.init) void window.AezI18n.init().then(() => {
+        renderTariffUI();
+        updateHeaderStatus();
+        renderChatList();
+      });
+    });
     safeInit("applyThinkBlur", () => applyThinkBlur(settings.thinkBlur !== false));
     if (els.thinkBlurCheckbox) {
       els.thinkBlurCheckbox.addEventListener("change", () => {

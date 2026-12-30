@@ -331,6 +331,15 @@ jobs:
             echo "HAS_ANDROID_SIGNING=false" >> "$GITHUB_ENV"
           fi
 
+      - name: Download sherpa-onnx Android AAR (Piper VITS offline TTS)
+        working-directory: desktop/src-tauri/gen/android/app
+        run: |
+          mkdir -p libs
+          curl -fSL --retry 3 --retry-delay 5 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.36/sherpa-onnx-1.12.36.aar" \
+            -o libs/sherpa-onnx-1.12.36.aar
+          ls -lh libs/sherpa-onnx-1.12.36.aar
+
       - name: Build Android APK (arm64)
         working-directory: desktop
         env:

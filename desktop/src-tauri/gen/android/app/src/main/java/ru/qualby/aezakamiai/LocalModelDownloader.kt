@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class DownloadProgressSnapshot(
   val modelId: String,
-  val status: String, // "downloading" | "paused" | "completed" | "error"
+  val status: String, // "queued" | "downloading" | "paused" | "completed" | "error"
   val downloadedBytes: Long,
   val totalBytes: Long,
   val percent: Int,
@@ -43,6 +43,8 @@ class LocalModelDownloader(
   }
 
   private val executor = Executors.newSingleThreadExecutor()
+  private val queueLock = Any()
+  @Volatile private var activeModelId: String? = null
   private val snapshots = ConcurrentHashMap<String, DownloadProgressSnapshot>()
   private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
   private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
@@ -62,7 +64,8 @@ class LocalModelDownloader(
 
   fun getSnapshots(): Map<String, DownloadProgressSnapshot> = snapshots.toMap()
 
-  fun isAnyDownloading(): Boolean = snapshots.values.any { it.status == "downloading" }
+  fun isAnyDownloading(): Boolean =
+    snapshots.values.any { it.status == "downloading" || it.status == "queued" }
 
   fun startDownload(modelId: String): Boolean {
     val spec = LocalModelCatalog.findSpec(appContext, modelId) ?: return false
@@ -72,25 +75,31 @@ class LocalModelDownloader(
       onStateChanged("already_downloaded")
       return true
     }
-    val existing = snapshots[spec.id]
-    if (existing?.status == "downloading") return true
 
     val cancelFlag = AtomicBoolean(false)
     val pauseFlag = AtomicBoolean(false)
-    cancelFlags[spec.id] = cancelFlag
-    pauseFlags[spec.id] = pauseFlag
-
-    val partFile = LocalModelCatalog.getPartFile(appContext, spec)
-    val initialBytes = if (partFile.isFile) partFile.length() else 0L
-    snapshots[spec.id] = DownloadProgressSnapshot(
-      modelId = spec.id,
-      status = "downloading",
-      downloadedBytes = initialBytes,
-      totalBytes = spec.sizeBytes,
-      percent = calcPercent(initialBytes, spec.sizeBytes),
-      speedBps = 0L,
-    )
-    onStateChanged("download_started")
+    val shouldQueue: Boolean
+    synchronized(queueLock) {
+      val existing = snapshots[spec.id]
+      if (existing?.status == "downloading" || existing?.status == "queued") return true
+      cancelFlags[spec.id] = cancelFlag
+      pauseFlags[spec.id] = pauseFlag
+      shouldQueue = activeModelId != null || snapshots.values.any { it.status == "downloading" || it.status == "queued" }
+      val partFile = LocalModelCatalog.getPartFile(appContext, spec)
+      val initialBytes = if (partFile.isFile) partFile.length() else 0L
+      snapshots[spec.id] = DownloadProgressSnapshot(
+        modelId = spec.id,
+        status = if (shouldQueue) "queued" else "downloading",
+        downloadedBytes = initialBytes,
+        totalBytes = spec.sizeBytes,
+        percent = calcPercent(initialBytes, spec.sizeBytes),
+        speedBps = 0L,
+      )
+      if (!shouldQueue) {
+        activeModelId = spec.id
+      }
+    }
+    onStateChanged(if (shouldQueue) "download_queued" else "download_started")
 
     executor.execute {
       runDownloadTask(spec, cancelFlag, pauseFlag)
@@ -99,23 +108,51 @@ class LocalModelDownloader(
   }
 
   fun pauseDownload(modelId: String): Boolean {
-    pauseFlags[modelId]?.set(true)
+    val isActive: Boolean
+    synchronized(queueLock) {
+      pauseFlags[modelId]?.set(true)
+      isActive = activeModelId == modelId
+      if (!isActive) {
+        val current = snapshots[modelId]
+        if (current?.status == "queued" || current?.status == "downloading") {
+          val spec = LocalModelCatalog.findSpec(appContext, modelId)
+          val partLen = spec?.let {
+            val f = LocalModelCatalog.getPartFile(appContext, it)
+            if (f.isFile) f.length() else 0L
+          } ?: current.downloadedBytes
+          snapshots[modelId] = current.copy(
+            status = "paused",
+            downloadedBytes = partLen,
+            percent = calcPercent(partLen, current.totalBytes),
+            speedBps = 0L,
+          )
+        }
+      }
+    }
+    if (!isActive) {
+      onStateChanged("download_paused")
+    }
     return true
   }
 
   fun cancelDownload(modelId: String): Boolean {
-    cancelFlags[modelId]?.set(true)
+    val isActive: Boolean
     val spec = LocalModelCatalog.findSpec(appContext, modelId)
-    if (spec != null) {
-      val current = snapshots[spec.id]
-      if (current?.status != "downloading") {
-        try {
-          LocalModelCatalog.getPartFile(appContext, spec).delete()
-        } catch (_: Exception) {
+    synchronized(queueLock) {
+      cancelFlags[modelId]?.set(true)
+      isActive = activeModelId == modelId
+      if (!isActive) {
+        if (spec != null) {
+          try {
+            LocalModelCatalog.getPartFile(appContext, spec).delete()
+          } catch (_: Exception) {
+          }
         }
-        snapshots.remove(spec.id)
-        onStateChanged("download_cancelled")
+        snapshots.remove(modelId)
       }
+    }
+    if (!isActive) {
+      onStateChanged("download_cancelled")
     }
     return true
   }
@@ -185,6 +222,53 @@ class LocalModelDownloader(
   ) {
     val destFile = LocalModelCatalog.getModelFile(appContext, spec)
     val partFile = LocalModelCatalog.getPartFile(appContext, spec)
+    val initialBytes = if (partFile.isFile) partFile.length() else 0L
+
+    val earlyStateEvent: String?
+    synchronized(queueLock) {
+      // Ignore stale queued runnables if this model was cancelled/paused and re-queued
+      if (cancelFlags[spec.id] !== cancelFlag || pauseFlags[spec.id] !== pauseFlag) {
+        return
+      }
+      if (cancelFlag.get() || pauseFlag.get()) {
+        if (cancelFlag.get()) {
+          try {
+            partFile.delete()
+          } catch (_: Exception) {
+          }
+          snapshots.remove(spec.id)
+          earlyStateEvent = "download_cancelled"
+        } else {
+          snapshots[spec.id] = DownloadProgressSnapshot(
+            modelId = spec.id,
+            status = "paused",
+            downloadedBytes = initialBytes,
+            totalBytes = spec.sizeBytes,
+            percent = calcPercent(initialBytes, spec.sizeBytes),
+            speedBps = 0L,
+          )
+          earlyStateEvent = "download_paused"
+        }
+        if (activeModelId == spec.id) activeModelId = null
+      } else {
+        activeModelId = spec.id
+        snapshots[spec.id] = DownloadProgressSnapshot(
+          modelId = spec.id,
+          status = "downloading",
+          downloadedBytes = initialBytes,
+          totalBytes = spec.sizeBytes,
+          percent = calcPercent(initialBytes, spec.sizeBytes),
+          speedBps = 0L,
+        )
+        earlyStateEvent = null
+      }
+    }
+    if (earlyStateEvent != null) {
+      onStateChanged(earlyStateEvent)
+      return
+    }
+    onStateChanged("download_started")
+
     val wakeLock = acquireWakeLock()
     val wifiLock = acquireWifiLock()
     try {
@@ -434,6 +518,9 @@ class LocalModelDownloader(
         onStateChanged("download_error")
       }
     } finally {
+      synchronized(queueLock) {
+        if (activeModelId == spec.id) activeModelId = null
+      }
       try {
         if (wifiLock?.isHeld == true) wifiLock.release()
       } catch (_: Exception) {

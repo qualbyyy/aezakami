@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+
+function loadI18n() {
+  const code = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  const ctx = {
+    window: {},
+    document: { documentElement: { lang: "ru" }, querySelectorAll: () => [] },
+    navigator: { language: "ru-RU", languages: ["ru-RU", "en-US"] },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    fetch: async (url) => {
+      const file = path.join(ROOT, String(url).replace(/^\.\//, ""));
+      return { ok: true, json: async () => JSON.parse(fs.readFileSync(file, "utf8")) };
+    },
+    console,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  return ctx.window.AezI18n;
+}
+
+test("i18n detects RU, EN, ZH, ES, DE, UK, KK, JA, KO, AR accurately", () => {
+  const i18n = loadI18n();
+  assert.equal(i18n.detectLanguage("Привет, как у тебя дела сегодня?"), "ru");
+  assert.equal(i18n.detectLanguage("Привіт, як справи сьогодні?"), "uk");
+  assert.equal(i18n.detectLanguage("Сәлем, қалың қалай?"), "kk");
+  assert.equal(i18n.detectLanguage("Hello, how are you doing today?"), "en");
+  assert.equal(i18n.detectLanguage("你好，今天过得怎么样？"), "zh");
+  assert.equal(i18n.detectLanguage("こんにちは、元気ですか？"), "ja");
+  assert.equal(i18n.detectLanguage("안녕하세요, 오늘 기분이 어때요?"), "ko");
+  assert.equal(i18n.detectLanguage("مرحبا كيف حالك اليوم"), "ar");
+  assert.equal(i18n.detectLanguage("Hola, ¿cómo estás hoy? Gracias por tu ayuda"), "es");
+  assert.equal(i18n.detectLanguage("Hallo, wie geht es dir heute? Danke für deine Hilfe"), "de");
+  assert.equal(i18n.getBcp47("zh"), "zh-CN");
+  assert.equal(i18n.getBcp47("de"), "de-DE");
+});
+
+test("all 5 locale JSON files share the exact same key set", () => {
+  const langs = ["ru", "en", "zh", "es", "de"];
+  const baseKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "locales/ru.json"), "utf8"))).sort();
+  assert.ok(baseKeys.length >= 60);
+  for (const lang of langs) {
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, `locales/${lang}.json`), "utf8"));
+    assert.deepEqual(Object.keys(data).sort(), baseKeys, `Key mismatch in locales/${lang}.json`);
+    for (const [k, v] of Object.entries(data)) {
+      assert.equal(typeof v, "string", `${lang}.${k} must be string`);
+      assert.ok(v.trim().length > 0, `${lang}.${k} must be non-empty`);
+    }
+  }
+});
+
+test("i18n switches languages and falls back cleanly", async () => {
+  const i18n = loadI18n();
+  await i18n.init();
+  assert.equal(i18n.t("tier.guest"), "Гость");
+  await i18n.setLanguage("en");
+  assert.equal(i18n.t("tier.guest"), "Guest");
+  await i18n.setLanguage("zh");
+  assert.equal(i18n.t("live.interrupt"), "打断");
+  await i18n.setLanguage("es");
+  assert.equal(i18n.t("dl.queued"), "En cola");
+  await i18n.setLanguage("de");
+  assert.equal(i18n.t("settings.tab_appearance"), "Darstellung");
+});

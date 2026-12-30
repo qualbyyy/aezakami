@@ -12123,16 +12123,17 @@
       card.append(head, caps);
 
       const dl = m.download;
-      if (dl && (dl.status === "downloading" || dl.status === "paused")) {
+      if (dl && (dl.status === "downloading" || dl.status === "queued" || dl.status === "paused")) {
         const progWrap = document.createElement("div");
         progWrap.className = "local-dl-progress";
-        const speedTxt = formatSpeedRu(dl.speedBps);
+        const speedTxt = dl.status === "downloading" ? formatSpeedRu(dl.speedBps) : "";
+        const statusLabel = dl.status === "paused" ? "Пауза" : dl.status === "queued" ? "В очереди" : `${dl.percent}%`;
         const progLabels = document.createElement("div");
         progLabels.className = "local-storage-labels";
         progLabels.innerHTML =
-          `<span>${dl.status === "paused" ? "Пауза" : `${dl.percent}%`}${speedTxt ? ` · ${escHtml(speedTxt)}` : ""}</span>` +
+          `<span>${statusLabel}${speedTxt ? ` · ${escHtml(speedTxt)}` : ""}</span>` +
           `<span>${escHtml(formatBytesRu(dl.downloadedBytes))} / ${escHtml(formatBytesRu(dl.totalBytes))}</span>`;
-        progWrap.append(progLabels, buildProgressBarEl(dl.percent, true));
+        progWrap.append(progLabels, buildProgressBarEl(dl.percent, dl.status !== "queued"));
         card.appendChild(progWrap);
       } else if (dl && dl.status === "error" && dl.error) {
         const errEl = document.createElement("div");
@@ -12217,7 +12218,7 @@
           document.body.appendChild(overlay);
         });
         actions.appendChild(delBtn);
-      } else if (dl && dl.status === "downloading") {
+      } else if (dl && (dl.status === "downloading" || dl.status === "queued")) {
         const pauseBtn = document.createElement("button");
         pauseBtn.type = "button";
         pauseBtn.className = "btn-secondary local-compact-btn";
