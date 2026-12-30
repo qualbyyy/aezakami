@@ -12,6 +12,9 @@ object LlamaCppNative {
     fun onToken(piece: String): Boolean
   }
 
+  /** Non-blocking check that never triggers System.loadLibrary or llama_backend_init on startup. */
+  fun isLoaded(): Boolean = loaded.get()
+
   fun isAvailable(): Boolean {
     if (loaded.get()) return true
     if (attempted.compareAndSet(false, true)) {

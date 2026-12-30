@@ -21,7 +21,7 @@ class AndroidLocalLlmBridge(
     return JSONObject()
       .put("platform", "android")
       .put("engine", "litert-lm+llama-cpp")
-      .put("llamaCppReady", LlamaCppNative.isAvailable())
+      .put("llamaCppReady", LlamaCppNative.isLoaded())
       .put("baseUrl", bridgeServer.getBaseUrl())
       .put("apiKey", bridgeServer.authToken)
       .toString()
@@ -38,7 +38,7 @@ class AndroidLocalLlmBridge(
       activeLoadedId,
     )
     val runtime = LiteRtLocalEngine.getStatusJson(appCtx)
-    runtime.put("llamaCppReady", LlamaCppNative.isAvailable())
+    runtime.put("llamaCppReady", LlamaCppNative.isLoaded())
     if (llamaLoadedId != null) {
       runtime.put("loadedModelId", llamaLoadedId)
       runtime.put("loadedBackend", LlamaCppLocalEngine.getLoadedBackendName() ?: "CPU · llama.cpp")
@@ -62,7 +62,7 @@ class AndroidLocalLlmBridge(
       .put("platform", "android")
       .put("engine", "litert-lm+llama-cpp")
       .put("engines", JSONArray().put("litert-lm").put("llama-cpp"))
-      .put("llamaCppReady", LlamaCppNative.isAvailable())
+      .put("llamaCppReady", LlamaCppNative.isLoaded())
       .put("baseUrl", bridgeServer.getBaseUrl())
       .put("hasHfToken", downloader.hasHfToken())
       .put("storage", LocalModelCatalog.getStorageStats(appCtx))

@@ -12576,7 +12576,13 @@
   };
 
   if (androidLocalBridge) {
-    readAndroidLocalState();
+    if (typeof setTimeout === "function") {
+      setTimeout(() => {
+        readAndroidLocalState();
+      }, 0);
+    } else {
+      readAndroidLocalState();
+    }
   } else if (typeof setTimeout === "function") {
     setTimeout(() => {
       refreshDesktopLocalServers({ force: true }).catch(() => {});

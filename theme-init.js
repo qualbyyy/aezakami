@@ -116,4 +116,15 @@
   } catch {
     apply();
   }
+
+  // Fail-safe splash dismissal: ensures #appSplash can never spin forever if a script throws.
+  if (typeof setTimeout === "function") {
+    setTimeout(() => {
+      const splash = document.getElementById("appSplash");
+      if (!splash || splash.dataset.dismissed === "1") return;
+      splash.dataset.dismissed = "1";
+      splash.classList.add("is-hidden");
+      setTimeout(() => splash.remove(), 320);
+    }, 4500);
+  }
 })();

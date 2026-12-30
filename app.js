@@ -10562,5 +10562,10 @@
     }
   }
 
-  init();
+  try {
+    init();
+  } catch (err) {
+    console.error("Failed to initialize app:", err);
+    hideSplashScreen();
+  }
 })();
