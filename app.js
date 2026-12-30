@@ -8851,9 +8851,9 @@
         els.requestPlusBtn.disabled = false;
       }
     });
-    bindAppearanceSettings();
+    safeInit("appearance", bindAppearanceSettings);
     els.themeToggleBtn.addEventListener("click", cycleTheme);
-    bindLocalDictation();
+    safeInit("localDictation", bindLocalDictation);
     els.micBtn.addEventListener("click", toggleDictation);
     els.voiceCancelBtn.addEventListener("click", cancelDictation);
 
@@ -8864,7 +8864,11 @@
 
     const menu = els.composerSecondaryTools;
     const syncMenuInteractivity = () => { menu.inert = !menu.classList.contains("is-open"); };
-    new MutationObserver(syncMenuInteractivity).observe(menu, { attributes: true, attributeFilter: ["class"] });
+    try {
+      new MutationObserver(syncMenuInteractivity).observe(menu, { attributes: true, attributeFilter: ["class"] });
+    } catch {
+      // ignore if MutationObserver unavailable
+    }
     syncMenuInteractivity();
 
     document.addEventListener("submit", (e) => {
@@ -10481,6 +10485,31 @@
     document.head.appendChild(link);
   }
 
+  const initErrors = [];
+  function safeInit(label, fn) {
+    try {
+      return fn();
+    } catch (err) {
+      const msg = err && (err.message || String(err));
+      initErrors.push(`${label}: ${msg}`);
+      console.error(`Init step "${label}" failed:`, err);
+      return undefined;
+    }
+  }
+
+  function showInitErrorBannerIfNeeded() {
+    if (!initErrors.length || typeof document === "undefined") return;
+    window.__aezInitErrors = initErrors.slice();
+    try {
+      const summary = initErrors.slice(0, 3).join(" | ");
+      if (typeof showToast === "function") {
+        showToast(`Ошибка запуска: ${summary}`, "error", 12000);
+      }
+    } catch {
+      // ignore toast errors
+    }
+  }
+
   function init() {
     const splashStart = typeof performance !== "undefined" ? performance.now() : Date.now();
     const splashSafetyTimer = setTimeout(hideSplashScreen, 2500);
@@ -10503,34 +10532,34 @@
       // игнорируем
     }
 
-    applyTheme(settings.theme);
-    applyThinkBlur(settings.thinkBlur !== false);
+    safeInit("applyTheme", () => applyTheme(settings.theme));
+    safeInit("applyThinkBlur", () => applyThinkBlur(settings.thinkBlur !== false));
     if (els.thinkBlurCheckbox) {
       els.thinkBlurCheckbox.addEventListener("change", () => {
         applyThinkBlur(els.thinkBlurCheckbox.checked);
       });
     }
-    initTelegramMiniApp();
-    loadTelegramSdkIfNeeded();
-    updatePersonaUI();
-    updateReasoningUI();
-    populateProviderSelect();
-    els.providerSelect.dataset.prev = settings.providerId;
-    initSidebarState();
-    loadDraft();
-    autoResizeTextarea();
-    updateRangeFill(els.temperatureInput);
-    updateRangeFill(els.searchMaxResultsInput);
-    updateHeaderStatus();
-    updateComposerState();
-    renderTariffUI();
-    renderProjectsUI();
-    renderChatList();
-    renderMessages();
-    if (activeChatId) hydrateChatAttachments(activeChatId);
-    bindEvents();
+    safeInit("telegramMiniApp", initTelegramMiniApp);
+    safeInit("telegramSdk", loadTelegramSdkIfNeeded);
+    safeInit("personaUI", updatePersonaUI);
+    safeInit("reasoningUI", updateReasoningUI);
+    safeInit("providerSelect", populateProviderSelect);
+    if (els.providerSelect) els.providerSelect.dataset.prev = settings.providerId;
+    safeInit("sidebarState", initSidebarState);
+    safeInit("loadDraft", loadDraft);
+    safeInit("autoResize", autoResizeTextarea);
+    safeInit("rangeTemp", () => updateRangeFill(els.temperatureInput));
+    safeInit("rangeSearch", () => updateRangeFill(els.searchMaxResultsInput));
+    safeInit("headerStatus", updateHeaderStatus);
+    safeInit("composerState", updateComposerState);
+    safeInit("tariffUI", renderTariffUI);
+    safeInit("projectsUI", renderProjectsUI);
+    safeInit("chatList", renderChatList);
+    safeInit("messages", renderMessages);
+    if (activeChatId) safeInit("hydrateAttachments", () => hydrateChatAttachments(activeChatId));
+    safeInit("bindEvents", bindEvents);
 
-    const statusPromise = Promise.resolve(refreshWebStatus({ silent: true })).catch(() => null);
+    const statusPromise = Promise.resolve(safeInit("webStatus", () => refreshWebStatus({ silent: true }))).catch(() => null);
     const minVisiblePromise = new Promise((resolve) => setTimeout(resolve, 320));
     const maxWaitPromise = new Promise((resolve) => setTimeout(resolve, 1400));
 
@@ -10545,6 +10574,7 @@
       } else {
         setTimeout(hideSplashScreen, Math.max(0, 320 - elapsed));
       }
+      showInitErrorBannerIfNeeded();
       setTimeout(loadGoogleFontsAsync, 0);
     });
 
@@ -10565,7 +10595,9 @@
   try {
     init();
   } catch (err) {
+    initErrors.push(`init: ${err && (err.message || String(err))}`);
     console.error("Failed to initialize app:", err);
     hideSplashScreen();
+    showInitErrorBannerIfNeeded();
   }
 })();
