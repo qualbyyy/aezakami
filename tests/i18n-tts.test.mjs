@@ -110,8 +110,20 @@ test("index.html has zero untagged Cyrillic UI elements and all keys exist in lo
     }
   }
 
+  const dynamicJsIds = new Set([
+    "sidebarTariffLabel",
+    "statusBadgeText",
+    "modelPillText",
+    "tariffPlanBadge",
+    "tariffPlanMeta",
+    "quotaRpmText",
+    "liveVoiceOverlayState",
+    "liveVoicePrimaryLabel",
+  ]);
   const elemTextRe = /<([a-zA-Z0-9-]+)([^>]*)>([^<]*[А-Яа-яЁё][^<]*)<\/\1>/g;
   while ((m = elemTextRe.exec(html))) {
+    const idMatch = m[2].match(/\bid="([^"]+)"/);
+    if (idMatch && dynamicJsIds.has(idMatch[1])) continue;
     assert.ok(m[2].includes("data-i18n="), `Untagged Cyrillic text "${m[3].trim()}" in <${m[1]}>`);
   }
 });
