@@ -540,6 +540,10 @@
   }
 
   async function fetchViaProxy(targetUrl, settings, init, hasBody = true) {
+    if (settings.localOnly) {
+      if (!isLocalEndpoint(targetUrl)) throw new Error("Локальный чат требует движок на этом устройстве.");
+      return fetch(targetUrl, { ...init, headers: buildHeaders(settings, hasBody), redirect: "error" });
+    }
     const proxyMode = String(settings.proxyMode || "").trim();
     const hasCustomProxy =
       proxyMode === "custom"
@@ -1352,6 +1356,24 @@
     return headers;
   }
 
+  async function updateLiveVoiceLease(settings, leaseId, release = false) {
+    const webApiUrl = requireWebApiUrl(settings);
+    const { res } = await fetchWebRaw(webApiUrl, "/live-voice", {
+      method: "POST",
+      body: JSON.stringify({ leaseId, release }),
+      signal: AbortSignal.timeout(10_000),
+    }, buildWebHeaders(settings, true), { settings });
+    if (!res.ok) throw new Error(await extractErrorMessage(res));
+    return res.status === 204 ? null : res.json();
+  }
+
+  async function fetchWebAvatar(settings) {
+    const { res } = await fetchWebRaw(requireWebApiUrl(settings), "/avatar", {
+      method: "GET", signal: AbortSignal.timeout(7_000),
+    }, buildWebHeaders(settings), { settings });
+    return res.ok ? res.blob() : null;
+  }
+
   async function fetchWebStatus(settings) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) throw new Error("Не задан адрес сервера встроенной модели");
@@ -1817,6 +1839,12 @@
 
   async function sendChat({ settings, messages, signal, onDelta, onReasoning, webSearch = false }) {
     const preset = getPreset(settings.providerId);
+    if (settings.localOnly) {
+      if (preset.type === "builtin" || String(settings.providerId).startsWith("tg:")) {
+        throw new Error("Локальный чат требует движок на этом устройстве.");
+      }
+      webSearch = false;
+    }
     const stream = Boolean(settings.stream);
     const baseSystemPrompt = String(settings.systemPrompt || "").trim();
     const temperature = Number.isFinite(Number(settings.temperature))
@@ -2077,6 +2105,7 @@
       stream,
       hasTextFiles,
     };
+    if (settings.liveVoiceLease) body.liveVoiceLease = settings.liveVoiceLease;
     if (syncedProviderId) body.providerId = syncedProviderId;
     if (syncedModel) body.model = syncedModel;
     if (settings.activeProjectId) body.projectId = settings.activeProjectId;
@@ -2708,6 +2737,8 @@
     fetchModels,
     testConnection,
     fetchWebStatus,
+    updateLiveVoiceLease,
+    fetchWebAvatar,
     requestWebPro,
     createWebStarsInvoice,
     revokeWebToken,

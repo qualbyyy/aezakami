@@ -1,6 +1,11 @@
 package ru.qualby.aezakamiai
 
 import android.content.Context
+import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.EmbeddingEngine
+import com.google.ai.edge.litertlm.EmbeddingEngineConfig
+import com.google.ai.edge.litertlm.EmbeddingOptions
+import com.google.ai.edge.litertlm.InputData
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -39,6 +44,7 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
   private val workers = Executors.newCachedThreadPool()
 
   private val pickedMedia = ConcurrentHashMap<String, Uri>()
+  private val modelWork = AtomicBoolean(false)
 
   fun registerPickedMedia(uris: List<Uri>): JSONArray {
     pickedMedia.clear()
@@ -193,6 +199,16 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           return
         }
 
+        if (method == "POST" && rawPath == "/v1/embeddings") {
+          val length = headers["content-length"]?.toIntOrNull() ?: 0
+          if (length !in 1..(256 * 1024)) {
+            sendJson(output, 413, "Payload Too Large", JSONObject().put("error", "Слишком много текста для индекса"))
+            return
+          }
+          handleEmbeddings(output, String(readExactBytes(input, length), Charsets.UTF_8))
+          return
+        }
+
         if (method == "POST" && (rawPath == "/v1/chat/completions" || rawPath == "/chat/completions")) {
           val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
           if (contentLen <= 0 || contentLen > MAX_BODY_BYTES) {
@@ -201,7 +217,15 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
           }
           val bodyBytes = readExactBytes(input, contentLen)
           sock.soTimeout = 0 // disable read timeout while streaming response
-          handleChatCompletions(sock, output, String(bodyBytes, Charsets.UTF_8))
+          if (!modelWork.compareAndSet(false, true)) {
+            sendJson(output, 409, "Conflict", JSONObject().put("error", "Локальная модель уже занята"))
+            return
+          }
+          try {
+            handleChatCompletions(sock, output, String(bodyBytes, Charsets.UTF_8))
+          } finally {
+            modelWork.set(false)
+          }
           return
         }
 
@@ -209,6 +233,55 @@ class LocalOpenAiBridgeServer(private val appContext: Context) {
       } catch (e: Exception) {
         Log.w(TAG, "Bridge client error: ${e.message}")
       }
+    }
+  }
+
+  private fun handleEmbeddings(output: OutputStream, body: String) {
+    val inputs = runCatching { JSONObject(body).getJSONArray("input") }.getOrNull()
+    if (inputs == null || inputs.length() !in 1..97 || (0 until inputs.length()).any {
+        val text = inputs.opt(it)
+        text !is String || text.isBlank() || text.length > 900
+      }) {
+      sendJson(output, 400, "Bad Request", JSONObject().put("error", "Некорректный текст для индекса"))
+      return
+    }
+    val spec = LocalModelCatalog.findSpec(appContext, "embeddinggemma-270m")
+    val file = spec?.let { LocalModelCatalog.getModelFile(appContext, it) }
+    if (spec == null || file?.isFile != true) {
+      sendJson(output, 409, "Conflict", JSONObject().put("error", "Скачай EmbeddingGemma в локальных моделях"))
+      return
+    }
+    if (!modelWork.compareAndSet(false, true)) {
+      sendJson(output, 409, "Conflict", JSONObject().put("error", "Локальная модель уже занята"))
+      return
+    }
+    try {
+      check(!LiteRtLocalEngine.isGeneratingNow() && !LlamaCppLocalEngine.isGeneratingNow()) {
+        "Подожди, пока локальная модель закончит ответ"
+      }
+      val backend = if (spec.prefersNpu) Backend.NPU(nativeLibraryDir = appContext.applicationInfo.nativeLibraryDir)
+        else Backend.CPU(threadCount = 2)
+      val config = EmbeddingEngineConfig(modelPath = file.absolutePath, backend = backend)
+      val options = EmbeddingOptions(normalize = true, outputSize = 128)
+      val vectors = JSONArray()
+      EmbeddingEngine(config).use { engine ->
+        engine.initialize()
+        for (index in 0 until inputs.length()) {
+          val vector = engine.computeEmbedding(listOf(InputData.Text(inputs.getString(index))), options).embedding
+          val values = JSONArray()
+          vector.forEach { value -> values.put(value.toDouble()) }
+          vectors.put(values)
+        }
+      }
+      sendJson(output, 200, "OK", JSONObject().put("vectors", vectors))
+    } catch (error: Exception) {
+      Log.w(TAG, "Local embedding engine failed", error)
+      sendJson(output, 500, "Internal Server Error", JSONObject().put("error", "Локальный поиск не смог обработать текст"))
+    } catch (error: LinkageError) {
+      Log.w(TAG, "Local embedding engine unavailable", error)
+      sendJson(output, 503, "Service Unavailable", JSONObject().put("error", "Движок EmbeddingGemma недоступен"))
+    } finally {
+      modelWork.set(false)
     }
   }
 

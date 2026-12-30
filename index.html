@@ -16,19 +16,19 @@
   <meta property="og:url" content="https://chat.qualby.ru/">
   <meta property="og:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta property="og:description" content="Бесплатный и быстрый веб-чат с ИИ: подключай свои API-ключи (OpenAI, Claude, Gemini, DeepSeek, OpenRouter, Ollama) или пользуйся встроенной моделью без настройки.">
-  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=102">
+  <meta property="og:image" content="https://chat.qualby.ru/og-image.png?v=104">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="αezαkαmi — Бесплатный веб-чат с ИИ для своих API-ключей">
   <meta name="twitter:description" content="Бесплатный веб-чат с ИИ для своих API-ключей и встроенной модели. Без лишней регистрации, прямо в браузере.">
-  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=102">
-  <script src="theme-init.js?v=102"></script>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=102">
-  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=102">
-  <link rel="manifest" href="manifest.webmanifest?v=102">
-  <link rel="stylesheet" href="style.css?v=102">
+  <meta name="twitter:image" content="https://chat.qualby.ru/og-image.png?v=104">
+  <script src="theme-init.js?v=104"></script>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=104">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=104">
+  <link rel="manifest" href="manifest.webmanifest?v=104">
+  <link rel="stylesheet" href="style.css?v=104">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -213,12 +213,9 @@
 
         <div class="header-actions">
           <div class="m3-connected-group chat-header-group is-single" id="chatActionsGroup" role="group" aria-label="Действия с чатом">
-            <button class="icon-btn m3-group-btn" id="topCompactChatBtn" type="button" hidden title="Сжать контекст чата" aria-label="Сжать контекст чата">
+            <button class="icon-btn m3-group-btn" id="liveModeBtn" type="button" hidden title="Live Mode" aria-label="Live Mode" aria-pressed="false">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="4 14 10 14 10 20"/>
-                <polyline points="20 10 14 10 14 4"/>
-                <line x1="14" y1="10" x2="21" y2="3"/>
-                <line x1="3" y1="21" x2="10" y2="14"/>
+                <path d="M5 10v4m5-9v14m5-12v10m4-7v4"/>
               </svg>
             </button>
             <button class="icon-btn m3-group-btn" id="exportBtn" type="button" hidden title="Экспорт чата" aria-label="Экспорт чата">
@@ -325,6 +322,19 @@
           <div class="composer-card" id="composerBox">
             <input type="file" id="fileInput" multiple hidden accept="image/*,.pdf,.docx,.pptx,.xlsx,.tsv,.txt,.md,.markdown,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.json,.csv,.html,.htm,.css,.xml,.yaml,.yml,.toml,.ini,.env,.sh,.zsh,.sql,.log,.rs,.go,.java,.kt,.c,.cpp,.h,.php,.rb,.swift,.svg">
             <div class="attachment-tray" id="attachmentTray" hidden></div>
+            <div class="local-search-status" id="localSearchStatus" hidden role="status"></div>
+            <div class="voice-transcript" id="voiceTranscript" hidden></div>
+            <div class="live-voice-strip" id="liveVoiceStrip" hidden>
+              <div class="live-voice-status"><strong id="liveVoiceState" role="status">Слушаю</strong><span id="liveVoiceTime"></span></div>
+              <svg class="live-voice-wave" viewBox="0 0 40 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12v4m5-6v8m5-10v12m6-17v22m6-18v14m5-11v8m5-6v4"/></svg>
+              <button class="icon-btn live-voice-action" id="liveVoiceAction" type="button" aria-label="Остановить запись">
+                <svg class="icon-sm live-action-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+              </button>
+              <button class="icon-btn live-voice-action live-voice-end" id="liveVoiceEnd" type="button" aria-label="Завершить разговор">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
 
             <div class="composer-pill-row">
               <div class="composer-tools" id="composerTools">
@@ -399,6 +409,11 @@
                   </button>
 
                   <div class="composer-menu-divider" id="composerMenuToolsDivider" role="separator"></div>
+
+                  <button class="tool-chip composer-menu-item" id="localSearchToggle" type="button" hidden aria-pressed="false" title="Поиск по рабочей папке и истории чата">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="m14 14 5 5M8 10h4"/></svg>
+                    <span class="tool-chip-label">Локальный поиск</span>
+                  </button>
 
                   <button class="tool-chip composer-menu-item" id="compactChatBtn" type="button" title="Сжать старую часть диалога (/compact)">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1293,10 +1308,10 @@
     <span id="toastText"></span>
   </div>
 
-  <script src="config.js?v=102"></script>
-  <script src="markdown.js?v=102"></script>
-  <script src="preview.js?v=102"></script>
-  <script src="providers.js?v=102"></script>
-  <script src="app.js?v=102"></script>
+  <script src="config.js?v=104"></script>
+  <script src="markdown.js?v=104"></script>
+  <script src="preview.js?v=104"></script>
+  <script src="providers.js?v=104"></script>
+  <script src="app.js?v=104"></script>
 </body>
 </html>

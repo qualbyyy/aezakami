@@ -55,6 +55,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var lastImeDp: Float = 0f
 
   private val dictation by lazy { AndroidDictation(applicationContext, ::deliverDictationEvent) }
+  private var speechOutput: AndroidSpeechOutput? = null
   private var dictationPermissionRequest: Pair<String, String>? = null
   private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val (request, language) = dictationPermissionRequest ?: return@registerForActivityResult
@@ -70,6 +71,17 @@ class MainActivity : TauriActivity() {
   }
 
   fun getDictationLanguages(): String = dictation.languages()
+
+  fun speakText(request: String, text: String, language: String, offline: Boolean) {
+    val output = speechOutput ?: AndroidSpeechOutput(applicationContext) { id, event ->
+      val webView = attachedWebView ?: return@AndroidSpeechOutput
+      val args = listOf(id, event).joinToString(",") { JSONObject.quote(it) }
+      webView.post { webView.evaluateJavascript("window.__aezAndroidSpeechEvent?.($args)", null) }
+    }.also { speechOutput = it }
+    output.start(request, text.take(32_000), language, offline)
+  }
+
+  fun stopSpeech() { speechOutput?.stop() }
 
   fun downloadDictation(request: String, language: String) = dictation.download(request, language)
 
@@ -294,11 +306,13 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     dictation.stop(cancelled = true)
+    stopSpeech()
     super.onStop()
   }
 
   override fun onDestroy() {
     dictation.close()
+    speechOutput?.close()
     importExecutor.shutdown()
     LiteRtLocalEngine.setStateListener(null)
     LiteRtLocalEngine.cancelActiveGeneration()
@@ -456,6 +470,13 @@ class MainActivity : TauriActivity() {
 }
 
 class AndroidAgentBridge(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun speakText(request: String, text: String, language: String, offline: Boolean) {
+    activity.runOnUiThread { activity.speakText(request, text, language, offline) }
+  }
+
+  @JavascriptInterface
+  fun stopSpeech() { activity.runOnUiThread { activity.stopSpeech() } }
   @JavascriptInterface
   fun dictationLanguages(): String = activity.getDictationLanguages()
 

@@ -29,14 +29,18 @@ const MAX_SINGLE_LINE_BYTES: usize = 256 * 1024;
 const MAX_READ_LINES: usize = 300;
 const MAX_WALK_DEPTH: usize = 32;
 const MAX_DIR_ENTRIES: usize = 120;
+#[cfg(not(target_os = "android"))]
 const MAX_CMD_BYTES: usize = 16_000;
+#[cfg(not(target_os = "android"))]
 const DEFAULT_CMD_TIMEOUT_SECS: u64 = 30;
+#[cfg(not(target_os = "android"))]
 const MAX_CMD_TIMEOUT_SECS: u64 = 120;
 const MAX_SEARCH_FILE_BYTES: u64 = 1_000_000;
 const MAX_UNDO_FILE_BYTES: u64 = 5_000_000;
 const MAX_EDIT_FILE_BYTES: u64 = 4_000_000;
 const MAX_UNDO_ENTRIES: usize = 40;
 const MAX_RULES_BYTES: usize = 6_000;
+#[cfg(not(target_os = "android"))]
 const GIT_CMD_TIMEOUT_SECS: u64 = 15;
 
 const SKIP_DIRS: &[&str] = &[
@@ -2642,6 +2646,7 @@ async fn read_document(
     .map_err(|e| format!("Ошибка потока: {e}"))?
 }
 
+#[cfg(not(target_os = "android"))]
 fn snapshot_workspace_files(canonical_root: &Path) -> HashMap<String, (u64, u128)> {
     let mut files = Vec::new();
     collect_walk_files(canonical_root, canonical_root, &mut files, 2_000);
@@ -3301,6 +3306,7 @@ fn is_sensitive_dir_path(path: &Path) -> bool {
     })
 }
 
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "android")))))]
 fn parse_kde_theme_from_config(kde: &str) -> Option<&'static str> {
     let mut in_general = false;
     for raw_line in kde.lines() {

@@ -1,15 +1,19 @@
-use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use serde::Serialize;
+#[cfg(not(target_os = "android"))]
+use serde::Deserialize;
+#[cfg(not(target_os = "android"))]
+use std::{fs, path::PathBuf};
+use tauri::AppHandle;
 
 #[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 #[cfg(not(target_os = "android"))]
-use tauri::{PhysicalPosition, PhysicalSize, UserAttentionType, WebviewWindow};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, UserAttentionType, WebviewWindow};
 
+#[cfg(not(target_os = "android"))]
 const WINDOW_STATE_FILE: &str = "window_state.json";
 
+#[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowSavedState {
@@ -27,6 +31,7 @@ pub struct WindowSavedState {
     pub use_system_decorations: bool,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Default for WindowSavedState {
     fn default() -> Self {
         Self {
@@ -49,12 +54,14 @@ pub struct WindowChromeState {
     pub use_system_decorations: bool,
 }
 
+#[cfg(not(target_os = "android"))]
 fn state_path(app: &AppHandle) -> Option<PathBuf> {
     let dir = app.path().app_config_dir().ok()?;
     let _ = fs::create_dir_all(&dir);
     Some(dir.join(WINDOW_STATE_FILE))
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn load_saved_state(app: &AppHandle) -> WindowSavedState {
     let Some(path) = state_path(app) else {
         return WindowSavedState::default();
@@ -65,6 +72,7 @@ pub fn load_saved_state(app: &AppHandle) -> WindowSavedState {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
+#[cfg(not(target_os = "android"))]
 fn write_saved_state(app: &AppHandle, saved: &WindowSavedState) {
     let Some(path) = state_path(app) else {
         return;

@@ -6821,6 +6821,7 @@
     if (!window.QChatProviders?.sendChat) return;
     const origSendChat = window.QChatProviders.sendChat;
     window.QChatProviders.sendChat = async function (params) {
+      if (params?.settings?.liveVoice || params?.settings?.localOnly) return origSendChat(params);
       if (isInternalUtilityChatCall(params)) return origSendChat(params);
       const expandedMessages = expandSkillTokensInMessages(params?.messages);
       const effectiveParams =
@@ -11613,6 +11614,83 @@
     return localAndroidState;
   }
 
+  async function retrieveAndroidContext(query, earlierMessages, signal) {
+    const root = workspace?.path || "";
+    const model = readAndroidLocalState()?.models?.find((entry) => entry.id === "embeddinggemma-270m" && entry.downloaded);
+    if (!model) throw new Error("Скачай EmbeddingGemma в настройках локальных моделей");
+    if (!androidLocalBridge) return [];
+
+    const cacheKey = "aezakami_local_index_v1";
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(cacheKey) || "null"); } catch {}
+    const previous = saved?.root === root ? saved.chunks || {} : {};
+    const chunks = [];
+    const plan = (name, content, document) => {
+      const text = String(content || "").replace(/\s+/g, " ").trim();
+      for (let start = 0; start < text.length && chunks.length < 92; start += 540) {
+        const part = text.slice(start, start + 620);
+        if (part.length < 16) continue;
+        const key = JSON.stringify([name, start]);
+        const vector = previous[key]?.text === part ? previous[key].vector : null;
+        chunks.push({ key, name, text: part, document, vector });
+      }
+    };
+
+    const cache = {};
+    const checkWorkspace = () => {
+      signal.throwIfAborted();
+      if ((workspace?.path || "") !== root) throw new Error("Рабочая папка изменилась. Повтори запрос.");
+    };
+    if (root) {
+      const kinds = ["pdf", "docx", "md", "txt"];
+      const files = await Promise.all(kinds.map((kind) => invoke("find_files", { pattern: `*.${kind}`, maxResults: 8 })));
+      for (const path of files.flatMap((result) => result.files || [])) {
+        checkWorkspace();
+        if (chunks.length >= 72) break;
+        const document = /\.(pdf|docx)$/i.test(path);
+        const data = await (document
+          ? invoke("read_document", { path, maxChars: 6000 })
+          : invoke("read_file", { path, startLine: 1, endLine: 150 })).catch(() => null);
+        if (data?.content) plan(path, String(data.content).slice(0, 6000), true);
+      }
+    }
+    for (const message of earlierMessages.slice(-16).reverse()) {
+      if (typeof message.content === "string") {
+        plan("История чата", message.content.slice(0, 780), false);
+      }
+    }
+    if (!chunks.length) return [];
+
+    checkWorkspace();
+    const missing = chunks.filter((chunk) => !chunk.vector);
+    const { baseUrl, apiKey } = JSON.parse(androidLocalBridge.getBridgeInfo());
+    const response = await fetch(`${baseUrl}/embeddings`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ input: [`task: search result | query: ${query.slice(0, 780)}`,
+        ...missing.map(({ name, text }) => `title: ${name.slice(0, 100)} | text: ${text}`)] }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Локальный поиск недоступен");
+    if (result.vectors?.length !== missing.length + 1 || !result.vectors[0]?.length) {
+      throw new Error("Локальная модель вернула неполный индекс");
+    }
+    checkWorkspace();
+    const [queryVector, ...vectors] = result.vectors;
+    missing.forEach((chunk, index) => { chunk.vector = vectors[index]; });
+    for (const chunk of chunks) {
+      if (chunk.document) cache[chunk.key] = { text: chunk.text, vector: chunk.vector };
+    }
+    try { localStorage.setItem(cacheKey, JSON.stringify({ root, chunks: cache })); } catch {}
+    return chunks
+      .filter((chunk) => chunk.vector.length === queryVector.length)
+      .map(({ vector, name, text }) => ({ name, text, score: vector.reduce((sum, value, index) => sum + value * queryVector[index], 0) }))
+      .filter(({ score }) => score > 0.42)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+  }
+
   async function refreshDesktopLocalServers({ force = false } = {}) {
     if (androidLocalBridge) {
       readAndroidLocalState();
@@ -11718,7 +11796,7 @@
     const desiredModel = String(settings?.model || "").trim();
     const desiredBase = normalizeUrl(settings?.baseUrl || "");
     if (desiredBase && desiredModel) {
-      return { baseUrl: desiredBase, apiKey: "", model: desiredModel };
+      return { baseUrl: desiredBase, apiKey: String(settings?.apiKey || "").trim(), model: desiredModel };
     }
     for (const srv of localDesktopServers) {
       if (!srv?.online) continue;
@@ -11984,7 +12062,7 @@
       if (m.role === "embedding") {
         capItems.push("Векторный поиск и память");
       } else {
-        if (m.supportsVision) capItems.push("Фото");
+        capItems.push(m.supportsVision ? "Фото" : "Только текст");
         if (m.supportsThinking) capItems.push("Размышления");
         if (m.supportsTools) capItems.push("Агент");
       }
@@ -12363,6 +12441,11 @@
     refresh: (opts) => refreshDesktopLocalServers(opts),
     getModelEntries: () => getLocalModelEntries(),
     formatModelLabel: (id) => formatLocalModelLabel(id),
+    retrieveContext: androidLocalBridge ? retrieveAndroidContext : undefined,
+    getMediaCapabilities: (id) => {
+      const model = readAndroidLocalState()?.models?.find((entry) => entry.id === id);
+      return model ? { image: Boolean(model.supportsVision), video: false } : null;
+    },
     resolveEndpoint: (settings) => resolveLocalEndpoint(settings),
     getRuntimeStats: () => {
       if (androidLocalBridge) {
