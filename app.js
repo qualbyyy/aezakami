@@ -246,6 +246,9 @@
     liveVoiceOverlay: $("liveVoiceOverlay"),
     liveVoiceModelName: $("liveVoiceModelName"),
     liveVoiceOverlayTimer: $("liveVoiceOverlayTimer"),
+    liveVoiceLimitsWrap: $("liveVoiceLimitsWrap"),
+    liveVoiceLimitsBtn: $("liveVoiceLimitsBtn"),
+    liveVoiceLimitsPopover: $("liveVoiceLimitsPopover"),
     liveVoiceCaptionsBtn: $("liveVoiceCaptionsBtn"),
     liveVoiceEmblem: $("liveVoiceEmblem"),
     liveVoiceOverlayState: $("liveVoiceOverlayState"),
@@ -2458,6 +2461,71 @@
     };
   }
 
+  let liveWakeLock = null;
+  let liveSilenceTimer = null;
+
+  function triggerLiveHaptic(ms = 12) {
+    try {
+      if (typeof window.AndroidAgentBridge?.haptic === "function") {
+        window.AndroidAgentBridge.haptic();
+      } else {
+        navigator?.vibrate?.(ms);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function acquireLiveWakeLock() {
+    if (liveWakeLock || typeof navigator?.wakeLock?.request !== "function") return;
+    navigator.wakeLock.request("screen").then((lock) => {
+      liveWakeLock = lock;
+      lock.addEventListener?.("release", () => {
+        if (liveWakeLock === lock) liveWakeLock = null;
+      });
+    }).catch(() => {});
+  }
+
+  function releaseLiveWakeLock() {
+    const lock = liveWakeLock;
+    liveWakeLock = null;
+    try { lock?.release?.().catch(() => {}); } catch { /* ignore */ }
+  }
+
+  function clearLiveSilenceTimer() {
+    if (liveSilenceTimer) {
+      clearTimeout(liveSilenceTimer);
+      liveSilenceTimer = null;
+    }
+  }
+
+  function renderBlurredCaption(text) {
+    const el = els.liveVoiceCaption;
+    if (!el) return;
+    const clean = String(text || "").trim();
+    if (!clean) {
+      el.textContent = "";
+      el.dataset.rendered = "";
+      return;
+    }
+    // Keep only the latest ~14 words so captions stay crisp instead of scrolling a wall of text
+    const allWords = clean.split(/\s+/);
+    const windowWords = allWords.slice(-14);
+    const prevWords = el.dataset.rendered ? el.dataset.rendered.split(/\s+/) : [];
+    const key = windowWords.join(" ");
+    if (el.dataset.rendered === key) return;
+    el.dataset.rendered = key;
+
+    const frag = document.createDocumentFragment();
+    windowWords.forEach((word, i) => {
+      const span = document.createElement("span");
+      span.textContent = word;
+      if (prevWords[i] !== word) span.className = "live-caption-word";
+      frag.appendChild(span);
+    });
+    el.replaceChildren(frag);
+  }
+
   function feedLiveVoiceDelta(session, accumulated) {
     if (!session || liveVoice !== session || !session.speechStream) return;
     if (session.phase !== "waiting" && session.phase !== "speaking") return;
@@ -2466,15 +2534,14 @@
       if (session.replyCaption) {
         session.replyCaption = "";
         if (els.liveVoiceCaption && session.showCaptions !== false) {
-          els.liveVoiceCaption.textContent = "";
+          renderBlurredCaption("");
         }
       }
       return;
     }
     session.replyCaption = cleanTextForSpeech(visible);
     if (els.liveVoiceCaption && session.showCaptions !== false) {
-      els.liveVoiceCaption.textContent = session.replyCaption;
-      els.liveVoiceCaption.scrollTop = els.liveVoiceCaption.scrollHeight;
+      renderBlurredCaption(session.replyCaption);
     }
 
     const unspoken = visible.slice(session.spokenOffset || 0);
@@ -2518,8 +2585,17 @@
     const next = String(text || "");
     if (liveVoice && els.liveVoiceCaption && liveVoice.phase === "listening") {
       if (liveVoice.showCaptions !== false) {
-        els.liveVoiceCaption.textContent = next;
-        els.liveVoiceCaption.scrollTop = els.liveVoiceCaption.scrollHeight;
+        renderBlurredCaption(next);
+      }
+      clearLiveSilenceTimer();
+      if (String(next || "").trim().length >= 2) {
+        const snap = liveVoice;
+        liveSilenceTimer = setTimeout(() => {
+          liveSilenceTimer = null;
+          if (liveVoice === snap && snap.phase === "listening" && String(snap.transcript || "").trim().length >= 2) {
+            void submitLiveVoice();
+          }
+        }, 1500);
       }
     }
     const previous = box.textContent;
@@ -2588,15 +2664,18 @@
         els.liveVoiceModelName.textContent = modelLabel;
       }
     }
-    if (els.liveVoiceOverlayTimer) {
-      if (session.access === "plus") {
-        const seconds = Math.max(0, Math.ceil((session.expires - Date.now()) / 1000));
-        const time = formatVoiceDuration((session.remaining + seconds) * 1000);
-        els.liveVoiceOverlayTimer.hidden = false;
-        if (els.liveVoiceOverlayTimer.textContent !== time) els.liveVoiceOverlayTimer.textContent = time;
-      } else {
-        els.liveVoiceOverlayTimer.hidden = true;
+    if (els.liveVoiceLimitsWrap) {
+      const showLimits = session.access === "plus";
+      els.liveVoiceLimitsWrap.hidden = !showLimits;
+      if (!showLimits && els.liveVoiceLimitsPopover) {
+        els.liveVoiceLimitsPopover.hidden = true;
+        els.liveVoiceLimitsBtn?.setAttribute("aria-expanded", "false");
       }
+    }
+    if (els.liveVoiceOverlayTimer && session.access === "plus") {
+      const seconds = Math.max(0, Math.ceil((session.expires - Date.now()) / 1000));
+      const time = formatVoiceDuration((session.remaining + seconds) * 1000);
+      if (els.liveVoiceOverlayTimer.textContent !== time) els.liveVoiceOverlayTimer.textContent = time;
     }
     if (els.liveVoiceCaptionsBtn) {
       const captionsOn = session.showCaptions !== false;
@@ -2623,8 +2702,13 @@
   }
 
   function stopLiveVoice() {
+    clearLiveSilenceTimer();
+    releaseLiveWakeLock();
     const session = liveVoice;
     if (!session) return;
+    triggerLiveHaptic(10);
+    if (els.liveVoiceLimitsPopover) els.liveVoiceLimitsPopover.hidden = true;
+    els.liveVoiceLimitsBtn?.setAttribute("aria-expanded", "false");
     liveVoice = null;
     clearInterval(session.timer);
     if (session.listenRetryTimer) {
@@ -2740,7 +2824,9 @@
       speechStream: null,
     };
     liveVoice = session;
-    if (els.liveVoiceCaption) els.liveVoiceCaption.textContent = "";
+    acquireLiveWakeLock();
+    triggerLiveHaptic(12);
+    if (els.liveVoiceCaption) renderBlurredCaption("");
     updateLiveVoiceStrip();
     if (access === "plus") {
       if (!(await renewLiveVoice(session))) return;
@@ -2807,7 +2893,7 @@
       }
     }
     if (els.liveVoiceCaption && session.showCaptions !== false) {
-      els.liveVoiceCaption.textContent = cleanTextForSpeech(visible);
+      renderBlurredCaption(cleanTextForSpeech(visible));
     }
     if (!stream.hasEnqueued()) {
       stream.stop();
@@ -2849,6 +2935,8 @@
       stopChatRun(session.chatId);
     }
     stopSpeaking();
+    clearLiveSilenceTimer();
+    triggerLiveHaptic(10);
     session.phase = "paused";
     releaseLiveVoiceLease(session);
     updateLiveVoiceStrip();
@@ -2857,6 +2945,8 @@
   function interruptLiveVoice() {
     const session = liveVoice;
     if (!session) return;
+    clearLiveSilenceTimer();
+    triggerLiveHaptic(14);
     if (session.phase === "listening") {
       toggleDictation();
     } else if (session.phase === "paused") {
@@ -7264,7 +7354,7 @@
       runtime.liveVoice = true;
       runtime.reasoningEffort = "none";
       const voicePrompt =
-        "Ты в голосовом режиме Live Mode. Отвечай живо, коротко и естественно, как в обычном устном разговоре (обычно 1-3 предложения, если не просят подробнее). Не используй markdown-разметку, списки, таблицы и длинные перечисления.";
+        "Ты в голосовом режиме Live Mode. Отвечай живо, коротко и естественно на языке пользователя, как в обычном устном разговоре (1-3 предложения, если не просят подробнее). Не используй markdown, списки, таблицы, формулы, код, ссылки и эмодзи.";
       runtime.systemPrompt = [runtime.systemPrompt, voicePrompt].filter(Boolean).join("\n\n");
       if (activeLiveSession.access === "plus") runtime.liveVoiceLease = activeLiveSession.id;
     }
@@ -10121,6 +10211,19 @@
       if (!liveVoice) return;
       liveVoice.showCaptions = liveVoice.showCaptions === false;
       updateLiveVoiceStrip();
+    });
+    els.liveVoiceLimitsBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!els.liveVoiceLimitsPopover) return;
+      const willOpen = els.liveVoiceLimitsPopover.hidden;
+      els.liveVoiceLimitsPopover.hidden = !willOpen;
+      els.liveVoiceLimitsBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    els.liveVoiceOverlay?.addEventListener("click", (e) => {
+      if (els.liveVoiceLimitsPopover && !els.liveVoiceLimitsPopover.hidden && !els.liveVoiceLimitsWrap?.contains(e.target)) {
+        els.liveVoiceLimitsPopover.hidden = true;
+        els.liveVoiceLimitsBtn?.setAttribute("aria-expanded", "false");
+      }
     });
     els.localSearchToggle.addEventListener("click", () => {
       localSearchEnabled = !localSearchEnabled;

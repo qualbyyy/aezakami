@@ -38,10 +38,19 @@
     th: "th-TH",
   };
 
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "SVG", "PATH", "NOSCRIPT"]);
+  const SKIP_SELECTOR = ".message-body, .msg-text, .msg-content, .chat-item-title, .md-prose, code, pre";
+  const ATTRS = ["placeholder", "title", "aria-label", "content"];
+
   const cache = new Map();
+  const origTextNodes = new WeakMap();
+  const origAttrs = new WeakMap();
   let preferred = "auto";
   let current = "ru";
   let listeners = [];
+  let observer = null;
+  let observerTimer = null;
+  let isApplying = false;
 
   try {
     const saved = String(localStorage.getItem(STORAGE_KEY) || "auto").trim().toLowerCase();
@@ -73,7 +82,6 @@
     const fb = String(fallback || current || "ru").toLowerCase().split(/[-_]/)[0];
     if (!sample) return SUPPORTED_LANGS.includes(fb) || BCP47_MAP[fb] ? fb : "ru";
 
-    // Remove URLs, code snippets, and digits so Latin syntax doesn't skew detection
     const clean = sample
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/https?:\/\/\S+/g, " ")
@@ -115,7 +123,7 @@
         es: countSet(new Set(["el", "la", "los", "las", "de", "que", "y", "en", "un", "una", "es", "por", "para", "con", "no", "hola", "gracias", "como", "está", "esto", "más", "pero", "si", "yo", "muy"])) + (/[ñ¿¡]/.test(lower) ? 2 : 0),
         fr: countSet(new Set(["le", "la", "les", "des", "et", "est", "une", "pour", "dans", "que", "qui", "pas", "avec", "bonjour", "merci", "vous", "nous", "mais", "sur", "plus", "cest"])) + (/[œçèê]/.test(lower) ? 2 : 0),
         pt: countSet(new Set(["o", "a", "os", "as", "de", "do", "da", "que", "e", "em", "um", "uma", "não", "para", "com", "você", "obrigado", "olá", "muito", "isso", "mais"])) + (/[ãõ]/.test(lower) ? 2 : 0),
-        it: countSet(new Set(["il", "lo", "la", "gli", "di", "che", "è", "un", "una", "per", "con", "non", "ciao", "grazie", "sono", "come", "anche", "più", "questo"])) ,
+        it: countSet(new Set(["il", "lo", "la", "gli", "di", "che", "è", "un", "una", "per", "con", "non", "ciao", "grazie", "sono", "come", "anche", "più", "questo"])),
         en: countSet(new Set(["the", "and", "is", "are", "to", "of", "in", "that", "it", "for", "on", "with", "as", "this", "not", "you", "we", "have", "from", "can", "will", "what", "how", "hello", "thanks", "yes", "no", "my", "your"])),
       };
 
@@ -156,34 +164,132 @@
     return formatTemplate(raw, params);
   }
 
+  function normPhrase(s) {
+    return String(s || "").replace(/\s+/g, " ").trim();
+  }
+
+  function translatePhrase(raw) {
+    const clean = normPhrase(raw);
+    if (!clean) return null;
+    const dict = cache.get(current);
+    if (!dict) return null;
+    const phrases = dict.__phrases;
+    if (phrases && Object.prototype.hasOwnProperty.call(phrases, clean)) {
+      return phrases[clean];
+    }
+    return null;
+  }
+
+  function shouldSkipElement(el) {
+    if (!el || el.nodeType !== 1) return true;
+    if (SKIP_TAGS.has(el.tagName)) return true;
+    if (typeof el.closest === "function" && el.closest(SKIP_SELECTOR)) return true;
+    return false;
+  }
+
+  function translateSubtreeByPhrases(root) {
+    if (!root || typeof document === "undefined" || typeof document.createTreeWalker !== "function") return;
+    const restoringRu = current === "ru";
+    const dict = cache.get(current);
+    if (!restoringRu && (!dict || !dict.__phrases)) return;
+
+    // 1. Text nodes
+    const walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || shouldSkipElement(parent)) continue;
+      if (parent.hasAttribute && parent.hasAttribute("data-i18n")) continue;
+      const curVal = node.nodeValue || "";
+      if (!origTextNodes.has(node)) {
+        if (!/[А-Яа-яЁё]/.test(curVal)) continue;
+        origTextNodes.set(node, curVal);
+      }
+      const origVal = origTextNodes.get(node);
+      if (restoringRu) {
+        if (node.nodeValue !== origVal) node.nodeValue = origVal;
+        continue;
+      }
+      const mapped = translatePhrase(origVal);
+      if (mapped !== null) {
+        const leading = (origVal.match(/^\s*/) || [""])[0];
+        const trailing = (origVal.match(/\s*$/) || [""])[0];
+        const nextVal = `${leading}${mapped}${trailing}`;
+        if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+      }
+    }
+
+    // 2. Attributes (placeholder, title, aria-label)
+    if (typeof root.querySelectorAll !== "function") return;
+    const els = root.querySelectorAll("[placeholder], [title], [aria-label]");
+    for (const el of els) {
+      if (shouldSkipElement(el)) continue;
+      let stored = origAttrs.get(el);
+      for (const attr of ATTRS) {
+        if (attr === "content") continue;
+        if (el.hasAttribute(`data-i18n-${attr}`)) continue;
+        const val = el.getAttribute(attr);
+        if (val === null) continue;
+        if (!stored) {
+          stored = {};
+          origAttrs.set(el, stored);
+        }
+        if (!(attr in stored)) {
+          if (!/[А-Яа-яЁё]/.test(val)) continue;
+          stored[attr] = val;
+        }
+        const orig = stored[attr];
+        if (restoringRu) {
+          if (val !== orig) el.setAttribute(attr, orig);
+          continue;
+        }
+        const mapped = translatePhrase(orig);
+        if (mapped !== null && val !== mapped) el.setAttribute(attr, mapped);
+      }
+    }
+  }
+
   function applyI18n(root) {
+    if (isApplying) return;
     const scope = root || (typeof document !== "undefined" ? document : null);
     if (!scope || typeof scope.querySelectorAll !== "function") return;
-    if (typeof document !== "undefined" && document.documentElement) {
-      document.documentElement.lang = current;
+    isApplying = true;
+    try {
+      if (typeof document !== "undefined" && document.documentElement) {
+        document.documentElement.lang = current;
+      }
+      const dict = cache.get(current);
+      const ruDict = cache.get("ru");
+      if (dict || ruDict) {
+        const resolve = (key) => (dict && dict[key] !== undefined ? dict[key] : ruDict?.[key]);
+        scope.querySelectorAll("[data-i18n]").forEach((el) => {
+          const val = resolve(el.getAttribute("data-i18n"));
+          if (val !== undefined && el.textContent !== val) el.textContent = val;
+        });
+        for (const attr of ATTRS) {
+          scope.querySelectorAll(`[data-i18n-${attr}]`).forEach((el) => {
+            const val = resolve(el.getAttribute(`data-i18n-${attr}`));
+            if (val !== undefined && el.getAttribute(attr) !== val) el.setAttribute(attr, val);
+          });
+        }
+      }
+      translateSubtreeByPhrases(scope === document ? document.body : scope);
+    } finally {
+      isApplying = false;
     }
-    const dict = cache.get(current);
-    const ruDict = cache.get("ru");
-    if (!dict && !ruDict) return;
+  }
 
-    const resolve = (key) => (dict && dict[key] !== undefined ? dict[key] : ruDict?.[key]);
-
-    scope.querySelectorAll("[data-i18n]").forEach((el) => {
-      const val = resolve(el.getAttribute("data-i18n"));
-      if (val !== undefined) el.textContent = val;
+  function startObserver() {
+    if (observer || typeof MutationObserver !== "function" || typeof document === "undefined" || !document.body) return;
+    observer = new MutationObserver(() => {
+      if (current === "ru" || isApplying) return;
+      if (observerTimer) return;
+      observerTimer = setTimeout(() => {
+        observerTimer = null;
+        if (current !== "ru") applyI18n(document.body);
+      }, 60);
     });
-    scope.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
-      const val = resolve(el.getAttribute("data-i18n-placeholder"));
-      if (val !== undefined) el.setAttribute("placeholder", val);
-    });
-    scope.querySelectorAll("[data-i18n-title]").forEach((el) => {
-      const val = resolve(el.getAttribute("data-i18n-title"));
-      if (val !== undefined) el.setAttribute("title", val);
-    });
-    scope.querySelectorAll("[data-i18n-aria-label]").forEach((el) => {
-      const val = resolve(el.getAttribute("data-i18n-aria-label"));
-      if (val !== undefined) el.setAttribute("aria-label", val);
-    });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   async function loadLocale(lang) {
@@ -211,8 +317,9 @@
       // ignore
     }
     current = getResolvedLang();
-    await loadLocale(current);
+    await Promise.all([loadLocale("ru"), loadLocale(current)]);
     applyI18n();
+    startObserver();
     for (const cb of listeners) {
       try { cb(current, preferred); } catch { /* ignore */ }
     }
@@ -223,6 +330,7 @@
     current = getResolvedLang();
     await Promise.all([loadLocale("ru"), current !== "ru" ? loadLocale(current) : Promise.resolve(null)]);
     applyI18n();
+    startObserver();
     return current;
   }
 
@@ -234,6 +342,7 @@
     getBcp47: (lang) => langToBcp47(lang || current),
     detectLanguage,
     t,
+    translatePhrase,
     applyI18n,
     setLanguage,
     init: initI18n,

@@ -42,14 +42,21 @@ test("i18n detects RU, EN, ZH, ES, DE, UK, KK, JA, KO, AR accurately", () => {
 
 test("all 5 locale JSON files share the exact same key set", () => {
   const langs = ["ru", "en", "zh", "es", "de"];
-  const baseKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "locales/ru.json"), "utf8"))).sort();
-  assert.ok(baseKeys.length >= 60);
+  const readJson = (lang) => JSON.parse(fs.readFileSync(path.join(ROOT, `locales/${lang}.json`), "utf8"));
+  const baseKeys = Object.keys(readJson("ru")).filter((k) => k !== "__phrases").sort();
+  assert.ok(baseKeys.length >= 100);
+  const enPhrases = Object.keys(readJson("en").__phrases || {}).sort();
+  assert.ok(enPhrases.length >= 200);
   for (const lang of langs) {
-    const data = JSON.parse(fs.readFileSync(path.join(ROOT, `locales/${lang}.json`), "utf8"));
-    assert.deepEqual(Object.keys(data).sort(), baseKeys, `Key mismatch in locales/${lang}.json`);
-    for (const [k, v] of Object.entries(data)) {
-      assert.equal(typeof v, "string", `${lang}.${k} must be string`);
-      assert.ok(v.trim().length > 0, `${lang}.${k} must be non-empty`);
+    const data = readJson(lang);
+    const keys = Object.keys(data).filter((k) => k !== "__phrases").sort();
+    assert.deepEqual(keys, baseKeys, `Key mismatch in locales/${lang}.json`);
+    for (const k of keys) {
+      assert.equal(typeof data[k], "string", `${lang}.${k} must be string`);
+      assert.ok(data[k].trim().length > 0, `${lang}.${k} must be non-empty`);
+    }
+    if (lang !== "ru") {
+      assert.deepEqual(Object.keys(data.__phrases || {}).sort(), enPhrases, `Phrase mismatch in locales/${lang}.json`);
     }
   }
 });
