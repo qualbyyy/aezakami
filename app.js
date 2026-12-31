@@ -2762,24 +2762,33 @@
     let cursor = 0;
     while (cursor < unspoken.length) {
       const slice = unspoken.slice(cursor);
+      const isFirstChunk = (session.spokenOffset || 0) === 0 && cursor === 0;
       let splitAt = -1;
       const sentenceMatch = slice.match(/[.!?…](?:["'»)]?)(?:\s+|\n)/);
       if (sentenceMatch && typeof sentenceMatch.index === "number") {
         splitAt = sentenceMatch.index + sentenceMatch[0].length;
       } else {
         const nlIdx = slice.indexOf("\n");
-        if (nlIdx >= 24) {
+        if (nlIdx >= (isFirstChunk ? 16 : 24)) {
           splitAt = nlIdx + 1;
-        } else if (slice.length >= 115) {
-          const clauseMatch = slice.slice(45).match(/[,;:]\s+/);
+        } else if (isFirstChunk && slice.length >= 42) {
+          const fastClause = slice.slice(24).match(/[,;:]\s+/);
+          if (fastClause && typeof fastClause.index === "number") {
+            splitAt = 24 + fastClause.index + fastClause[0].length;
+          } else if (slice.length >= 68) {
+            const sp = slice.lastIndexOf(" ", 64);
+            if (sp >= 28) splitAt = sp + 1;
+          }
+        } else if (slice.length >= 100) {
+          const clauseMatch = slice.slice(40).match(/[,;:]\s+/);
           if (clauseMatch && typeof clauseMatch.index === "number") {
-            splitAt = 45 + clauseMatch.index + clauseMatch[0].length;
+            splitAt = 40 + clauseMatch.index + clauseMatch[0].length;
           }
         }
       }
-      if (splitAt <= 0 && slice.length >= 180) {
-        splitAt = slice.lastIndexOf(" ", 150) + 1;
-        if (splitAt < 60) splitAt = -1;
+      if (splitAt <= 0 && slice.length >= 160) {
+        splitAt = slice.lastIndexOf(" ", 140) + 1;
+        if (splitAt < 50) splitAt = -1;
       }
       if (splitAt <= 0) break;
       const chunk = slice.slice(0, splitAt).trim();
@@ -2811,7 +2820,7 @@
             if (liveVoice === session && session.phase === "listening" && session.transcript.trim()) {
               toggleDictation();
             }
-          }, 1500);
+          }, 1150);
         }
       }
     }

@@ -2267,7 +2267,7 @@
     }
   }
 
-  const STREAM_IDLE_TIMEOUT_MS = 35_000;
+  const STREAM_IDLE_TIMEOUT_MS = 60_000;
 
   async function readChunkWithTimeout(reader, timeoutMs = STREAM_IDLE_TIMEOUT_MS, signal = null) {
     if (signal?.aborted) {
