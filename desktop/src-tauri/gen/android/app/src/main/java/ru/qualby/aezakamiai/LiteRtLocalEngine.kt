@@ -336,6 +336,14 @@ object LiteRtLocalEngine {
     val gpu = "GPU" to Backend.GPU()
     val cpu = "CPU" to Backend.CPU(threadCount = optimalCpuThreads())
 
+    val isNpuPrecompiled = spec.npuOnly ||
+      Regex("(?i)(?:^|[_-])(?:sm8\\d{3}|qcs8275)(?:[_.-]|$)").containsMatchIn(spec.filename)
+    if (isNpuPrecompiled) {
+      // Precompiled Hexagon NPU .litertlm bundles only contain NPU subgraphs;
+      // GPU/CPU fallback always fails with NOT_FOUND.
+      return if (hasNpuHw) listOf(npu) else emptyList()
+    }
+
     if (thermal.level == "severe") {
       return if (spec.prefersNpu && hasNpuHw) listOf(npu, cpu, gpu) else listOf(cpu, gpu)
     }
@@ -444,7 +452,21 @@ object LiteRtLocalEngine {
         }
       }
 
-      val summary = "Не удалось запустить ${spec.name} ни на одном ускорителе (${errors.joinToString("; ")})"
+      val summary = if (chain.isEmpty()) {
+        "Модель ${spec.name} скомпилирована только под Hexagon NPU и не поддерживается этим процессором. Скачай универсальную модель (например, Gemma 4 E2B или Qwen 2.5 1.5B GGUF)."
+      } else {
+        val firstShort = errors.firstOrNull()
+          ?.replace(Regex("\\[third_party/[^\\]]+\\]\\s*"), "")
+          ?.replace(Regex("\\s+"), " ")
+          ?.take(180)
+          ?: "неизвестная ошибка"
+        val hint = if (spec.npuOnly) {
+          " NPU-сборка не поддерживает откат на GPU/CPU; попробуй обновить приложение или выбери универсальную модель (Gemma 4 E2B или Qwen 2.5 1.5B GGUF)."
+        } else {
+          ""
+        }
+        "Не удалось запустить ${spec.name}: $firstShort.$hint"
+      }
       lastError = summary
       stateListener?.invoke("model_load_error")
       throw IllegalStateException(summary)

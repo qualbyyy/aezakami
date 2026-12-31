@@ -100,6 +100,7 @@ android {
     }
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts.add("**/liblitertlm_jni.so")
             // Keep Hexagon HTP core + V75/V79/V81 (SM8650/SM8750 Galaxy S25/SM8850);
             // strip unused legacy DSP/CPU/GPU QNN payloads to keep APK lean.

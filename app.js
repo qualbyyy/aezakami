@@ -2675,23 +2675,31 @@
 
     const existingNodes = new Map();
     el.querySelectorAll("[data-word-idx]").forEach((node) => {
-      existingNodes.set(Number(node.dataset.wordIdx), node);
+      const idx = Number(node.dataset.wordIdx);
+      if (idx < startIdx || idx >= startIdx + windowWords.length) {
+        node.remove();
+      } else {
+        existingNodes.set(idx, node);
+      }
     });
-    const frag = document.createDocumentFragment();
-    windowWords.forEach((word, i) => {
+    let anchor = null;
+    for (let i = windowWords.length - 1; i >= 0; i -= 1) {
       const absIdx = startIdx + i;
+      const word = windowWords[i];
       const prev = existingNodes.get(absIdx);
-      if (prev && prev.textContent === word) {
-        frag.appendChild(prev);
-        return;
+      if (prev) {
+        // Update text in-place so the blur-in animation never restarts on unchanged or refined words
+        if (prev.textContent !== word) prev.textContent = word;
+        anchor = prev;
+        continue;
       }
       const span = document.createElement("span");
       span.dataset.wordIdx = String(absIdx);
       span.textContent = word;
       span.className = "live-caption-word";
-      frag.appendChild(span);
-    });
-    el.replaceChildren(frag);
+      el.insertBefore(span, anchor);
+      anchor = span;
+    }
   }
 
   function startLiveCaptionPacer(session, sentence) {
@@ -2803,7 +2811,7 @@
             if (liveVoice === session && session.phase === "listening" && session.transcript.trim()) {
               toggleDictation();
             }
-          }, 1100);
+          }, 1500);
         }
       }
     }
@@ -8331,6 +8339,7 @@
   }
 
   window.__aezSyncSelectionIndicator = syncSelectionIndicator;
+  window.__aezCreateM3Select = createM3Select;
 
   function syncAllSettingsSegmentedIndicators(instant = false) {
     if (!els.settingsModal) return;
@@ -8811,11 +8820,52 @@
             },
           });
         } else {
-          els.localProviderPanel.innerHTML =
-            `<div class="local-web-fallback-note">` +
-            `<strong>Локальные модели офлайн</strong>` +
-            `<p class="modal-hint" style="margin:6px 0 0">На Android и ПК в приложении <strong>aezakami agent</strong> локальные модели работают без интернета и без ключей (LiteRT-LM на NPU/GPU телефона или автопоиск Ollama, LM Studio и llama.cpp на компьютере). В браузере можно выбрать «Локальный Ollama».</p>` +
-            `</div>`;
+          const card = document.createElement("div");
+          card.className = "local-web-fallback-note";
+
+          const titleEl = document.createElement("strong");
+          titleEl.dataset.i18n = "conn.local_offline_title";
+          titleEl.textContent = t("conn.local_offline_title", "Локальные модели офлайн");
+
+          const descEl = document.createElement("p");
+          descEl.className = "modal-hint local-web-fallback-desc";
+          descEl.dataset.i18n = "conn.local_offline_note";
+          descEl.textContent = t(
+            "conn.local_offline_note",
+            "В приложении aezakami agent на Android и ПК модели работают без интернета и ключей (LiteRT-LM, Ollama, LM Studio, llama.cpp).",
+          );
+
+          const actions = document.createElement("div");
+          actions.className = "local-web-fallback-actions";
+
+          if (els.agentDownloadModal) {
+            const dlBtn = document.createElement("button");
+            dlBtn.type = "button";
+            dlBtn.className = "save-btn local-compact-btn";
+            dlBtn.dataset.i18n = "conn.local_download_agent";
+            dlBtn.textContent = t("conn.local_download_agent", "Скачать приложение");
+            dlBtn.addEventListener("click", () => {
+              closeModal(els.settingsModal);
+              openModal(els.agentDownloadModal);
+            });
+            actions.appendChild(dlBtn);
+          }
+
+          if (providerSelectCtrl?.hasValue?.("ollama")) {
+            const ollamaBtn = document.createElement("button");
+            ollamaBtn.type = "button";
+            ollamaBtn.className = "btn-secondary local-compact-btn";
+            ollamaBtn.dataset.i18n = "conn.local_switch_ollama";
+            ollamaBtn.textContent = t("conn.local_switch_ollama", "Подключить Ollama");
+            ollamaBtn.addEventListener("click", () => {
+              providerSelectCtrl.setValue("ollama");
+            });
+            actions.appendChild(ollamaBtn);
+          }
+
+          card.append(titleEl, descEl);
+          if (actions.childElementCount > 0) card.appendChild(actions);
+          els.localProviderPanel.replaceChildren(card);
         }
       }
     }

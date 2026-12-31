@@ -315,7 +315,7 @@ details[open] > summary .agent-steps-chevron {
 .agent-step-card {
   border-radius: var(--shape-md);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+  border: none;
   padding: 8px 11px;
   display: flex;
   flex-direction: column;
@@ -666,7 +666,7 @@ details[open] > summary .agent-steps-chevron {
   color: var(--md-on-surface);
   animation: agentCardIn 240ms var(--spring-spatial);
   box-shadow: var(--md-elev-3);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   padding: 20px;
   display: flex;
   flex-direction: column;
@@ -1027,7 +1027,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 12px;
   border-radius: var(--shape-md);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
 }
 
 .desktop-settings-editor .text-input {
@@ -1057,7 +1057,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 10px 12px;
   border-radius: var(--shape-md);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 40%, transparent);
+  border: none;
 }
 
 .desktop-settings-skill-info {
@@ -1379,7 +1379,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 10px 12px;
   border-radius: var(--shape-md);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
 }
 
 .desktop-mcp-card-top {
@@ -1514,7 +1514,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 11px 12px;
   border-radius: var(--shape-md);
   background: var(--md-surface-container-low);
-  border: 1px solid color-mix(in srgb, var(--md-primary) 35%, var(--md-outline-variant));
+  border: none;
 }
 
 .desktop-mcp-editor-error {
@@ -1701,7 +1701,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 11px 13px;
   border-radius: 16px;
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2083,7 +2083,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 12px;
   border-radius: 12px;
   background: var(--md-surface-container-high);
-  border: 1px solid var(--md-outline-variant);
+  border: none;
   font-size: 13px;
 }
 
@@ -2676,7 +2676,40 @@ body.is-android-app .modal-inner {
 }
 .agent-error-toast {
   z-index: 10100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: auto;
+  cursor: pointer;
   overflow-wrap: anywhere;
+  word-break: break-word;
+  padding: 10px 10px 10px 14px;
+}
+.agent-error-toast-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.4;
+}
+.agent-error-toast-close {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  margin: -6px -4px -6px 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.78;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 140ms ease, background-color 140ms ease;
+}
+.agent-error-toast-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 button.agent-busy {
   position: relative;
@@ -3039,7 +3072,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   padding: 9px 12px;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
 }
 
 .agent-continue-label {
@@ -3063,7 +3096,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   align-items: center;
   border-radius: var(--shape-pill, 999px);
   background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
   overflow: hidden;
   max-width: 100%;
 }
@@ -3235,7 +3268,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   background: var(--md-surface-container);
   color: var(--md-on-surface);
   box-shadow: var(--md-elev-3);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  border: none;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -3440,7 +3473,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   padding: 11px 13px;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container-low);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+  border: none;
 }
 
 .desktop-gh-hub-item-main {
@@ -3540,7 +3573,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   border-radius: var(--shape-xl);
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   box-shadow: var(--md-elev-3);
   display: flex;
   flex-direction: column;
@@ -3689,8 +3722,8 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 2px 0 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 42%, transparent);
+  padding: 2px 0 8px;
+  border-bottom: none;
 }
 
 .local-runtime-caption {
@@ -3889,20 +3922,21 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   padding: 13px 14px;
   border-radius: 16px;
   background: var(--md-surface-container-low, rgba(128, 128, 128, 0.06));
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 50%, transparent);
-  transition: border-color 140ms ease;
+  border: 1px solid transparent;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.local-model-card.is-selected,
-.local-model-card.is-online {
-  border-color: color-mix(in srgb, var(--md-primary) 55%, var(--md-outline-variant, transparent));
+.local-model-card.is-selected {
+  background: color-mix(in srgb, var(--md-primary-container) 34%, var(--md-surface-container-low, rgba(128, 128, 128, 0.06)));
+  border-color: transparent;
 }
 
 .local-model-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
 .local-model-title-wrap {
@@ -3917,7 +3951,8 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   font-size: 14.5px;
   font-weight: 700;
   color: var(--md-on-surface);
-  line-height: 1.2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .local-model-badge,
@@ -3931,6 +3966,8 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--md-surface-container-highest);
   color: var(--md-on-surface-variant);
 }
@@ -3952,8 +3989,9 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   font-weight: 600;
   color: var(--md-on-surface-variant);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex-shrink: 1;
 }
 
 .local-model-desc {
@@ -4007,6 +4045,16 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 2px;
+}
+
+.local-custom-server-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.local-custom-server-form .text-input {
+  width: 100%;
 }
 
 .composer-active-chips .desktop-plan-badge {

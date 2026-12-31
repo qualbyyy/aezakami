@@ -101,22 +101,35 @@
     }
     return blob.arrayBuffer().then(arrayBufferToBase64);
   }
+  let savedToastTimer = null;
+  let savedFallbackToast = null;
   function notifySavedToast(text) {
     const toast = document.getElementById("toast");
     const toastText = document.getElementById("toastText");
     if (toast && toastText) {
       toastText.textContent = text;
       toast.classList.add("visible");
-      setTimeout(() => toast.classList.remove("visible"), 3200);
+      if (savedToastTimer) clearTimeout(savedToastTimer);
+      savedToastTimer = setTimeout(() => {
+        savedToastTimer = null;
+        toast.classList.remove("visible");
+      }, 3200);
       return;
     }
     try {
+      savedFallbackToast?.remove();
+      if (savedToastTimer) clearTimeout(savedToastTimer);
       const el = document.createElement("div");
-      el.className = "toast visible agent-error-toast";
+      el.className = "toast visible";
       el.setAttribute("role", "status");
       el.textContent = text;
       document.body.appendChild(el);
-      setTimeout(() => el.remove(), 3200);
+      savedFallbackToast = el;
+      savedToastTimer = setTimeout(() => {
+        savedToastTimer = null;
+        el.remove();
+        if (savedFallbackToast === el) savedFallbackToast = null;
+      }, 3200);
     } catch {
       // ignore
     }
@@ -1799,17 +1812,45 @@
   let editingMcpServer = null;
   let agentSettingsSection = "connections";
   let agentErrorToast = null;
+  let agentErrorToastTimer = null;
   let appUpdateState = null; // null | { kind: "latest" | "available" | "error", text: string, url?: string, assetName?: string }
 
   function showAgentError(err) {
+    if (agentErrorToastTimer) {
+      clearTimeout(agentErrorToastTimer);
+      agentErrorToastTimer = null;
+    }
     agentErrorToast?.remove();
     const toast = document.createElement("div");
     toast.className = "toast visible error agent-error-toast";
     toast.setAttribute("role", "alert");
-    toast.textContent = typeof err === "string" ? err : err?.message || "Не удалось выполнить действие. Попробуй ещё раз.";
+    const msg = document.createElement("span");
+    msg.className = "agent-error-toast-text";
+    const raw = typeof err === "string" ? err : err?.message || "Не удалось выполнить действие. Попробуй ещё раз.";
+    msg.textContent = raw.length > 600 ? `${raw.slice(0, 600)}…` : raw;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "agent-error-toast-close";
+    closeBtn.setAttribute("aria-label", "Закрыть");
+    closeBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+    const dismiss = () => {
+      if (agentErrorToastTimer) {
+        clearTimeout(agentErrorToastTimer);
+        agentErrorToastTimer = null;
+      }
+      toast.remove();
+      if (agentErrorToast === toast) agentErrorToast = null;
+    };
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+    toast.addEventListener("click", dismiss);
+    toast.append(msg, closeBtn);
     document.body.appendChild(toast);
     agentErrorToast = toast;
-    setTimeout(() => toast.remove(), 5500);
+    agentErrorToastTimer = setTimeout(dismiss, 5500);
   }
 
   async function withBusyButton(button, action) {
@@ -11815,20 +11856,104 @@
       .slice(0, 4);
   }
 
+  const CUSTOM_LOCAL_SERVERS_KEY = "aezakami_desktop_custom_local_servers";
+  const MAX_CUSTOM_LOCAL_SERVERS = 24;
+  let localDesktopScanSeq = 0;
+
+  function loadCustomDesktopServers() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CUSTOM_LOCAL_SERVERS_KEY) || "[]");
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((s) => s && typeof s.baseUrl === "string" && /^https?:\/\//i.test(s.baseUrl.trim()))
+        .slice(0, MAX_CUSTOM_LOCAL_SERVERS)
+        .map((s, idx) => ({
+          id: String(s.id || `custom-${idx}`),
+          name: String(s.name || "").trim(),
+          baseUrl: String(s.baseUrl).trim().replace(/\/+$/, ""),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCustomDesktopServers(list) {
+    localStorage.setItem(CUSTOM_LOCAL_SERVERS_KEY, JSON.stringify(list));
+  }
+
+  function validateCustomServerUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error("Укажи адрес в формате http://127.0.0.1:8080/v1 или http://192.168.1.x:11434/v1");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Поддерживаются только адреса http:// или https://");
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("Не добавляй логин или пароль в URL сервера");
+    }
+    if (parsed.search || parsed.hash) {
+      throw new Error("Укажи базовый адрес без ?query и #hash");
+    }
+    return parsed.href.replace(/\/+$/, "");
+  }
+
+  function addCustomDesktopServer(rawName, rawUrl) {
+    const baseUrl = validateCustomServerUrl(rawUrl);
+    const existing = loadCustomDesktopServers();
+    if (existing.length >= MAX_CUSTOM_LOCAL_SERVERS) {
+      throw new Error(`Максимум ${MAX_CUSTOM_LOCAL_SERVERS} своих серверов`);
+    }
+    const defaultUrls = [
+      "http://127.0.0.1:11434/v1",
+      "http://127.0.0.1:1234/v1",
+      "http://127.0.0.1:8080/v1",
+      "http://127.0.0.1:8000/v1",
+    ];
+    const lowerUrl = baseUrl.toLowerCase();
+    if (defaultUrls.includes(lowerUrl) || existing.some((s) => s.baseUrl.toLowerCase() === lowerUrl)) {
+      throw new Error("Такой сервер уже есть в списке");
+    }
+    const parsedHost = new URL(baseUrl).host;
+    const item = {
+      id: `custom-${Date.now().toString(36)}`,
+      name: String(rawName || "").trim() || parsedHost,
+      baseUrl,
+    };
+    saveCustomDesktopServers([...existing, item]);
+    return item;
+  }
+
+  function removeCustomDesktopServer(id) {
+    const next = loadCustomDesktopServers().filter((s) => s.id !== id);
+    saveCustomDesktopServers(next);
+    localDesktopScanSeq += 1;
+    localDesktopServers = localDesktopServers.filter((s) => s.id !== id);
+    emitLocalModelsUpdated();
+  }
+
   async function refreshDesktopLocalServers({ force = false } = {}) {
     if (androidLocalBridge) {
       readAndroidLocalState();
       emitLocalModelsUpdated();
       return localAndroidState;
     }
-    if (localDesktopScanning) return localDesktopServers;
+    if (localDesktopScanning && !force) return localDesktopServers;
     if (!force && localDesktopLastScanAt && Date.now() - localDesktopLastScanAt < 8000) {
       return localDesktopServers;
     }
+    const seq = ++localDesktopScanSeq;
     localDesktopScanning = true;
     emitLocalModelsUpdated();
     try {
-      const res = await invoke("discover_local_llm_servers");
+      const customServers = loadCustomDesktopServers();
+      const res = customServers.length > 0
+        ? await invoke("discover_local_llm_servers", { customServers })
+        : await invoke("discover_local_llm_servers");
+      if (seq !== localDesktopScanSeq) return localDesktopServers;
       if (Array.isArray(res?.servers)) {
         localDesktopServers = res.servers;
       }
@@ -11836,8 +11961,10 @@
     } catch {
       // keep previous snapshot
     } finally {
-      localDesktopScanning = false;
-      emitLocalModelsUpdated();
+      if (seq === localDesktopScanSeq) {
+        localDesktopScanning = false;
+        emitLocalModelsUpdated();
+      }
     }
     return localDesktopServers;
   }
@@ -12217,6 +12344,8 @@
       const capItems = [];
       if (m.role === "embedding") {
         capItems.push("Векторный поиск и память");
+      } else if (m.role === "tool") {
+        capItems.push("Вспомогательный роутер действий (не для чата)");
       } else {
         capItems.push(m.supportsVision ? "Фото" : "Только текст");
         if (m.supportsThinking) capItems.push("Размышления");
@@ -12266,6 +12395,11 @@
             renderAndroidLocalPanel(container, { ...opts, activeModel: m.id });
           });
           actions.appendChild(selectBtn);
+        } else if (m.role === "tool") {
+          const readySpan = document.createElement("span");
+          readySpan.className = "local-ready-label";
+          readySpan.textContent = "Только инструменты";
+          actions.appendChild(readySpan);
         } else {
           const readySpan = document.createElement("span");
           readySpan.className = "local-ready-label";
@@ -12434,7 +12568,7 @@
     const hfSum = document.createElement("summary");
     hfSum.textContent = st.hasHfToken
       ? "Токен Hugging Face (сохранён)"
-      : "Токен Hugging Face (для Gemma 3 1B NPU и FunctionGemma)";
+      : "Токен Hugging Face (для Gemma 3 1B IT и роутеров)";
     const hfBody = document.createElement("div");
     hfBody.className = "m3-advanced-body";
     const hfHint = document.createElement("p");
@@ -12485,7 +12619,7 @@
     const titleBox = document.createElement("div");
     titleBox.innerHTML =
       `<div class="local-section-label">Локальные серверы</div>` +
-      `<div class="local-runtime-caption">Ollama, LM Studio, llama.cpp и vLLM без ключей и интернета</div>`;
+      `<div class="local-runtime-caption">Ollama, LM Studio, llama.cpp, vLLM и свои адреса</div>`;
     const scanBtn = document.createElement("button");
     scanBtn.type = "button";
     scanBtn.className = "btn-secondary local-compact-btn";
@@ -12505,61 +12639,289 @@
     const listEl = document.createElement("div");
     listEl.className = "local-models-list";
 
+    const customList = loadCustomDesktopServers();
+    const defaultList = [
+      { id: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", online: false, models: [], custom: false },
+      { id: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1", online: false, models: [], custom: false },
+      { id: "llamacpp", name: "llama.cpp", baseUrl: "http://127.0.0.1:8080/v1", online: false, models: [], custom: false },
+      { id: "localai", name: "vLLM / LocalAI", baseUrl: "http://127.0.0.1:8000/v1", online: false, models: [], custom: false },
+    ];
+    const customIds = new Set(customList.map((s) => s.id));
     const servers = localDesktopServers.length > 0
-      ? localDesktopServers
-      : [
-          { id: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", online: false, models: [] },
-          { id: "lmstudio", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1", online: false, models: [] },
-          { id: "llamacpp", name: "llama.cpp", baseUrl: "http://127.0.0.1:8080/v1", online: false, models: [] },
-        ];
+      ? localDesktopServers.map((s) => ({ ...s, custom: Boolean(s.custom || customIds.has(s.id)) }))
+      : [...defaultList, ...customList.map((s) => ({ ...s, online: false, models: [], custom: true }))];
+
+    const anyOnline = servers.some((s) => s.online);
+    if (!anyOnline && !localDesktopScanning) {
+      const hint = document.createElement("div");
+      hint.className = "modal-hint";
+      hint.style.margin = "0 0 8px";
+      hint.textContent = "Серверы не найдены. Запусти Ollama, LM Studio, llama.cpp или добавь свой адрес ниже.";
+      container.appendChild(hint);
+    }
 
     for (const srv of servers) {
+      const srvBaseNorm = normalizeUrl(srv.baseUrl);
+      const isActiveCard = Boolean(activeModel && activeBase && activeBase === srvBaseNorm);
       const card = document.createElement("div");
-      card.className = `local-model-card${srv.online ? " is-online" : ""}`;
+      card.className = `local-model-card${isActiveCard ? " is-selected" : ""}`;
 
       const head = document.createElement("div");
       head.className = "local-model-head";
       const left = document.createElement("div");
       left.className = "local-model-title-wrap";
-      left.innerHTML =
-        `<div class="local-model-name">${escHtml(srv.name)}</div>` +
-        `<span class="local-srv-pill ${srv.online ? "is-online" : "is-offline"}">${srv.online ? "Запущен" : "Не найден"}</span>`;
+      const nameEl = document.createElement("div");
+      nameEl.className = "local-model-name";
+      nameEl.textContent = srv.name;
+      const statusPill = document.createElement("span");
+      statusPill.className = `local-srv-pill ${srv.online ? "is-online" : "is-offline"}`;
+      statusPill.textContent = srv.online ? "Запущен" : "Не найден";
+      left.append(nameEl, statusPill);
+      if (srv.custom) {
+        const customBadge = document.createElement("span");
+        customBadge.className = "local-model-badge";
+        customBadge.textContent = "Свой";
+        left.appendChild(customBadge);
+      }
       const urlSpan = document.createElement("span");
       urlSpan.className = "local-model-size";
-      urlSpan.textContent = srv.baseUrl.replace(/^http:\/\//, "");
+      urlSpan.textContent = srv.baseUrl.replace(/^https?:\/\//, "");
       head.append(left, urlSpan);
       card.appendChild(head);
 
       if (srv.online && Array.isArray(srv.models) && srv.models.length > 0) {
-        const chipsWrap = document.createElement("div");
-        chipsWrap.className = "local-srv-models";
-        for (const modelId of srv.models) {
-          const selected = activeModel === modelId && (!activeBase || activeBase === normalizeUrl(srv.baseUrl));
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = `settings-model-chip${selected ? " active" : ""}`;
-          btn.textContent = modelId;
-          btn.title = `Подключить ${modelId} (${srv.name})`;
-          btn.addEventListener("click", () => {
-            if (typeof opts.onSelectModel === "function") {
-              opts.onSelectModel(modelId, srv.baseUrl);
-            }
-            notifySavedToast(`${tr("local.model_selected", "Локальная модель:")} ${modelId}`);
-            renderDesktopLocalPanel(container, { ...opts, activeModel: modelId, activeBaseUrl: srv.baseUrl });
-          });
-          chipsWrap.appendChild(btn);
+        const srvBaseNorm = normalizeUrl(srv.baseUrl);
+        const isCurrentSrv = (!activeBase || activeBase === srvBaseNorm) && srv.models.includes(activeModel);
+        const selectHost = document.createElement("div");
+        selectHost.className = "m3-select local-srv-model-select";
+        selectHost.setAttribute("aria-label", `Модель для ${srv.name}`);
+        card.appendChild(selectHost);
+
+        const options = isCurrentSrv
+          ? srv.models.map((modelId) => ({ value: modelId, label: modelId }))
+          : [
+              { value: "", label: "Выбрать модель…" },
+              ...srv.models.map((modelId) => ({ value: modelId, label: modelId })),
+            ];
+        const selectCtrl = typeof window.__aezCreateM3Select === "function"
+          ? window.__aezCreateM3Select(selectHost, {
+              onChange(nextModelId) {
+                if (!nextModelId) return;
+                if (typeof opts.onSelectModel === "function") {
+                  opts.onSelectModel(nextModelId, srv.baseUrl);
+                }
+                notifySavedToast(`${tr("local.model_selected", "Локальная модель:")} ${nextModelId}`);
+                renderDesktopLocalPanel(container, { ...opts, activeModel: nextModelId, activeBaseUrl: srv.baseUrl });
+              },
+            })
+          : null;
+        if (selectCtrl) {
+          selectCtrl.setOptions(options);
+          selectCtrl.setValue(isCurrentSrv ? activeModel : "", { silent: true });
         }
-        card.appendChild(chipsWrap);
       } else if (srv.online) {
         const empty = document.createElement("div");
         empty.className = "local-model-desc";
         empty.textContent = "Сервер отвечает, но загруженных моделей пока нет.";
         card.appendChild(empty);
       }
+
+      if (srv.custom) {
+        const manualRow = document.createElement("div");
+        manualRow.className = "setup-row";
+        manualRow.hidden = !(activeBase === normalizeUrl(srv.baseUrl) && activeModel && !(srv.models || []).includes(activeModel));
+        const modelInp = document.createElement("input");
+        modelInp.type = "text";
+        modelInp.className = "text-input";
+        modelInp.placeholder = "Имя модели (например, qwen2.5:14b)";
+        modelInp.value = activeBase === normalizeUrl(srv.baseUrl) ? activeModel : "";
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "btn-secondary local-compact-btn";
+        useBtn.textContent = "Выбрать";
+        const pickManualModel = () => {
+          const modelId = modelInp.value.trim();
+          if (!modelId) {
+            modelInp.focus();
+            return;
+          }
+          if (typeof opts.onSelectModel === "function") {
+            opts.onSelectModel(modelId, srv.baseUrl);
+          }
+          notifySavedToast(`${tr("local.model_selected", "Локальная модель:")} ${modelId}`);
+          renderDesktopLocalPanel(container, { ...opts, activeModel: modelId, activeBaseUrl: srv.baseUrl });
+        };
+        useBtn.addEventListener("click", pickManualModel);
+        modelInp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            pickManualModel();
+          }
+        });
+        manualRow.append(modelInp, useBtn);
+
+        const actions = document.createElement("div");
+        actions.className = "local-model-actions";
+        const manualToggleBtn = document.createElement("button");
+        manualToggleBtn.type = "button";
+        manualToggleBtn.className = "btn-secondary local-compact-btn";
+        manualToggleBtn.textContent = "Указать модель";
+        manualToggleBtn.addEventListener("click", () => {
+          manualRow.hidden = !manualRow.hidden;
+          if (!manualRow.hidden) modelInp.focus();
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-secondary btn-danger local-compact-btn";
+        delBtn.textContent = "Удалить";
+        delBtn.addEventListener("click", () => {
+          const overlay = document.createElement("div");
+          overlay.className = "agent-confirm-overlay";
+          overlay.setAttribute("role", "dialog");
+          overlay.setAttribute("aria-modal", "true");
+          const modalCard = document.createElement("div");
+          modalCard.className = "agent-confirm-card";
+          const h = document.createElement("h3");
+          const titleId = `del-srv-title-${srv.id}`;
+          h.id = titleId;
+          h.className = "agent-confirm-title";
+          h.textContent = `Удалить ${srv.name}?`;
+          overlay.setAttribute("aria-labelledby", titleId);
+          const p = document.createElement("p");
+          p.className = "modal-hint";
+          p.style.margin = "0";
+          p.textContent = `Адрес ${srv.baseUrl} будет убран из списка локальных серверов.`;
+          const act = document.createElement("div");
+          act.className = "agent-confirm-actions";
+          const cancelB = document.createElement("button");
+          cancelB.type = "button";
+          cancelB.className = "btn-secondary";
+          cancelB.textContent = "Отмена";
+          const okB = document.createElement("button");
+          okB.type = "button";
+          okB.className = "btn-secondary btn-danger";
+          okB.textContent = "Удалить";
+          const prevFocus = delBtn;
+          const closeDlg = () => {
+            document.removeEventListener("keydown", onKey);
+            overlay.remove();
+            if (prevFocus?.isConnected) prevFocus.focus();
+          };
+          const onKey = (ev) => {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+              closeDlg();
+            } else if (ev.key === "Tab") {
+              const focusables = [cancelB, okB];
+              const idx = focusables.indexOf(document.activeElement);
+              if (ev.shiftKey && (idx <= 0)) {
+                ev.preventDefault();
+                okB.focus();
+              } else if (!ev.shiftKey && idx === focusables.length - 1) {
+                ev.preventDefault();
+                cancelB.focus();
+              }
+            }
+          };
+          cancelB.addEventListener("click", closeDlg);
+          okB.addEventListener("click", () => {
+            closeDlg();
+            const deletedBase = normalizeUrl(srv.baseUrl);
+            try {
+              removeCustomDesktopServer(srv.id);
+              if (activeBase && activeBase === deletedBase && typeof opts.onSelectModel === "function") {
+                opts.onSelectModel("", "");
+              }
+              notifySavedToast("Сервер удалён");
+              renderDesktopLocalPanel(
+                container,
+                activeBase && activeBase === deletedBase ? { ...opts, activeModel: "", activeBaseUrl: "" } : opts,
+              );
+            } catch (err) {
+              showAgentError(err);
+            }
+          });
+          overlay.addEventListener("click", (ev) => {
+            if (ev.target === overlay) closeDlg();
+          });
+          document.addEventListener("keydown", onKey);
+          act.append(cancelB, okB);
+          modalCard.append(h, p, act);
+          overlay.appendChild(modalCard);
+          document.body.appendChild(overlay);
+          cancelB.focus();
+        });
+        actions.append(manualToggleBtn, delBtn);
+        card.append(manualRow, actions);
+      }
+
       listEl.appendChild(card);
     }
 
     container.appendChild(listEl);
+
+    const addBox = document.createElement("details");
+    addBox.className = "m3-advanced";
+    const addSum = document.createElement("summary");
+    addSum.textContent = "Добавить свой сервер";
+    const addBody = document.createElement("div");
+    addBody.className = "m3-advanced-body local-custom-server-form";
+
+    const addHint = document.createElement("p");
+    addHint.className = "modal-hint";
+    addHint.style.margin = "0";
+    addHint.textContent = "Подойдёт любой OpenAI-совместимый или Ollama-сервер в локальной сети или по Tailscale.";
+
+    const nameInp = document.createElement("input");
+    nameInp.type = "text";
+    nameInp.className = "text-input";
+    nameInp.placeholder = "Название (необязательно)";
+    nameInp.autocomplete = "off";
+
+    const urlInp = document.createElement("input");
+    urlInp.type = "text";
+    urlInp.className = "text-input";
+    urlInp.placeholder = "http://127.0.0.1:8080/v1";
+    urlInp.autocomplete = "off";
+
+    const addErr = document.createElement("div");
+    addErr.className = "local-dl-error";
+    addErr.hidden = true;
+
+    const addActions = document.createElement("div");
+    addActions.className = "local-model-actions";
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "save-btn local-compact-btn";
+    addBtn.textContent = "Добавить";
+    addActions.appendChild(addBtn);
+
+    const submitCustom = () => {
+      addErr.hidden = true;
+      try {
+        const added = addCustomDesktopServer(nameInp.value, urlInp.value);
+        nameInp.value = "";
+        urlInp.value = "";
+        addBox.open = false;
+        notifySavedToast(`Добавлен сервер: ${added.name}`);
+        refreshDesktopLocalServers({ force: true });
+      } catch (err) {
+        addErr.textContent = err?.message || "Не удалось добавить сервер";
+        addErr.hidden = false;
+      }
+    };
+    addBtn.addEventListener("click", submitCustom);
+    urlInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitCustom();
+      }
+    });
+
+    addBody.append(addHint, nameInp, urlInp, addErr, addActions);
+    addBox.append(addSum, addBody);
+    container.appendChild(addBox);
   }
 
   window.__AEZAKAMI_LOCAL_LLM_EVENT__ = (eventName) => {

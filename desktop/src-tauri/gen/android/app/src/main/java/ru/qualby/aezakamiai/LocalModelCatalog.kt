@@ -12,7 +12,7 @@ data class LocalModelSpec(
   val id: String,
   val name: String,
   val shortDesc: String,
-  val role: String, // "chat" | "embedding"
+  val role: String, // "chat" | "embedding" | "tool"
   val repoId: String,
   val filename: String,
   val downloadUrl: String,
@@ -23,6 +23,7 @@ data class LocalModelSpec(
   val supportsThinking: Boolean,
   val supportsTools: Boolean,
   val prefersNpu: Boolean,
+  val npuOnly: Boolean = false,
   val gated: Boolean,
   val recommended: Boolean,
   val badge: String,
@@ -199,6 +200,7 @@ object LocalModelCatalog {
         supportsThinking = false,
         supportsTools = true,
         prefersNpu = gemma3NpuSuffix != null,
+        npuOnly = gemma3NpuSuffix != null,
         gated = true,
         recommended = false,
         badge = if (gemma3NpuSuffix != null) "Hexagon NPU" else "Быстрая",
@@ -206,8 +208,8 @@ object LocalModelCatalog {
       LocalModelSpec(
         id = "functiongemma-270m",
         name = "FunctionGemma 270M",
-        shortDesc = "Сверхлёгкий маршрутизатор вызовов инструментов и мобильных действий",
-        role = "chat",
+        shortDesc = "Вспомогательный маршрутизатор вызовов инструментов (не основная модель чата)",
+        role = "tool",
         repoId = "litert-community/functiongemma-270m-ft-mobile-actions",
         filename = "mobile_actions_q8_ekv1024.litertlm",
         downloadUrl = "$HF_BASE/litert-community/functiongemma-270m-ft-mobile-actions/resolve/main/mobile_actions_q8_ekv1024.litertlm",
@@ -220,7 +222,7 @@ object LocalModelCatalog {
         prefersNpu = false,
         gated = true,
         recommended = false,
-        badge = "Инструменты",
+        badge = "Роутер",
       ),
       LocalModelSpec(
         id = "embeddinggemma-270m",
