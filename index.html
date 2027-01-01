@@ -31,7 +31,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=118">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=118">
   <link rel="manifest" href="manifest.webmanifest?v=118">
-  <link rel="stylesheet" href="style.css?v=122">
+  <link rel="stylesheet" href="style.css?v=123">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -699,6 +699,38 @@
                 </button>
               </div>
               <div class="settings-models-list" id="settingsModelsList" hidden></div>
+            </div>
+
+            <div class="synced-provider-edit" id="syncedProviderEditGroup" hidden>
+              <label class="field-label" for="syncedProviderNameInput" data-i18n="conn.synced_name">Название</label>
+              <input type="text" id="syncedProviderNameInput" class="text-input" placeholder="Например, OpenRouter" data-i18n-placeholder="conn.synced_name_ph" autocomplete="off" spellcheck="false">
+
+              <label class="field-label" for="syncedProviderBaseUrlInput" data-i18n="conn.synced_base_url">Base URL</label>
+              <input type="url" id="syncedProviderBaseUrlInput" class="text-input" placeholder="https://..." autocomplete="off" spellcheck="false">
+
+              <label class="field-label" for="syncedProviderKeyInput" data-i18n="conn.synced_new_key">Новый API-ключ</label>
+              <form class="secret-form" autocomplete="off">
+                <div class="input-with-btn">
+                  <input type="password" id="syncedProviderKeyInput" class="text-input" placeholder="Оставь пустым, чтобы не менять" data-i18n-placeholder="conn.synced_new_key_ph" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                  <button type="button" class="btn-secondary icon-only-secondary" id="toggleSyncedKeyVisibilityBtn" title="Показать или скрыть ключ" aria-label="Показать или скрыть ключ" data-i18n-title="conn.toggle_key" data-i18n-aria-label="conn.toggle_key">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                      <circle cx="12" cy="12" r="3"/>
+                    </svg>
+                  </button>
+                </div>
+              </form>
+
+              <div class="synced-provider-actions">
+                <button type="button" class="btn-secondary btn-danger" id="deleteSyncedProviderBtn">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6h18"/>
+                    <path d="M8 6V4h8v2"/>
+                    <path d="M19 6l-1 14H6L5 6"/>
+                  </svg>
+                  <span data-i18n="conn.synced_delete_btn">Удалить провайдера</span>
+                </button>
+              </div>
             </div>
 
             <details class="m3-advanced" id="advancedConnectionBox">
@@ -1457,7 +1489,7 @@
   <script src="config.js?v=118"></script>
   <script src="markdown.js?v=118"></script>
   <script src="preview.js?v=118"></script>
-  <script src="providers.js?v=121"></script>
-  <script src="app.js?v=124"></script>
+  <script src="providers.js?v=122"></script>
+  <script src="app.js?v=125"></script>
 </body>
 </html>

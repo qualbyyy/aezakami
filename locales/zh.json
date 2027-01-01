@@ -1556,5 +1556,11 @@
   "conn.refresh_btn": "刷新",
   "conn.model_manual": "手动输入模型 ID",
   "common.cancel": "取消",
-  "conn.refresh_title": "刷新模型列表"
+  "conn.refresh_title": "刷新模型列表",
+  "conn.synced_name": "名称",
+  "conn.synced_name_ph": "例如 OpenRouter",
+  "conn.synced_base_url": "Base URL",
+  "conn.synced_new_key": "新 API 密钥",
+  "conn.synced_new_key_ph": "留空以保持不变",
+  "conn.synced_delete_btn": "删除提供商"
 }

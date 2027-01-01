@@ -6386,6 +6386,38 @@ button.badge {
   display: none !important;
 }
 
+.synced-provider-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.synced-provider-edit[hidden] {
+  display: none !important;
+}
+
+.synced-provider-edit .field-label {
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+.synced-provider-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: 6px;
+}
+
+.synced-provider-actions .btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--shape-pill);
+}
+
 .settings-model-chip {
   border: none;
   border-radius: var(--shape-pill);

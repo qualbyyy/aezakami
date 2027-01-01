@@ -56,6 +56,8 @@
     deleteWebChat,
     saveWebTavily,
     fetchWebSyncedModels,
+    updateWebProvider,
+    deleteWebProvider,
     createWebPersona,
     updateWebPersona,
     deleteWebPersona,
@@ -387,6 +389,12 @@
     modelFieldGroup: $("modelFieldGroup"),
     modelSelect: $("modelSelect"),
     settingsModelsList: $("settingsModelsList"),
+    syncedProviderEditGroup: $("syncedProviderEditGroup"),
+    syncedProviderNameInput: $("syncedProviderNameInput"),
+    syncedProviderBaseUrlInput: $("syncedProviderBaseUrlInput"),
+    syncedProviderKeyInput: $("syncedProviderKeyInput"),
+    toggleSyncedKeyVisibilityBtn: $("toggleSyncedKeyVisibilityBtn"),
+    deleteSyncedProviderBtn: $("deleteSyncedProviderBtn"),
     advancedConnectionBox: $("advancedConnectionBox"),
     advancedConnectionBody: $("advancedConnectionBody"),
     baseUrlFieldGroup: $("baseUrlFieldGroup"),
@@ -6450,7 +6458,12 @@
 
     const spaceBelow = window.innerHeight - anchorRect.bottom - margin - gap;
     const spaceAbove = anchorRect.top - margin - gap;
-    const openBelow = spaceBelow >= popH || spaceBelow >= spaceAbove;
+    const preferAbove =
+      anchorEl.closest(".composer-shell, .composer-meta-row, .composer-dock") !== null ||
+      anchorRect.top >= window.innerHeight * 0.45;
+    const openBelow = preferAbove
+      ? spaceAbove < popH && spaceBelow > spaceAbove
+      : spaceBelow >= popH || spaceBelow >= spaceAbove;
     const avail = Math.max(150, openBelow ? spaceBelow : spaceAbove);
     const maxH = Math.min(360, avail);
     const effectiveH = Math.min(popH, maxH);
@@ -9006,6 +9019,11 @@
 
   let connectionFormRevision = 0;
 
+  function isEditableSyncedProviderId(providerId) {
+    const pid = String(providerId || "");
+    return pid.startsWith("tg:") && pid !== "tg:premium-exclusive" && pid !== "tg:shared-free";
+  }
+
   function loadProviderIntoForm(providerId) {
     connectionFormRevision += 1;
     const isBuiltin = isBuiltinMode(providerId);
@@ -9112,11 +9130,25 @@
       els.modelInput.value =
         draftModels[providerId] ?? (isCurrent ? settings.model : syncedObj?.defaultModel || "");
       els.apiKeyInput.value = "";
+      const isEditableSynced = Boolean(syncedObj && isEditableSyncedProviderId(providerId));
+      if (els.syncedProviderEditGroup) {
+        els.syncedProviderEditGroup.hidden = !isEditableSynced;
+      }
+      if (isEditableSynced) {
+        if (els.syncedProviderNameInput) els.syncedProviderNameInput.value = syncedObj.name || "";
+        if (els.syncedProviderBaseUrlInput) els.syncedProviderBaseUrlInput.value = syncedObj.baseUrl || "";
+        if (els.syncedProviderKeyInput) {
+          els.syncedProviderKeyInput.value = "";
+          els.syncedProviderKeyInput.type = "password";
+        }
+      }
     } else if (isLocal) {
+      if (els.syncedProviderEditGroup) els.syncedProviderEditGroup.hidden = true;
       els.baseUrlInput.value = draftBaseUrls[providerId] ?? (isCurrent ? settings.baseUrl : "");
       els.modelInput.value = draftModels[providerId] ?? (isCurrent ? settings.model : "");
       els.apiKeyInput.value = "";
     } else {
+      if (els.syncedProviderEditGroup) els.syncedProviderEditGroup.hidden = true;
       els.baseUrlInput.value =
         draftBaseUrls[providerId] ?? (isCurrent ? settings.baseUrl : preset.baseUrl);
       els.modelInput.value =
@@ -9330,7 +9362,7 @@
     };
   }
 
-  function handleSaveSettings() {
+  async function handleSaveSettings() {
     const form = collectFormSettings();
     const isBuiltin = isBuiltinMode(form.providerId);
     const isLocal = isLocalProviderMode(form.providerId);
@@ -9429,6 +9461,52 @@
     updateReasoningUI();
     updateHeaderStatus();
     updateComposerState();
+
+    const isEditableSyncedSave = isSynced && isEditableSyncedProviderId(form.providerId);
+    if (isEditableSyncedSave && els.syncedProviderEditGroup && !els.syncedProviderEditGroup.hidden) {
+      const syncedId = form.providerId.slice(3);
+      const nextName = els.syncedProviderNameInput?.value?.trim() || "";
+      const nextBaseUrl = els.syncedProviderBaseUrlInput?.value?.trim() || "";
+      const nextApiKey = els.syncedProviderKeyInput?.value?.trim() || "";
+      const patch = {
+        defaultModel: form.model || "",
+        baseUrl: nextBaseUrl,
+      };
+      if (nextName) patch.name = nextName;
+      if (nextApiKey) patch.apiKey = nextApiKey;
+
+      if (els.saveSettingsBtn) els.saveSettingsBtn.disabled = true;
+      els.healthStatus.textContent = "Сохраняю провайдера…";
+      els.healthStatus.className = "health-status";
+      try {
+        const res = await updateWebProvider(getRuntimeSettings(), syncedId, patch);
+        if (res?.provider && Array.isArray(webStatus?.syncedProviders)) {
+          const idx = webStatus.syncedProviders.findIndex((p) => p.id === syncedId);
+          if (idx >= 0) {
+            webStatus.syncedProviders[idx] = { ...webStatus.syncedProviders[idx], ...res.provider };
+          }
+          saveCachedWebStatus(webStatus);
+          populateProviderSelect();
+          if (providerSelectCtrl) providerSelectCtrl.setValue(settings.providerId, { silent: true });
+        }
+        if (els.syncedProviderKeyInput) els.syncedProviderKeyInput.value = "";
+        await refreshWebStatus({ silent: true });
+        renderTariffUI();
+        updateReasoningUI();
+        updateHeaderStatus();
+        updateComposerState();
+        closeModal(els.settingsModal);
+        showToast("Провайдер обновлен");
+      } catch (err) {
+        switchSettingsTab("connection");
+        els.healthStatus.textContent = err?.message || "Не удалось обновить провайдера";
+        els.healthStatus.className = "health-status error";
+      } finally {
+        if (els.saveSettingsBtn) els.saveSettingsBtn.disabled = false;
+      }
+      return;
+    }
+
     closeModal(els.settingsModal);
     showToast("Настройки сохранены");
   }
@@ -10823,6 +10901,67 @@
     els.fetchModelsBtn.addEventListener("click", handleFetchModels);
     els.testConnectionBtn.addEventListener("click", handleTestConnection);
     els.saveSettingsBtn.addEventListener("click", handleSaveSettings);
+
+    if (els.toggleSyncedKeyVisibilityBtn && els.syncedProviderKeyInput) {
+      els.toggleSyncedKeyVisibilityBtn.addEventListener("click", () => {
+        els.syncedProviderKeyInput.type =
+          els.syncedProviderKeyInput.type === "password" ? "text" : "password";
+      });
+    }
+
+    if (els.deleteSyncedProviderBtn) {
+      els.deleteSyncedProviderBtn.addEventListener("click", async () => {
+        const pid = els.providerSelect?.dataset?.prev || settings.providerId;
+        if (!isEditableSyncedProviderId(pid)) return;
+        const syncedId = pid.slice(3);
+        const target = Array.isArray(webStatus?.syncedProviders)
+          ? webStatus.syncedProviders.find((p) => p.id === syncedId)
+          : null;
+        const ok = await askConfirm({
+          title: "Удалить провайдера?",
+          text: `Ключ и настройки «${target?.name || syncedId}» будут удалены из твоего аккаунта в Telegram боте и на сайте.`,
+          okLabel: "Удалить",
+        });
+        if (!ok) return;
+        els.deleteSyncedProviderBtn.disabled = true;
+        try {
+          await deleteWebProvider(getRuntimeSettings(), syncedId);
+          const refreshed = await refreshWebStatus({ silent: true });
+          const nextList = Array.isArray(refreshed?.syncedProviders)
+            ? refreshed.syncedProviders
+            : Array.isArray(webStatus?.syncedProviders)
+              ? webStatus.syncedProviders.filter((p) => p.id !== syncedId)
+              : [];
+          if (webStatus) {
+            webStatus.syncedProviders = nextList;
+            saveCachedWebStatus(webStatus);
+          }
+          const activeRemote = nextList.find((p) => p.isActive);
+          const nextProviderId = activeRemote ? `tg:${activeRemote.id}` : "qualby_builtin";
+          if (settings.providerId === pid) {
+            settings.providerId = nextProviderId;
+            settings.baseUrl = "";
+            settings.model = activeRemote
+              ? activeRemote.defaultModel || ""
+              : webStatus?.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
+            saveSettingsToStorage();
+          }
+          populateProviderSelect();
+          if (providerSelectCtrl) providerSelectCtrl.setValue(nextProviderId, { silent: true });
+          els.providerSelect.dataset.prev = nextProviderId;
+          loadProviderIntoForm(nextProviderId);
+          updateReasoningUI();
+          updateHeaderStatus();
+          updateComposerState();
+          showToast("Провайдер удален");
+        } catch (err) {
+          els.healthStatus.textContent = err?.message || "Не удалось удалить провайдера";
+          els.healthStatus.className = "health-status error";
+        } finally {
+          els.deleteSyncedProviderBtn.disabled = false;
+        }
+      });
+    }
 
     els.resetAllBtn.addEventListener("click", async () => {
       const ok = await askConfirm({

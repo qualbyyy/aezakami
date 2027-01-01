@@ -1699,6 +1699,26 @@
     return Array.isArray(data?.models) ? data.models : [];
   }
 
+  async function updateWebProvider(settings, id, patch) {
+    const cleanId = String(id || "").replace(/^tg:/, "");
+    return fetchWebJson(
+      settings,
+      `/providers/${encodeURIComponent(cleanId)}`,
+      { method: "PATCH", body: JSON.stringify(patch || {}) },
+      true
+    );
+  }
+
+  async function deleteWebProvider(settings, id) {
+    const cleanId = String(id || "").replace(/^tg:/, "");
+    return fetchWebJson(
+      settings,
+      `/providers/${encodeURIComponent(cleanId)}`,
+      { method: "DELETE" },
+      false
+    );
+  }
+
   async function createWebPersona(settings, name, systemPrompt) {
     return fetchWebJson(
       settings,
@@ -2903,6 +2923,8 @@
     searchWebTavily,
     transcribeWebAudio,
     fetchWebSyncedModels,
+    updateWebProvider,
+    deleteWebProvider,
     createWebPersona,
     updateWebPersona,
     deleteWebPersona,

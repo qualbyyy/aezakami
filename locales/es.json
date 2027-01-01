@@ -1556,5 +1556,11 @@
   "conn.refresh_btn": "Actualizar",
   "conn.model_manual": "ID de modelo manual",
   "common.cancel": "Cancelar",
-  "conn.refresh_title": "Actualizar lista de modelos"
+  "conn.refresh_title": "Actualizar lista de modelos",
+  "conn.synced_name": "Nombre",
+  "conn.synced_name_ph": "Por ejemplo, OpenRouter",
+  "conn.synced_base_url": "Base URL",
+  "conn.synced_new_key": "Nueva clave API",
+  "conn.synced_new_key_ph": "Déjalo vacío para no cambiar",
+  "conn.synced_delete_btn": "Eliminar proveedor"
 }

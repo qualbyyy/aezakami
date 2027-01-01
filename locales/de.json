@@ -1556,5 +1556,11 @@
   "conn.refresh_btn": "Aktualisieren",
   "conn.model_manual": "Modell-ID manuell",
   "common.cancel": "Abbrechen",
-  "conn.refresh_title": "Modellliste aktualisieren"
+  "conn.refresh_title": "Modellliste aktualisieren",
+  "conn.synced_name": "Name",
+  "conn.synced_name_ph": "Zum Beispiel OpenRouter",
+  "conn.synced_base_url": "Base URL",
+  "conn.synced_new_key": "Neuer API-Schlüssel",
+  "conn.synced_new_key_ph": "Leer lassen, um nichts zu ändern",
+  "conn.synced_delete_btn": "Anbieter löschen"
 }
