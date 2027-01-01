@@ -31,7 +31,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=118">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=118">
   <link rel="manifest" href="manifest.webmanifest?v=118">
-  <link rel="stylesheet" href="style.css?v=119">
+  <link rel="stylesheet" href="style.css?v=120">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -584,50 +584,77 @@
             </div>
 
             <div class="tariff-link-section" id="tariffLinkSection">
-              <div class="tariff-link-head">
-                <label class="field-label" for="webTokenInput" data-i18n="tier.bot_login">Вход через бота</label>
-                <a class="tariff-bot-link" id="openBotWebBtn" href="https://t.me/aezakamiaibot?start=web" target="_blank" rel="noopener noreferrer">
-                  <span data-i18n="tier.get_code">Получить код</span>
-                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                    <polyline points="15 3 21 3 21 9"/>
-                    <line x1="10" y1="14" x2="21" y2="3"/>
+              <div class="tg-oneclick-block" id="tgOneClickBlock">
+                <button type="button" class="tg-oneclick-btn" id="tgOneClickLoginBtn">
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/>
                   </svg>
-                </a>
-              </div>
-              <div class="tariff-token-row">
-                <form class="secret-form" autocomplete="off">
-                  <div class="input-with-btn">
-                    <input type="password" id="webTokenInput" name="qchat-web-token" class="text-input" placeholder="Вставь код qweb_..." data-i18n-placeholder="tier.code_placeholder" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                    <button type="button" class="btn-secondary icon-only-secondary" id="toggleWebTokenBtn" title="Показать или скрыть код" aria-label="Показать или скрыть код" data-i18n-title="tier.toggle_code" data-i18n-aria-label="tier.toggle_code">
-                      <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
-                        <circle cx="12" cy="12" r="3"/>
-                      </svg>
-                    </button>
-                  </div>
-                </form>
-                <div class="tariff-token-actions">
-                  <button type="button" class="btn-secondary" id="linkWebTokenBtn" data-i18n="tier.link_btn">Привязать</button>
-                  <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере" data-i18n-title="tier.revoke_title">
-                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="9"/>
-                      <path d="m5.6 5.6 12.8 12.8"/>
-                    </svg>
-                    <span data-i18n="tier.revoke_btn">Отозвать</span>
-                  </button>
-                  <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере" data-i18n-title="tier.unlink_title">
-                    <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                      <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                      <line x1="8" y1="2" x2="8" y2="5"/>
-                      <line x1="2" y1="8" x2="5" y2="8"/>
-                      <line x1="16" y1="19" x2="16" y2="22"/>
-                      <line x1="19" y1="16" x2="22" y2="16"/>
-                    </svg>
-                    <span data-i18n="tier.unlink_btn">Отвязать</span>
-                  </button>
+                  <span data-i18n="tier.oneclick_login">Войти через Telegram</span>
+                </button>
+                <div class="tg-oneclick-waiting" id="tgOneClickWaiting" hidden>
+                  <span class="tg-oneclick-waiting-left">
+                    <span class="tg-oneclick-dot" aria-hidden="true"></span>
+                    <span id="tgOneClickWaitingText" data-i18n="tier.oneclick_waiting">Ждем подтверждения в боте. Нажми "Подтвердить вход" в Telegram.</span>
+                  </span>
+                  <span class="tg-oneclick-actions">
+                    <a class="tg-oneclick-mini" id="tgOneClickOpenLink" href="#" target="_blank" rel="noopener noreferrer" data-i18n="tier.oneclick_bot_btn">Бот</a>
+                    <button type="button" class="tg-oneclick-mini" id="tgOneClickCancelBtn" data-i18n="common.cancel">Отмена</button>
+                  </span>
                 </div>
+              </div>
+
+              <details class="m3-advanced tg-manual-details" id="tgManualTokenBox">
+                <summary data-i18n="tier.manual_token_toggle">Или вставить ключ вручную</summary>
+                <div class="m3-advanced-body">
+                  <div class="tariff-link-head">
+                    <label class="field-label" for="webTokenInput" data-i18n="tier.bot_login">Вход через бота</label>
+                    <a class="tariff-bot-link" id="openBotWebBtn" href="https://t.me/aezakamiaibot?start=web" target="_blank" rel="noopener noreferrer">
+                      <span data-i18n="tier.get_code">Получить код</span>
+                      <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                        <polyline points="15 3 21 3 21 9"/>
+                        <line x1="10" y1="14" x2="21" y2="3"/>
+                      </svg>
+                    </a>
+                  </div>
+                  <div class="tariff-token-row">
+                    <form class="secret-form" autocomplete="off">
+                      <div class="input-with-btn">
+                        <input type="password" id="webTokenInput" name="qchat-web-token" class="text-input" placeholder="Вставь код qweb_..." data-i18n-placeholder="tier.code_placeholder" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                        <button type="button" class="btn-secondary icon-only-secondary" id="toggleWebTokenBtn" title="Показать или скрыть код" aria-label="Показать или скрыть код" data-i18n-title="tier.toggle_code" data-i18n-aria-label="tier.toggle_code">
+                          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                            <circle cx="12" cy="12" r="3"/>
+                          </svg>
+                        </button>
+                      </div>
+                    </form>
+                    <div class="tariff-token-actions">
+                      <button type="button" class="btn-secondary" id="linkWebTokenBtn" data-i18n="tier.link_btn">Привязать</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <div class="tariff-token-actions" id="tariffLinkedActions" style="margin-top:8px">
+                <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере" data-i18n-title="tier.revoke_title">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="m5.6 5.6 12.8 12.8"/>
+                  </svg>
+                  <span data-i18n="tier.revoke_btn">Отозвать</span>
+                </button>
+                <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере" data-i18n-title="tier.unlink_title">
+                  <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                    <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    <line x1="8" y1="2" x2="8" y2="5"/>
+                    <line x1="2" y1="8" x2="5" y2="8"/>
+                    <line x1="16" y1="19" x2="16" y2="22"/>
+                    <line x1="19" y1="16" x2="22" y2="16"/>
+                  </svg>
+                  <span data-i18n="tier.unlink_btn">Отвязать</span>
+                </button>
               </div>
               <div class="modal-hint" id="tariffTokenExpiryHint" hidden></div>
               <div id="tariffLinkStatus" class="health-status" role="status"></div>
@@ -661,10 +688,16 @@
             </div>
 
             <div id="modelFieldGroup">
-              <label class="field-label" for="modelInput" data-i18n="conn.model">Модель</label>
-              <div class="setup-row">
-                <input type="text" id="modelInput" name="qchat-model-id" class="text-input" placeholder="Введи ID модели или выбери ниже" data-i18n-placeholder="conn.model_placeholder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
-                <button type="button" class="btn-secondary" id="fetchModelsBtn" data-i18n="conn.list_btn">Список</button>
+              <label class="field-label" id="modelSelectLabel" data-i18n="conn.model">Модель</label>
+              <div class="model-select-row">
+                <div class="m3-select" id="modelSelect" data-aria-labelledby="modelSelectLabel"></div>
+                <button type="button" class="btn-secondary" id="fetchModelsBtn" title="Обновить список моделей" aria-label="Обновить список моделей" data-i18n-title="conn.refresh_title" data-i18n-aria-label="conn.refresh_title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <path d="M21 3v6h-6"/>
+                  </svg>
+                  <span data-i18n="conn.refresh_btn">Обновить</span>
+                </button>
               </div>
               <div class="settings-models-list" id="settingsModelsList" hidden></div>
             </div>
@@ -672,6 +705,10 @@
             <details class="m3-advanced" id="advancedConnectionBox">
               <summary data-i18n="conn.advanced">Расширенные настройки</summary>
               <div class="m3-advanced-body" id="advancedConnectionBody">
+                <div id="manualModelIdGroup">
+                  <label class="field-label" for="modelInput" data-i18n="conn.model_manual">ID модели вручную</label>
+                  <input type="text" id="modelInput" name="qchat-model-id" class="text-input" placeholder="Введи ID модели" data-i18n-placeholder="conn.model_placeholder" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
+                </div>
                 <div id="baseUrlFieldGroup">
                   <label class="field-label" for="baseUrlInput">Base URL</label>
                   <input type="url" id="baseUrlInput" name="qchat-base-url" class="text-input" placeholder="https://..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" spellcheck="false">
@@ -1421,7 +1458,7 @@
   <script src="config.js?v=118"></script>
   <script src="markdown.js?v=118"></script>
   <script src="preview.js?v=118"></script>
-  <script src="providers.js?v=120"></script>
-  <script src="app.js?v=121"></script>
+  <script src="providers.js?v=121"></script>
+  <script src="app.js?v=122"></script>
 </body>
 </html>

@@ -1548,5 +1548,13 @@
   "local.hf_token_updated": "Hugging Face-Token aktualisiert",
   "local.model_selected": "Lokales Modell:",
   "local.importing_model": "Modelldatei wird importiert…",
-  "local.model_added": "Modell zum lokalen Katalog hinzugefügt"
+  "local.model_added": "Modell zum lokalen Katalog hinzugefügt",
+  "tier.oneclick_login": "Mit Telegram anmelden",
+  "tier.oneclick_waiting": "Warte auf Bestätigung im Bot. Tippe in Telegram auf \"Anmeldung bestätigen\".",
+  "tier.oneclick_bot_btn": "Bot",
+  "tier.manual_token_toggle": "Oder Schlüssel manuell einfügen",
+  "conn.refresh_btn": "Aktualisieren",
+  "conn.model_manual": "Modell-ID manuell",
+  "common.cancel": "Abbrechen",
+  "conn.refresh_title": "Modellliste aktualisieren"
 }

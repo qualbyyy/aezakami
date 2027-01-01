@@ -48,6 +48,9 @@
     requestWebPro,
     createWebStarsInvoice,
     revokeWebToken,
+    startTelegramLogin,
+    pollTelegramLogin,
+    cancelTelegramLogin,
     fetchWebChats,
     saveWebChat,
     deleteWebChat,
@@ -360,6 +363,12 @@
     useBuiltinBtn: $("useBuiltinBtn"),
     tariffPlusBanner: $("tariffPlusBanner"),
     tariffLinkSection: $("tariffLinkSection"),
+    tgOneClickBlock: $("tgOneClickBlock"),
+    tgOneClickLoginBtn: $("tgOneClickLoginBtn"),
+    tgOneClickWaiting: $("tgOneClickWaiting"),
+    tgOneClickWaitingText: $("tgOneClickWaitingText"),
+    tgOneClickOpenLink: $("tgOneClickOpenLink"),
+    tgOneClickCancelBtn: $("tgOneClickCancelBtn"),
     webTokenInput: $("webTokenInput"),
     toggleWebTokenBtn: $("toggleWebTokenBtn"),
     linkWebTokenBtn: $("linkWebTokenBtn"),
@@ -376,6 +385,7 @@
     localProviderPanel: $("localProviderPanel"),
     apiKeyFieldGroup: $("apiKeyFieldGroup"),
     modelFieldGroup: $("modelFieldGroup"),
+    modelSelect: $("modelSelect"),
     settingsModelsList: $("settingsModelsList"),
     advancedConnectionBox: $("advancedConnectionBox"),
     advancedConnectionBody: $("advancedConnectionBody"),
@@ -544,6 +554,7 @@
   let draftSearchProvider = "ddg";
   let draftProxyMode = "cloudflare";
   let providerSelectCtrl = null;
+  let modelSelectCtrl = null;
   let proxyModeSelectCtrl = null;
   let searchProviderSelectCtrl = null;
   const openM3SelectClosers = new Set();
@@ -8823,25 +8834,30 @@
   }
 
   function renderSettingsModelsList(models) {
-    els.settingsModelsList.innerHTML = "";
-    const list = Array.isArray(models) ? models : [];
-    if (list.length === 0) {
+    if (els.settingsModelsList) {
+      els.settingsModelsList.innerHTML = "";
       els.settingsModelsList.hidden = true;
-      return;
     }
+    const rawList = Array.isArray(models) ? models.filter(Boolean) : [];
     const currentVal = els.modelInput.value.trim();
-    els.settingsModelsList.hidden = false;
-    for (const id of list.slice(0, 60)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `settings-model-chip${id === currentVal ? " active" : ""}`;
-      btn.textContent = formatModelName(id) || id;
-      btn.title = id;
-      btn.addEventListener("click", () => {
-        els.modelInput.value = id;
-        renderSettingsModelsList(list);
-      });
-      els.settingsModelsList.appendChild(btn);
+    const seen = new Set();
+    const items = [];
+    if (currentVal && !seen.has(currentVal)) {
+      seen.add(currentVal);
+      items.push({ value: currentVal, label: formatModelName(currentVal) || currentVal });
+    }
+    for (const id of rawList.slice(0, 120)) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        items.push({ value: id, label: formatModelName(id) || id });
+      }
+    }
+    if (items.length === 0) {
+      items.push({ value: "", label: "Нажми «Обновить»" });
+    }
+    if (modelSelectCtrl) {
+      modelSelectCtrl.setOptions(items);
+      modelSelectCtrl.setValue(currentVal || items[0].value, { silent: true });
     }
   }
 
@@ -9298,6 +9314,7 @@
     }
 
     els.fetchModelsBtn.disabled = true;
+    els.fetchModelsBtn.classList?.add("is-loading");
     els.healthStatus.textContent = "Загружаю список моделей…";
     els.healthStatus.className = "health-status";
 
@@ -9320,6 +9337,7 @@
       els.healthStatus.className = "health-status error";
     } finally {
       els.fetchModelsBtn.disabled = false;
+      els.fetchModelsBtn.classList?.remove("is-loading");
     }
   }
 
@@ -9660,6 +9678,147 @@
       updateHeaderStatus();
       updateComposerState();
     });
+
+    let tgLoginPollTimer = null;
+    let tgLoginPollRunId = 0;
+    let activeTgLoginSession = null;
+
+    function stopTgOneClickLogin(cancelRemote = false) {
+      tgLoginPollRunId += 1;
+      if (tgLoginPollTimer) {
+        clearTimeout(tgLoginPollTimer);
+        tgLoginPollTimer = null;
+      }
+      const prevSession = activeTgLoginSession;
+      activeTgLoginSession = null;
+      if (cancelRemote && prevSession?.code && prevSession?.pollSecret) {
+        cancelTelegramLogin(getRuntimeSettings(), prevSession.code, prevSession.pollSecret);
+      }
+      if (els.tgOneClickWaiting) els.tgOneClickWaiting.hidden = true;
+      if (els.tgOneClickLoginBtn) els.tgOneClickLoginBtn.disabled = false;
+    }
+
+    function openExternalBotUrl(url) {
+      if (!url) return;
+      if (window.AndroidAgentBridge && typeof window.AndroidAgentBridge.openExternalUrl === "function") {
+        window.AndroidAgentBridge.openExternalUrl(url);
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    }
+
+    if (els.tgOneClickCancelBtn) {
+      els.tgOneClickCancelBtn.addEventListener("click", () => {
+        stopTgOneClickLogin(true);
+        els.tariffLinkStatus.textContent = "Вход отменен.";
+        els.tariffLinkStatus.className = "health-status";
+      });
+    }
+
+    if (els.tgOneClickLoginBtn) {
+      els.tgOneClickLoginBtn.addEventListener("click", async () => {
+        stopTgOneClickLogin(true);
+        const runId = tgLoginPollRunId;
+        els.tgOneClickLoginBtn.disabled = true;
+        els.tariffLinkStatus.textContent = "Готовлю ссылку входа…";
+        els.tariffLinkStatus.className = "health-status";
+        try {
+          const siteLabel = window.location.hostname || "aezakami";
+          const session = await startTelegramLogin(getRuntimeSettings(), siteLabel);
+          if (runId !== tgLoginPollRunId) {
+            if (session?.code && session?.pollSecret) {
+              cancelTelegramLogin(getRuntimeSettings(), session.code, session.pollSecret);
+            }
+            return;
+          }
+          if (!session?.code || !session?.pollSecret || !session?.botUrl) {
+            throw new Error("Сервер не вернул ссылку для входа.");
+          }
+          activeTgLoginSession = { code: session.code, pollSecret: session.pollSecret };
+          if (els.tgOneClickOpenLink) {
+            els.tgOneClickOpenLink.href = session.botUrl;
+          }
+          if (els.tgOneClickWaitingText) {
+            const vCode = session.verifyCode ? ` Код проверки: ${session.verifyCode}.` : "";
+            els.tgOneClickWaitingText.textContent = `Ждем подтверждения в боте.${vCode} Сверь код в Telegram.`;
+          }
+          if (els.tgOneClickWaiting) {
+            els.tgOneClickWaiting.hidden = false;
+          }
+          els.tariffLinkStatus.textContent = "";
+          openExternalBotUrl(session.botUrl);
+
+          const expiresAt = Number(session.expiresAt) || Date.now() + 5 * 60_000;
+          const poll = async () => {
+            if (runId !== tgLoginPollRunId) return;
+            if (Date.now() >= expiresAt) {
+              stopTgOneClickLogin(true);
+              els.tariffLinkStatus.textContent = "Ссылка входа устарела. Нажми \"Войти через Telegram\" еще раз.";
+              els.tariffLinkStatus.className = "health-status error";
+              return;
+            }
+            try {
+              const res = await pollTelegramLogin(getRuntimeSettings(), session.code, session.pollSecret);
+              if (runId !== tgLoginPollRunId) return;
+              if (res?.status === "approved" && res?.token) {
+                stopTgOneClickLogin(false);
+                const appliedRunId = tgLoginPollRunId;
+                els.webTokenInput.value = res.token;
+                const data = await refreshWebStatus({ silent: false, tokenOverride: res.token });
+                if (appliedRunId !== tgLoginPollRunId) return;
+                if (data && data.linked) {
+                  claimUnownedCloudChats();
+                  settings.webAccessToken = res.token;
+                  webStatus = data;
+                  claimUnownedCloudChats();
+                  if (!isConfigured()) {
+                    settings.providerId = "qualby_builtin";
+                    settings.baseUrl = "";
+                    settings.model = data.model?.id || String(DEFAULT_CFG.defaultModel || "deepseek-v4.1-flash-free");
+                  }
+                  saveSettingsToStorage();
+                  saveCachedWebStatus(data);
+                  renderTariffUI();
+                  updatePersonaUI();
+                  renderProjectsUI();
+                  updateHeaderStatus();
+                  updateComposerState();
+                  pullAndMergeCloudChats();
+                  els.tariffLinkStatus.textContent = data.isPro
+                    ? "Вход выполнен! Тариф Plus активен."
+                    : "Вход выполнен! Аккаунт Telegram подключен.";
+                  els.tariffLinkStatus.className = "health-status success";
+                  showToast(data.isPro ? "Тариф Plus активирован!" : "Вход через Telegram выполнен");
+                }
+                return;
+              }
+              if (res?.status === "denied") {
+                stopTgOneClickLogin(false);
+                els.tariffLinkStatus.textContent = "Вход отменен в боте.";
+                els.tariffLinkStatus.className = "health-status";
+                return;
+              }
+              if (res?.status === "expired") {
+                stopTgOneClickLogin(false);
+                els.tariffLinkStatus.textContent = "Ссылка входа устарела. Попробуй снова.";
+                els.tariffLinkStatus.className = "health-status error";
+                return;
+              }
+            } catch {
+              // Keep polling gently on transient network errors
+            }
+            if (runId === tgLoginPollRunId) {
+              tgLoginPollTimer = setTimeout(poll, 2000);
+            }
+          };
+          tgLoginPollTimer = setTimeout(poll, 2000);
+        } catch (err) {
+          stopTgOneClickLogin(false);
+          els.tariffLinkStatus.textContent = err?.message || "Не удалось начать вход через Telegram";
+          els.tariffLinkStatus.className = "health-status error";
+        }
+      });
+    }
 
     els.toggleWebTokenBtn.addEventListener("click", () => {
       els.webTokenInput.type = els.webTokenInput.type === "password" ? "text" : "password";
@@ -10426,6 +10585,28 @@
     populateProviderSelect();
     if (providerSelectCtrl) {
       providerSelectCtrl.setValue(settings.providerId, { silent: true });
+    }
+
+    modelSelectCtrl = createM3Select(els.modelSelect, {
+      onChange(nextModel) {
+        if (!nextModel) return;
+        els.modelInput.value = nextModel;
+        const pid = els.providerSelect?.dataset?.prev || settings.providerId;
+        draftModels[pid] = nextModel;
+        if (!isBuiltinMode(pid) && !String(pid || "").startsWith("tg:") && !isLocalProviderMode(pid)) {
+          syncByokPriceInputs(pid, nextModel);
+        }
+      },
+    });
+    if (els.modelInput) {
+      els.modelInput.addEventListener("input", () => {
+        const val = els.modelInput.value.trim();
+        const pid = els.providerSelect?.dataset?.prev || settings.providerId;
+        draftModels[pid] = val;
+        if (val && modelSelectCtrl?.hasValue?.(val)) {
+          modelSelectCtrl.setValue(val, { silent: true });
+        }
+      });
     }
 
     proxyModeSelectCtrl = createM3Select(els.proxyModeSelect, {

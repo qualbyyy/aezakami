@@ -1493,6 +1493,62 @@
     return fetchWebJson(settings, "/revoke", { method: "POST", body: "{}" }, true);
   }
 
+  async function startTelegramLogin(settings, siteLabel = "") {
+    const webApiUrl = getWebApiUrl(settings);
+    if (!webApiUrl) throw new Error("Не задан URL сервера");
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      "/auth/start",
+      {
+        method: "POST",
+        body: JSON.stringify(siteLabel ? { site: String(siteLabel).slice(0, 48) } : {}),
+      },
+      null,
+      15_000,
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `Ошибка сервера (${res.status})`);
+    return data;
+  }
+
+  async function pollTelegramLogin(settings, code, pollSecret) {
+    const webApiUrl = getWebApiUrl(settings);
+    if (!webApiUrl) throw new Error("Не задан URL сервера");
+    const { res } = await fetchWebRaw(
+      webApiUrl,
+      "/auth/poll",
+      {
+        method: "POST",
+        body: JSON.stringify({ code, pollSecret }),
+      },
+      null,
+      15_000,
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || `Ошибка проверки входа (${res.status})`);
+    return data;
+  }
+
+  async function cancelTelegramLogin(settings, code, pollSecret) {
+    const webApiUrl = getWebApiUrl(settings);
+    if (!webApiUrl || !code || !pollSecret) return null;
+    try {
+      const { res } = await fetchWebRaw(
+        webApiUrl,
+        "/auth/cancel",
+        {
+          method: "POST",
+          body: JSON.stringify({ code, pollSecret }),
+        },
+        null,
+        10_000,
+      );
+      return await res.json().catch(() => null);
+    } catch {
+      return null;
+    }
+  }
+
   async function fetchWebChats(settings, knownIds) {
     const chats = [];
     const deletedChatIds = [];
@@ -2837,6 +2893,9 @@
     requestWebPro,
     createWebStarsInvoice,
     revokeWebToken,
+    startTelegramLogin,
+    pollTelegramLogin,
+    cancelTelegramLogin,
     fetchWebChats,
     saveWebChat,
     deleteWebChat,

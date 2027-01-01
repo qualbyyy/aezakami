@@ -1548,5 +1548,13 @@
   "local.hf_token_updated": "Hugging Face 令牌已更新",
   "local.model_selected": "本地模型：",
   "local.importing_model": "正在导入模型文件…",
-  "local.model_added": "模型已添加到本地目录"
+  "local.model_added": "模型已添加到本地目录",
+  "tier.oneclick_login": "通过 Telegram 登录",
+  "tier.oneclick_waiting": "等待机器人在 Telegram 中确认登录。",
+  "tier.oneclick_bot_btn": "机器人",
+  "tier.manual_token_toggle": "或手动粘贴密钥",
+  "conn.refresh_btn": "刷新",
+  "conn.model_manual": "手动输入模型 ID",
+  "common.cancel": "取消",
+  "conn.refresh_title": "刷新模型列表"
 }

@@ -579,17 +579,20 @@ input[type="number"] {
 .m3-select {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
 
 .m3-select-trigger {
+  box-sizing: border-box;
   width: 100%;
   min-height: 44px;
-  padding: 9px 14px;
+  height: 44px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  border-radius: var(--shape-md);
+  border-radius: var(--shape-pill);
   border: none;
   background: var(--md-surface-container);
   color: var(--md-on-surface);
@@ -632,7 +635,7 @@ input[type="number"] {
 .m3-select-trigger:focus-visible,
 .m3-select.is-open .m3-select-trigger {
   outline: none;
-  box-shadow: 0 0 0 2px var(--md-primary);
+  box-shadow: inset 0 0 0 2px var(--md-primary);
 }
 
 .m3-select-trigger-main {
@@ -664,15 +667,17 @@ input[type="number"] {
 }
 
 .m3-select-menu {
+  box-sizing: border-box;
   position: fixed;
   z-index: 10050;
   padding: 6px;
-  border-radius: var(--shape-lg);
+  border-radius: 24px;
   border: none;
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
   box-shadow: var(--md-elev-3);
   max-height: min(320px, 46vh);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
@@ -698,11 +703,12 @@ input[type="number"] {
 }
 
 .m3-select-option {
+  box-sizing: border-box;
   width: 100%;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: 8px 14px;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--shape-pill);
   background: transparent;
   color: var(--md-on-surface);
   font-family: inherit;
@@ -737,23 +743,31 @@ input[type="number"] {
 
 .m3-select-option-main {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .m3-select-option-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m3-select-badge {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 8px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--md-primary) 12%, transparent);
   color: var(--md-primary);
   font-size: 11px;
@@ -6190,14 +6204,155 @@ button.badge {
   background: var(--md-surface-container);
 }
 
-.settings-models-list {
+.model-select-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.model-select-row .m3-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.model-select-row .btn-secondary {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: var(--shape-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
-  margin-top: 8px;
-  max-height: 150px;
-  overflow-y: auto;
-  padding: 2px 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.model-select-row .btn-secondary.is-loading svg {
+  animation: tgPulseSpin 0.8s linear infinite;
+}
+
+@keyframes tgPulseSpin {
+  to { transform: rotate(360deg); }
+}
+
+.tg-oneclick-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.tg-oneclick-btn {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  border: none;
+  border-radius: var(--shape-pill);
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: filter 140ms var(--ease-standard), transform 140ms var(--spring-spatial);
+}
+
+.tg-oneclick-btn:hover {
+  filter: brightness(1.06);
+}
+
+.tg-oneclick-btn:active {
+  transform: scale(0.985);
+}
+
+.tg-oneclick-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.tg-oneclick-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--shape-lg);
+  background: var(--md-surface-container);
+  color: var(--md-on-surface);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.tg-oneclick-waiting[hidden] {
+  display: none !important;
+}
+
+.tg-oneclick-waiting-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 190px;
+}
+
+.tg-oneclick-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--md-primary);
+  flex-shrink: 0;
+  animation: tgWaitPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes tgWaitPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.tg-oneclick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tg-oneclick-mini {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--shape-pill);
+  border: none;
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tg-manual-details {
+  margin-top: 2px;
+}
+
+.tg-manual-details > summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-on-surface-variant);
+}
+
+.settings-models-list {
+  display: none !important;
 }
 
 .settings-model-chip {
