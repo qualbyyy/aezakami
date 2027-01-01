@@ -7499,6 +7499,9 @@ button.badge {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
+  clip-path: inset(0 round var(--shape-lg));
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--md-on-surface-variant) 38%, transparent) transparent;
   box-sizing: border-box;
   padding: 6px;
   flex-direction: column;
@@ -8575,10 +8578,9 @@ input[type="number"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 260px;
-  padding-right: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  max-height: none;
+  padding-right: 0;
+  overflow-y: visible;
 }
 
 .reasoning-slider-popover {
@@ -8825,7 +8827,7 @@ input[type="number"] {
   }
 
   .composer-meta-right {
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
     width: 100%;
     flex: 1 1 auto;
@@ -8833,22 +8835,33 @@ input[type="number"] {
 
   .composer-meta-model {
     order: 1;
+    display: inline-flex;
+    align-items: center;
     height: 28px;
-    padding: 0 9px;
+    padding: 0 3px 0 6px;
+    line-height: 1;
     flex: 0 1 auto;
     min-width: 0;
-    max-width: calc(100% - 108px);
+    max-width: none;
     font-size: 12.5px;
+    font-weight: 600;
+    color: var(--md-on-surface);
   }
 
   .composer-meta-mode {
     order: 2;
-    height: 26px;
-    padding: 0 9px;
-    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 4px;
+    line-height: 1;
+    font-size: 12.5px;
+    font-weight: 400;
     margin-left: 0;
     flex-shrink: 0;
-    background: color-mix(in srgb, var(--md-surface-container) 82%, transparent);
+    background: transparent;
+    color: var(--md-on-surface-variant);
+    opacity: 0.78;
   }
 
   .quota-ring-btn {
