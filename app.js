@@ -2474,6 +2474,7 @@
           if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return finish(false);
           utterance = new SpeechSynthesisUtterance(clean);
           utterance.lang = language;
+          utterance.rate = 1.15;
           const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
           utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
           if (offline && !utterance.voice) return finish(false);
@@ -2544,8 +2545,9 @@
             const promise = useNeuralOnline ? QChatProviders.fetchWebTts(getRuntimeSettings(), {
               text: part,
               lang: baseLang,
+              rate: 1.18,
               signal: playbackAbort.signal,
-              timeoutMs: 7_000,
+              timeoutMs: 6_500,
             }).catch(() => null) : null;
             speechQueue.push({ clean: part, language, promise });
           }
@@ -2556,8 +2558,10 @@
           fail("error");
           return false;
         }
+        const { bcp47: language } = detectSpeechLang(clean);
         const utterance = new SpeechSynthesisUtterance(clean);
         utterance.lang = language;
+        utterance.rate = 1.15;
         const voices = synth.getVoices().filter((voice) => voice.lang.startsWith(language.slice(0, 2)));
         utterance.voice = voices.find((voice) => voice.localService) || (!offline ? voices[0] || null : null);
         if (offline && !utterance.voice) {
@@ -2677,6 +2681,7 @@
     el.querySelectorAll("[data-word-idx]").forEach((node) => {
       const idx = Number(node.dataset.wordIdx);
       if (idx < startIdx || idx >= startIdx + windowWords.length) {
+        if (node.nextSibling?.nodeType === 3) node.nextSibling.remove();
         node.remove();
       } else {
         existingNodes.set(idx, node);
@@ -2690,6 +2695,9 @@
       if (prev) {
         // Update text in-place so the blur-in animation never restarts on unchanged or refined words
         if (prev.textContent !== word) prev.textContent = word;
+        if (i < windowWords.length - 1 && prev.nextSibling?.nodeType !== 3) {
+          el.insertBefore(document.createTextNode(" "), prev.nextSibling);
+        }
         anchor = prev;
         continue;
       }
@@ -2698,23 +2706,37 @@
       span.textContent = word;
       span.className = "live-caption-word";
       el.insertBefore(span, anchor);
+      if (i < windowWords.length - 1) {
+        el.insertBefore(document.createTextNode(" "), anchor);
+      }
       anchor = span;
     }
+    while (el.firstChild?.nodeType === 3) el.firstChild.remove();
+    while (el.lastChild?.nodeType === 3) el.lastChild.remove();
   }
 
   function startLiveCaptionPacer(session, sentence) {
     clearLiveCaptionTimer(session);
     if (!session || liveVoice !== session || session.showCaptions === false) return;
-    const words = String(sentence || "").trim().split(/\s+/).filter(Boolean);
+    const cleanSentence = String(sentence || "").trim();
+    const words = cleanSentence.split(/\s+/).filter(Boolean);
     if (!words.length) return;
+    const continueSentence = session.captionPrevEndedSentence === false && Boolean(session.captionFullText);
+    session.captionPrefix = continueSentence ? session.captionFullText : "";
+    session.captionFullText = session.captionPrefix ? `${session.captionPrefix} ${cleanSentence}` : cleanSentence;
+    session.captionPrevEndedSentence = /[.!?…]["'»)]?$/.test(cleanSentence);
     session.captionSentence = sentence;
     session.captionWords = words;
     session.captionShownCount = 1;
     session.captionAudioDriven = false;
-    renderBlurredCaption(words.slice(0, 1).join(" "));
+    const formatShown = (count) => {
+      const chunkShown = words.slice(0, count).join(" ");
+      return session.captionPrefix ? `${session.captionPrefix} ${chunkShown}` : chunkShown;
+    };
+    renderBlurredCaption(formatShown(1));
     if (words.length <= 1) return;
-    // Estimate smooth speaking cadence (~2.4 words/sec ≈ 420ms/word) when audio progress isn't available yet
-    const msPerWord = Math.max(240, Math.min(560, Math.round((sentence.length * 72) / words.length)));
+    // Match brisk conversational TTS cadence (~3.1 words/sec) when audio progress isn't available yet
+    const msPerWord = Math.max(180, Math.min(420, Math.round((cleanSentence.length * 56) / words.length)));
     session.captionTimer = setInterval(() => {
       if (liveVoice !== session || session.captionAudioDriven) {
         clearLiveCaptionTimer(session);
@@ -2726,7 +2748,7 @@
       }
       session.captionShownCount += 1;
       if (session.showCaptions !== false) {
-        renderBlurredCaption(words.slice(0, session.captionShownCount).join(" "));
+        renderBlurredCaption(formatShown(session.captionShownCount));
       }
     }, msPerWord);
   }
@@ -2745,7 +2767,8 @@
     const count = Math.max(1, Math.min(words.length, Math.ceil(words.length * ratio)));
     if (count > (session.captionShownCount || 0) || progress?.ended) {
       session.captionShownCount = count;
-      renderBlurredCaption(words.slice(0, count).join(" "));
+      const chunkShown = words.slice(0, count).join(" ");
+      renderBlurredCaption(session.captionPrefix ? `${session.captionPrefix} ${chunkShown}` : chunkShown);
     }
   }
 
@@ -2771,24 +2794,21 @@
         const nlIdx = slice.indexOf("\n");
         if (nlIdx >= (isFirstChunk ? 16 : 24)) {
           splitAt = nlIdx + 1;
-        } else if (isFirstChunk && slice.length >= 42) {
+        } else if (isFirstChunk && slice.length >= 52) {
           const fastClause = slice.slice(24).match(/[,;:]\s+/);
           if (fastClause && typeof fastClause.index === "number") {
             splitAt = 24 + fastClause.index + fastClause[0].length;
-          } else if (slice.length >= 68) {
-            const sp = slice.lastIndexOf(" ", 64);
-            if (sp >= 28) splitAt = sp + 1;
           }
-        } else if (slice.length >= 100) {
-          const clauseMatch = slice.slice(40).match(/[,;:]\s+/);
+        } else if (slice.length >= 110) {
+          const clauseMatch = slice.slice(45).match(/[,;:]\s+/);
           if (clauseMatch && typeof clauseMatch.index === "number") {
-            splitAt = 40 + clauseMatch.index + clauseMatch[0].length;
+            splitAt = 45 + clauseMatch.index + clauseMatch[0].length;
           }
         }
       }
-      if (splitAt <= 0 && slice.length >= 160) {
-        splitAt = slice.lastIndexOf(" ", 140) + 1;
-        if (splitAt < 50) splitAt = -1;
+      if (splitAt <= 0 && slice.length >= 180) {
+        splitAt = slice.lastIndexOf(" ", 160) + 1;
+        if (splitAt < 60) splitAt = -1;
       }
       if (splitAt <= 0) break;
       const chunk = slice.slice(0, splitAt).trim();
@@ -2820,7 +2840,7 @@
             if (liveVoice === session && session.phase === "listening" && session.transcript.trim()) {
               toggleDictation();
             }
-          }, 1150);
+          }, 850);
         }
       }
     }
@@ -2999,6 +3019,9 @@
     session.transcript = "";
     session.replyCaption = "";
     session.spokenOffset = 0;
+    session.captionPrefix = "";
+    session.captionFullText = "";
+    session.captionPrevEndedSentence = true;
     renderBlurredCaption("");
     updateLiveVoiceStrip();
     if (prefs) {
@@ -3090,6 +3113,9 @@
     session.phase = "waiting";
     session.spokenOffset = 0;
     session.replyCaption = "";
+    session.captionPrefix = "";
+    session.captionFullText = "";
+    session.captionPrevEndedSentence = true;
     clearLiveCaptionTimer(session);
     const stream = createLiveSpeechStream(session.access === "local", {
       onSentenceStart: (sentence) => startLiveCaptionPacer(session, sentence),

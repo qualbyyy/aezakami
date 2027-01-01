@@ -2161,7 +2161,7 @@
     if (temperature !== undefined) body.temperature = temperature;
     if (maxTokens !== undefined) body.max_tokens = maxTokens;
     const effort = String(settings.reasoningEffort || "auto");
-    if (effort === "off") body.reasoning_effort = "none";
+    if (effort === "off" || effort === "none") body.reasoning_effort = "none";
     else if (effort === "low" || effort === "medium" || effort === "high") body.reasoning_effort = effort;
 
     let res;
@@ -2468,7 +2468,7 @@
     const effort = String(settings.reasoningEffort || "auto");
     if (effort === "low" || effort === "medium" || effort === "high") {
       body.reasoning_effort = effort;
-    } else if (effort === "off") {
+    } else if (effort === "off" || effort === "none") {
       body.reasoning_effort = "none";
     }
     if (useOpenRouterWebTool) {
