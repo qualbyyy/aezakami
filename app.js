@@ -5347,9 +5347,12 @@
     }
     els.tariffLinkSection.hidden = isTelegramMiniApp();
     updateReasoningUI();
+    if (els.tgOneClickBlock) {
+      els.tgOneClickBlock.hidden = linked;
+    }
     els.unlinkWebTokenBtn.hidden = !String(settings.webAccessToken || "").trim();
     if (els.revokeWebTokenBtn) {
-      els.revokeWebTokenBtn.hidden = !isCloudAccountLinked();
+      els.revokeWebTokenBtn.hidden = !linked;
     }
     if (els.tariffTokenExpiryHint) {
       const ti = webStatus?.tokenInfo;
@@ -10215,12 +10218,28 @@
     els.micBtn.addEventListener("click", toggleDictation);
     els.voiceCancelBtn.addEventListener("click", cancelDictation);
 
-    const closeToolsSubmenu = () => {
+    let submenuResetTimer = null;
+    let menuReturnTimer = null;
+
+    const closeToolsSubmenu = (animateReturn = false) => {
+      if (submenuResetTimer) {
+        clearTimeout(submenuResetTimer);
+        submenuResetTimer = null;
+      }
       if (els.composerSecondaryTools) {
+        const hadSubmenu = els.composerSecondaryTools.classList.contains("has-submenu");
         els.composerSecondaryTools.classList.remove("has-submenu", "has-wide-submenu");
         els.composerSecondaryTools.querySelectorAll(".composer-submenu-panel").forEach((panel) => {
           panel.hidden = true;
         });
+        if (animateReturn && hadSubmenu && els.composerSecondaryTools.classList.contains("is-open")) {
+          if (menuReturnTimer) clearTimeout(menuReturnTimer);
+          els.composerSecondaryTools.classList.add("is-returning");
+          menuReturnTimer = setTimeout(() => {
+            els.composerSecondaryTools?.classList.remove("is-returning");
+            menuReturnTimer = null;
+          }, 200);
+        }
       }
       if (els.composerPersonaSubmenu) {
         els.composerPersonaSubmenu.hidden = true;
@@ -10228,9 +10247,26 @@
     };
 
     const closeMobileToolsDrawer = () => {
-      closeToolsSubmenu();
-      els.composerSecondaryTools.classList.remove("is-open");
-      els.mobileToolsBtn.setAttribute("aria-expanded", "false");
+      if (els.composerSecondaryTools) {
+        els.composerSecondaryTools.classList.remove("is-open");
+      }
+      if (els.mobileToolsBtn) {
+        els.mobileToolsBtn.setAttribute("aria-expanded", "false");
+      }
+      // Keep any open submenu visible while the drawer fades out smoothly
+      if (submenuResetTimer) clearTimeout(submenuResetTimer);
+      submenuResetTimer = setTimeout(() => {
+        submenuResetTimer = null;
+        if (!els.composerSecondaryTools?.classList.contains("is-open")) {
+          closeToolsSubmenu(false);
+        }
+      }, 210);
+      // Close sibling popovers immediately so nothing lingers after exiting
+      if (els.personaPopover) els.personaPopover.hidden = true;
+      if (els.personaBtn) els.personaBtn.setAttribute("aria-expanded", "false");
+      if (els.reasoningPopover) els.reasoningPopover.hidden = true;
+      if (els.reasoningBtn) els.reasoningBtn.setAttribute("aria-expanded", "false");
+      if (typeof closeModelPopover === "function") closeModelPopover();
     };
 
     const menu = els.composerSecondaryTools;
@@ -10307,7 +10343,7 @@
     if (els.composerSubmenuBackBtn) {
       els.composerSubmenuBackBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        closeToolsSubmenu();
+        closeToolsSubmenu(true);
         positionComposerToolsMenu();
       });
     }
@@ -10527,17 +10563,21 @@
 
     els.mobileToolsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const wasOpen = els.composerSecondaryTools.classList.contains("is-open");
+      if (wasOpen) {
+        closeMobileToolsDrawer();
+        syncMenuInteractivity();
+        return;
+      }
       closeModelPopover();
       els.personaPopover.hidden = true;
       els.reasoningPopover.hidden = true;
-      closeToolsSubmenu();
-      const open = els.composerSecondaryTools.classList.toggle("is-open");
-      els.mobileToolsBtn.setAttribute("aria-expanded", String(open));
+      closeToolsSubmenu(false);
+      els.composerSecondaryTools.classList.add("is-open");
+      els.mobileToolsBtn.setAttribute("aria-expanded", "true");
       syncMenuInteractivity();
-      if (open) {
-        positionComposerToolsMenu();
-        els.composerSecondaryTools.scrollTop = 0;
-      }
+      positionComposerToolsMenu();
+      els.composerSecondaryTools.scrollTop = 0;
     });
 
     const repositionComposerMenu = () => {
@@ -11474,7 +11514,7 @@
       }
       if (els.composerSecondaryTools?.classList.contains("is-open")) {
         if (els.composerSecondaryTools.classList.contains("has-submenu")) {
-          closeToolsSubmenu();
+          closeToolsSubmenu(true);
           positionComposerToolsMenu();
           return true;
         }

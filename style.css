@@ -6383,8 +6383,17 @@ button.badge {
   cursor: pointer;
 }
 
+#tariffLinkedActions {
+  margin-top: 12px;
+}
+
 .tg-manual-details {
-  margin-top: 2px;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.tg-oneclick-block[hidden] {
+  display: none !important;
 }
 
 .tg-manual-details > summary {
@@ -8537,7 +8546,33 @@ input[type="number"] {
   gap: 4px;
   width: 100%;
   min-width: 0;
-  animation: m3SelectIn 180ms var(--spring-spatial);
+  animation: composerSubmenuIn 200ms var(--ease-standard);
+}
+
+@keyframes composerSubmenuIn {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes composerMenuReturnIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.composer-secondary-tools.is-returning > :not(.composer-submenu-panel) {
+  animation: composerMenuReturnIn 180ms var(--ease-standard);
 }
 
 .composer-submenu-panel[hidden] {

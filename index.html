@@ -31,7 +31,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=118">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=118">
   <link rel="manifest" href="manifest.webmanifest?v=118">
-  <link rel="stylesheet" href="style.css?v=131">
+  <link rel="stylesheet" href="style.css?v=132">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -652,7 +652,7 @@
                 </div>
               </details>
 
-              <div class="tariff-token-actions" id="tariffLinkedActions" style="margin-top:8px">
+              <div class="tariff-token-actions" id="tariffLinkedActions">
                 <button type="button" class="btn-secondary btn-danger btn-revoke" id="revokeWebTokenBtn" hidden title="Отозвать все старые коды доступа на сервере" data-i18n-title="tier.revoke_title">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="9"/>
@@ -660,16 +660,13 @@
                   </svg>
                   <span data-i18n="tier.revoke_btn">Отозвать</span>
                 </button>
-                <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Отвязать код только в этом браузере" data-i18n-title="tier.unlink_title">
+                <button type="button" class="btn-secondary btn-unlink" id="unlinkWebTokenBtn" hidden title="Выйти из аккаунта на этом устройстве" data-i18n-title="tier.unlink_title">
                   <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-                    <path d="m5.17 11.75-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                    <line x1="8" y1="2" x2="8" y2="5"/>
-                    <line x1="2" y1="8" x2="5" y2="8"/>
-                    <line x1="16" y1="19" x2="16" y2="22"/>
-                    <line x1="19" y1="16" x2="22" y2="16"/>
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                    <polyline points="16 17 21 12 16 7"/>
+                    <line x1="21" y1="12" x2="9" y2="12"/>
                   </svg>
-                  <span data-i18n="tier.unlink_btn">Отвязать</span>
+                  <span data-i18n="tier.unlink_btn">Выйти</span>
                 </button>
               </div>
               <div class="modal-hint" id="tariffTokenExpiryHint" hidden></div>
@@ -1506,6 +1503,6 @@
   <script src="markdown.js?v=118"></script>
   <script src="preview.js?v=118"></script>
   <script src="providers.js?v=122"></script>
-  <script src="app.js?v=129"></script>
+  <script src="app.js?v=130"></script>
 </body>
 </html>
