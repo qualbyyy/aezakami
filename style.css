@@ -7944,7 +7944,7 @@ button.badge {
 .composer-meta-right {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-left: 0;
   width: 100%;
   min-width: 0;
@@ -8438,8 +8438,11 @@ input[type="number"] {
 }
 
 .composer-meta-model {
-  height: 26px;
-  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  line-height: 1;
   outline: none;
   background: transparent;
   color: var(--md-on-surface);
@@ -8457,6 +8460,7 @@ input[type="number"] {
 
 .composer-meta-model .model-chip-text {
   min-width: 0;
+  line-height: 1;
 }
 
 .composer-meta-model:hover {
@@ -8469,8 +8473,11 @@ input[type="number"] {
 }
 
 .composer-meta-mode {
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   padding: 0 4px;
+  line-height: 1;
   border: none;
   outline: none;
   border-radius: var(--shape-pill);
