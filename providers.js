@@ -937,59 +937,89 @@
       }));
   }
 
-  async function searchDuckDuckGo({ query, maxResults = 5, signal }) {
+  function parseBingRssItems(xml, count = 5) {
+    const out = [];
+    const seen = new Set();
+    const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = itemRe.exec(String(xml || ""))) !== null && out.length < count) {
+      const block = m[1] || "";
+      const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const linkM = block.match(/<link>([\s\S]*?)<\/link>/i);
+      const descM = block.match(/<description>([\s\S]*?)<\/description>/i);
+      const cleanTag = (raw) =>
+        decodeHtmlEntitiesBasic(String(raw || "").replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, "$1"));
+      const url = cleanTag(linkM?.[1] || "");
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      const title = cleanTag(titleM?.[1] || "") || url;
+      const snippet = cleanTag(descM?.[1] || "").slice(0, 600);
+      out.push({ title, url, snippet });
+    }
+    return out;
+  }
+
+  async function searchDuckDuckGo({ settings, query, maxResults = 5, signal }) {
     const q = String(query || "").trim();
     const count = Math.min(100, Math.max(1, Number(maxResults) || 5));
+    const webApiUrl = getWebApiUrl(settings);
+
+    if (webApiUrl) {
+      try {
+        const { res } = await fetchWebRaw(
+          webApiUrl,
+          "/search/public",
+          {
+            method: "POST",
+            body: JSON.stringify({ query: q, maxResults: Math.min(20, count) }),
+            signal,
+          },
+          buildWebHeaders(settings, true),
+          { settings }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const list = Array.isArray(data?.results) ? data.results : [];
+          if (list.length > 0) {
+            return list.slice(0, count).map((r) => ({
+              title: String(r.title || r.url || "").trim(),
+              url: String(r.url || "").trim(),
+              snippet: String(r.snippet || "").trim().slice(0, 600),
+            })).filter((r) => r.url);
+          }
+        }
+      } catch (err) {
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+        // fall through to desktop HTTP / browser fallback
+      }
+    }
+
     const hasDesktopHttp =
       typeof window !== "undefined" && typeof window.QChatDesktopHttp?.fetch === "function";
 
     if (hasDesktopHttp) {
-      const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
-      let res;
+      const isRu = /[а-яё]/i.test(q);
+      const rssUrl =
+        `https://www.bing.com/search?format=rss&q=${encodeURIComponent(q)}&count=${Math.min(25, count + 5)}` +
+        (isRu ? "&setlang=ru&mkt=ru-RU" : "&setlang=en");
       try {
-        res = await window.QChatDesktopHttp.fetch(url, {
+        const res = await window.QChatDesktopHttp.fetch(rssUrl, {
           method: "GET",
           headers: {
-            Accept: "text/html,application/xhtml+xml",
+            Accept: "application/rss+xml, application/xml, text/xml;q=0.9",
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36",
           },
           signal,
         });
+        if (res.ok) {
+          const xml = await res.text();
+          const parsed = parseBingRssItems(xml, count);
+          if (parsed.length > 0) return parsed;
+        }
       } catch (err) {
-        throw wrapFetchError(err, "https://html.duckduckgo.com");
+        if (err?.name === "AbortError" || signal?.aborted) throw err;
+        // fall through to Instant Answer + Wikipedia
       }
-      if (!res.ok) {
-        throw new Error(`Ошибка поиска DuckDuckGo (HTTP ${res.status})`);
-      }
-      const html = await res.text();
-      const out = [];
-      const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-      const snippetRe = /<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|<div[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
-      const snippets = [];
-      let sm;
-      while ((sm = snippetRe.exec(html)) !== null) {
-        snippets.push(decodeHtmlEntitiesBasic(sm[1] || sm[2] || ""));
-      }
-      let lm;
-      let idx = 0;
-      while ((lm = linkRe.exec(html)) !== null && out.length < count) {
-        let href = decodeHtmlEntitiesBasic(lm[1]);
-        if (href.startsWith("//")) href = `https:${href}`;
-        try {
-          const parsed = new URL(href);
-          const uddg = parsed.searchParams.get("uddg");
-          if (uddg) href = uddg;
-        } catch {
-          // keep href as-is
-        }
-        const title = decodeHtmlEntitiesBasic(lm[2]);
-        const snippet = snippets[idx] || "";
-        idx++;
-        if (href && /^https?:\/\//i.test(href)) {
-          out.push({ title: title || href, url: href, snippet: snippet.slice(0, 600) });
-        }
-      }
-      if (out.length > 0) return out;
     }
 
     // Browser-safe fallback: DuckDuckGo Instant Answer + Wikipedia OpenSearch
@@ -1091,7 +1121,7 @@
     const provider = String(settings?.searchProvider || "ddg").trim();
     const limit = Math.min(100, Math.max(1, Number(maxResults || settings?.searchMaxResults) || 5));
     if (provider === "ddg") {
-      return searchDuckDuckGo({ query, maxResults: limit, signal });
+      return searchDuckDuckGo({ settings, query, maxResults: limit, signal });
     }
     if (provider === "brave") {
       return searchBrave({ query, apiKey: settings?.searchApiKeys?.brave, maxResults: limit, signal });
@@ -1699,10 +1729,10 @@
     /(?:погугл|гугл(?:и|ни)|поищи|ищи\s+в|найди\s+(?:в\s+(?:интернете|сети|гугле)|информац|инфу|новост|курс|цен|отзыв|когда|где|кто|что|про\b|о\b|об\b)|посмотр(?:и|еть)\s+в\s+(?:интернете|сети|гугле)|проверь\s+(?:в\s+(?:интернете|сети|гугле)|инфу|информац)|в\s+интернете|в\s+сети|в\s+гугле|\b(?:search\s+(?:the\s+)?(?:web|online|net)|google\s+(?:it|that|this)|look\s+(?:it\s+)?up|find\s+(?:out|info))\b)/i;
 
   const FACTUAL_REQUEST_RE =
-    /^(?:(?:а|и|так|тогда)\s+)?(?:кто\s+(?:так(?:ой|ая|ие)|создал|основал|выиграл)|что\s+(?:такое|означает|значит|известно)|где\s+(?:находится|купить|скачать|проверить)|когда\s+(?:вышел|выйдет|начнётся|начнется|состоится|появится)|сколько\s+(?:(?:он|она|они|оно)\s+)?(?:стоит|стоят|платят)|(?:who|what|where|when)\s+(?:is|are|was|were|did|does)|how much (?:is|does))(?=$|[^\p{L}])/iu;
+    /^(?:(?:а|и|так|тогда)\s+)?(?:кто\s+(?:так(?:ой|ая|ие)|создал|основал|выиграл|сейчас)|что\s+(?:такое|означает|значит|известно|нового|случилось|произошло)|где\s+(?:находится|купить|скачать|проверить)|когда\s+(?:вышел|выйдет|начнётся|начнется|состоится|появится)|сколько\s+(?:(?:он|она|они|оно)\s+)?(?:стоит|стоят|платят)|расскажи\s+(?:про|о|об)\s+|(?:who|what|where|when)\s+(?:is|are|was|were|did|does)|how much (?:is|does))(?=$|[^\p{L}])/iu;
 
   const CURRENT_FACT_RE =
-    /(?:погод[ауы]|прогноз\s+погоды|курс\s+(?:валют|доллар|евро|рубл|биткоин)|расписание|котировк|свеж\p{L}*\s+новост|(?:актуальн|последн|новейш)\p{L}*\s+(?:верси|цен|результат|релиз)|\b(?:weather forecast|exchange rate|stock price|latest (?:news|release|version|price)|live score)\b)/iu;
+    /(?:погод[ауы]|прогноз\s+погоды|курс\s+(?:валют|доллар|евро|рубл|биткоин)|расписание|котировк|(?:свеж|последн|главн)\p{L}*\s+новост|новост\p{L}*\s+(?:про|о|об|в|из|за|сегодня|недели)|(?:актуальн|последн|новейш)\p{L}*\s+(?:верси|цен|результат|релиз)|цен[ауы]\s+(?:на\s+)?|характеристик|отзыв[ыа]\s+(?:о|об|на)|обзор\s+|\b(?:weather forecast|exchange rate|stock price|latest (?:news|release|version|price)|live score|specs|review of)\b)/iu;
 
   const REFERENCE_REQUEST_RE =
     /^(?:проверь|уточни|сверь|подтверди|найди|покажи|дай|подбери|verify|check|cite|find|show|give)\s+.{0,120}(?:источник|ссылк|цитат|официальн|документаци|публикаци|исследовани|sources?\b|references?\b|official\b|documentation\b|research\b)/iu;
@@ -1876,7 +1906,7 @@
     if (NON_SEARCH_TRANSFORM_RE.test(clean)) return false;
     if (/^https?:\/\/\S+$/i.test(clean)) return true;
     if (!hasMeaningfulSearchTokens(stripSearchWrappers(clean))) return false;
-    const compactLookup = /^(?:погода\s+в|прогноз\s+погоды|расписание|курс\s+(?:валют|доллара|евро|рубля)|weather\s+in|exchange\s+rate|train\s+schedule)\s/iu;
+    const compactLookup = /^(?:погода\s+|прогноз\s+погоды|расписание|курс\s+|последн\p{L}*\s+новост|свеж\p{L}*\s+новост|новост\p{L}*\s+|цена\s+|цены\s+|характеристики\s+|отзывы\s+|обзор\s+|weather\s+|exchange\s+rate|train\s+schedule|latest\s+news)/iu;
     return FACTUAL_REQUEST_RE.test(clean) || REFERENCE_REQUEST_RE.test(clean) || compactLookup.test(clean) ||
       (CURRENT_FACT_RE.test(clean) && /\?|^(?:как(?:ой|ая|ие)?|что|где|когда|сколько|дай|покажи|проверь|найди|what|when|where|how|check|show|find)\s/iu.test(clean));
   }
