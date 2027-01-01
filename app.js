@@ -1621,29 +1621,168 @@
     }
   }
 
+  function getReasoningLevelLabel(id) {
+    const levelNameMap = {
+      auto: t("common.auto", "Авто"),
+      off: t("common.off", "Выкл"),
+      low: t("reasoning.low", "Низкий"),
+      medium: t("reasoning.medium", "Средний"),
+      high: t("reasoning.high", "Высокий"),
+    };
+    const found = REASONING_LEVELS.find((l) => l.id === id) || REASONING_LEVELS[0];
+    return levelNameMap[found.id] || found.name;
+  }
+
   function renderReasoningPopover() {
     els.reasoningPopover.innerHTML = "";
+    els.reasoningPopover.classList.add("reasoning-slider-popover");
+    els.reasoningPopover.setAttribute("role", "dialog");
     if (!canUseReasoningLevels()) return;
-    const listWrap = document.createElement("div");
-    listWrap.className = "persona-popover-list";
-    const current = settings.reasoningEffort || "auto";
-    for (const lvl of REASONING_LEVELS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `persona-option${lvl.id === current ? " active" : ""}`;
-      btn.innerHTML =
-        `<span class="persona-option-name">${escapeHtml(lvl.name)}</span>` +
-        `<span class="persona-option-desc">${escapeHtml(lvl.desc)}</span>`;
-      btn.addEventListener("click", () => {
-        settings.reasoningEffort = lvl.id;
+
+    const head = document.createElement("div");
+    head.className = "reasoning-slider-head";
+    const modelSpan = document.createElement("span");
+    modelSpan.className = "reasoning-slider-model";
+    modelSpan.textContent = els.modelPillText?.textContent?.trim() || formatModelName(settings.model) || settings.model || "";
+    const levelSpan = document.createElement("span");
+    levelSpan.className = "reasoning-slider-level";
+    head.append(modelSpan, levelSpan);
+
+    const slider = document.createElement("div");
+    slider.className = "reasoning-unified-slider";
+    slider.setAttribute("role", "slider");
+    slider.setAttribute("aria-label", t("reasoning.level_aria", "Уровень размышлений"));
+    slider.setAttribute("aria-valuemin", "0");
+    slider.setAttribute("aria-valuemax", String(REASONING_LEVELS.length - 1));
+    slider.tabIndex = 0;
+
+    const autoNode = document.createElement("span");
+    autoNode.className = "reasoning-auto-node";
+    const autoDot = document.createElement("span");
+    autoDot.className = "reasoning-auto-dot";
+    autoNode.appendChild(autoDot);
+
+    const gap = document.createElement("span");
+    gap.className = "reasoning-node-gap";
+
+    const manualLevels = REASONING_LEVELS.slice(1);
+    const manualTrack = document.createElement("div");
+    manualTrack.className = "reasoning-manual-track";
+    const manualFill = document.createElement("div");
+    manualFill.className = "reasoning-manual-fill";
+    const stopsWrap = document.createElement("div");
+    stopsWrap.className = "reasoning-manual-stops";
+    const dots = manualLevels.map(() => {
+      const d = document.createElement("span");
+      d.className = "reasoning-stop-dot";
+      stopsWrap.appendChild(d);
+      return d;
+    });
+    manualTrack.append(manualFill, stopsWrap);
+
+    const thumb = document.createElement("span");
+    thumb.className = "reasoning-slider-thumb";
+
+    slider.append(autoNode, gap, manualTrack, thumb);
+    els.reasoningPopover.append(head, slider);
+
+    const syncVisual = () => {
+      const curIdx = Math.max(
+        0,
+        REASONING_LEVELS.findIndex((l) => l.id === (settings.reasoningEffort || "auto")),
+      );
+      const lvl = REASONING_LEVELS[curIdx] || REASONING_LEVELS[0];
+      levelSpan.textContent = getReasoningLevelLabel(lvl.id);
+      slider.setAttribute("aria-valuenow", String(curIdx));
+      slider.setAttribute("aria-valuetext", getReasoningLevelLabel(lvl.id));
+
+      if (curIdx === 0) {
+        autoNode.classList.add("is-filled");
+        manualFill.style.width = "0px";
+        thumb.style.left = "0px";
+        dots.forEach((d) => d.classList.remove("filled"));
+      } else {
+        autoNode.classList.remove("is-filled");
+        const mIdx = curIdx - 1;
+        const denom = Math.max(1, manualLevels.length - 1);
+        const pct = mIdx / denom;
+        manualFill.style.width = `calc(14px + (100% - 28px) * ${pct} + 14px)`;
+        const trackW = manualTrack.offsetWidth || 206;
+        const centerX = 36 + 14 + (trackW - 28) * pct;
+        thumb.style.left = `${centerX - 14}px`;
+        dots.forEach((d, i) => d.classList.toggle("filled", i <= mIdx));
+      }
+    };
+
+    const setIndex = (nextIdx) => {
+      const clamped = Math.max(0, Math.min(REASONING_LEVELS.length - 1, nextIdx));
+      const next = REASONING_LEVELS[clamped];
+      if (!next) return;
+      if (settings.reasoningEffort !== next.id) {
+        settings.reasoningEffort = next.id;
         saveSettingsToStorage();
         updateReasoningUI();
-        els.reasoningPopover.hidden = true;
-        els.reasoningBtn.setAttribute("aria-expanded", "false");
+      }
+      syncVisual();
+    };
+
+    const applyPointer = (clientX) => {
+      const sr = slider.getBoundingClientRect();
+      const tr = manualTrack.getBoundingClientRect();
+      if (tr.width <= 0) return;
+      if (clientX < sr.left + 32) {
+        setIndex(0);
+      } else {
+        const denom = Math.max(1, manualLevels.length - 1);
+        const raw = (clientX - tr.left - 14) / Math.max(1, tr.width - 28);
+        setIndex(1 + Math.max(0, Math.min(denom, Math.round(raw * denom))));
+      }
+    };
+
+    let dragging = false;
+    slider.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      slider.setPointerCapture?.(e.pointerId);
+      applyPointer(e.clientX);
+    });
+    slider.addEventListener("pointermove", (e) => {
+      if (dragging) applyPointer(e.clientX);
+    });
+    const endDrag = () => { dragging = false; };
+    slider.addEventListener("pointerup", endDrag);
+    slider.addEventListener("pointercancel", endDrag);
+    slider.addEventListener("lostpointercapture", endDrag);
+    slider.addEventListener("keydown", (e) => {
+      const curIdx = Math.max(
+        0,
+        REASONING_LEVELS.findIndex((l) => l.id === (settings.reasoningEffort || "auto")),
+      );
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setIndex(curIdx - 1);
+      } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setIndex(curIdx + 1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setIndex(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        setIndex(REASONING_LEVELS.length - 1);
+      }
+    });
+
+    if (typeof ResizeObserver === "function") {
+      els.reasoningPopover._sliderRO?.disconnect?.();
+      const ro = new ResizeObserver(() => {
+        if (!els.reasoningPopover.hidden) syncVisual();
       });
-      listWrap.appendChild(btn);
+      ro.observe(manualTrack);
+      els.reasoningPopover._sliderRO = ro;
     }
-    els.reasoningPopover.appendChild(listWrap);
+
+    els.reasoningPopover._syncSlider = syncVisual;
+    requestAnimationFrame(syncVisual);
   }
 
   function canEditPersonas() {
@@ -10054,6 +10193,7 @@
       if (willOpen) {
         renderReasoningPopover();
         positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn || els.mobileToolsBtn, "end");
+        els.reasoningPopover._syncSlider?.();
       }
     });
 
@@ -10070,6 +10210,7 @@
         if (willOpen) {
           renderReasoningPopover();
           positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn, "end");
+          els.reasoningPopover._syncSlider?.();
         }
       });
     }
