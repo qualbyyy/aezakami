@@ -31,7 +31,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg?v=118">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/logo/apple-touch-icon.png?v=118">
   <link rel="manifest" href="manifest.webmanifest?v=118">
-  <link rel="stylesheet" href="style.css?v=120">
+  <link rel="stylesheet" href="style.css?v=121">
   <style>
     :root{color-scheme:dark light}
     :root[data-theme="light"]{color-scheme:light}
@@ -691,12 +691,11 @@
               <label class="field-label" id="modelSelectLabel" data-i18n="conn.model">Модель</label>
               <div class="model-select-row">
                 <div class="m3-select" id="modelSelect" data-aria-labelledby="modelSelectLabel"></div>
-                <button type="button" class="btn-secondary" id="fetchModelsBtn" title="Обновить список моделей" aria-label="Обновить список моделей" data-i18n-title="conn.refresh_title" data-i18n-aria-label="conn.refresh_title">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <button type="button" class="btn-secondary model-refresh-icon-btn" id="fetchModelsBtn" title="Обновить список моделей" aria-label="Обновить список моделей" data-i18n-title="conn.refresh_title" data-i18n-aria-label="conn.refresh_title">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
                     <path d="M21 3v6h-6"/>
                   </svg>
-                  <span data-i18n="conn.refresh_btn">Обновить</span>
                 </button>
               </div>
               <div class="settings-models-list" id="settingsModelsList" hidden></div>
@@ -1459,6 +1458,6 @@
   <script src="markdown.js?v=118"></script>
   <script src="preview.js?v=118"></script>
   <script src="providers.js?v=121"></script>
-  <script src="app.js?v=122"></script>
+  <script src="app.js?v=123"></script>
 </body>
 </html>

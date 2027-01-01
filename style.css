@@ -680,11 +680,43 @@ input[type="number"] {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  clip-path: inset(0 round 24px);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--md-on-surface-variant) 38%, transparent) transparent;
   display: flex;
   flex-direction: column;
   gap: 2px;
   transform-origin: top center;
   animation: m3SelectIn 160ms var(--spring-spatial);
+}
+
+.m3-select-menu::-webkit-scrollbar,
+.model-popover::-webkit-scrollbar,
+.chat-item-menu::-webkit-scrollbar,
+.composer-plus-menu::-webkit-scrollbar,
+[role="menu"]::-webkit-scrollbar,
+[role="listbox"]::-webkit-scrollbar {
+  width: 5px;
+}
+
+.m3-select-menu::-webkit-scrollbar-track,
+.model-popover::-webkit-scrollbar-track,
+.chat-item-menu::-webkit-scrollbar-track,
+.composer-plus-menu::-webkit-scrollbar-track,
+[role="menu"]::-webkit-scrollbar-track,
+[role="listbox"]::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 16px;
+}
+
+.m3-select-menu::-webkit-scrollbar-thumb,
+.model-popover::-webkit-scrollbar-thumb,
+.chat-item-menu::-webkit-scrollbar-thumb,
+.composer-plus-menu::-webkit-scrollbar-thumb,
+[role="menu"]::-webkit-scrollbar-thumb,
+[role="listbox"]::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-on-surface-variant) 38%, transparent);
 }
 
 .m3-select-menu.is-above {
@@ -6218,16 +6250,15 @@ button.badge {
 }
 
 .model-select-row .btn-secondary {
+  width: 44px;
   height: 44px;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0;
   border-radius: var(--shape-pill);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-  white-space: nowrap;
+  flex: 0 0 44px;
 }
 
 .model-select-row .btn-secondary.is-loading svg {
@@ -8373,7 +8404,7 @@ input[type="number"] {
   color: var(--md-on-surface-variant);
   font-size: 12.5px;
   font-weight: 500;
-  max-width: 175px;
+  max-width: none;
   min-width: 0;
   flex: 0 1 auto;
   overflow: hidden;

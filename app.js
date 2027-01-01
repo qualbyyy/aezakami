@@ -8806,7 +8806,7 @@
     for (const p of syncedProviders) {
       items.push({
         value: `tg:${p.id}`,
-        label: `${p.name} (${p.maskedKey || "ключ сохранён"})`,
+        label: p.name,
         badge: "Telegram",
       });
     }
