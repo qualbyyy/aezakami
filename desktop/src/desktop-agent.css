@@ -934,16 +934,18 @@ details[open] > summary .agent-steps-chevron {
 .desktop-skill-textarea {
   width: 100%;
   box-sizing: border-box;
-  border-radius: var(--shape-sm);
+  border-radius: var(--shape-pill);
   border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
   background: var(--md-surface-container-lowest);
   color: var(--md-on-surface);
   font-family: inherit;
   font-size: 12px;
-  padding: 6px 8px;
+  padding: 7px 12px;
 }
 
 .desktop-skill-textarea {
+  border-radius: var(--shape-md);
+  padding: 8px 10px;
   resize: none;
   min-height: 54px;
 }
@@ -967,18 +969,34 @@ details[open] > summary .agent-steps-chevron {
 
 .desktop-skills-footer-btn {
   border: none;
-  border-radius: var(--shape-md);
+  border-radius: var(--shape-pill);
   background: transparent;
   color: var(--md-primary);
   font-family: inherit;
   font-size: 12px;
   font-weight: 600;
-  padding: 5px 8px;
+  padding: 6px 10px;
   cursor: pointer;
 }
 
 .desktop-skills-footer-btn:hover {
   background: var(--md-surface-container-highest);
+}
+
+.composer-submenu-panel .desktop-skills-list {
+  padding: 0;
+  overflow-y: visible;
+  gap: 3px;
+}
+
+.composer-submenu-panel .desktop-skills-footer {
+  margin-top: 4px;
+  padding: 6px 2px 2px;
+  background: transparent;
+}
+
+.composer-submenu-panel .desktop-trust-note {
+  padding: 6px 10px 4px;
 }
 
 /* Settings → Навыки tab (native M3 Expressive look) */

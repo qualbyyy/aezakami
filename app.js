@@ -10217,7 +10217,10 @@
 
     const closeToolsSubmenu = () => {
       if (els.composerSecondaryTools) {
-        els.composerSecondaryTools.classList.remove("has-submenu");
+        els.composerSecondaryTools.classList.remove("has-submenu", "has-wide-submenu");
+        els.composerSecondaryTools.querySelectorAll(".composer-submenu-panel").forEach((panel) => {
+          panel.hidden = true;
+        });
       }
       if (els.composerPersonaSubmenu) {
         els.composerPersonaSubmenu.hidden = true;
@@ -10231,7 +10234,13 @@
     };
 
     const menu = els.composerSecondaryTools;
-    const syncMenuInteractivity = () => { menu.inert = !menu.classList.contains("is-open"); };
+    const syncMenuInteractivity = () => {
+      const isOpen = menu.classList.contains("is-open");
+      menu.inert = !isOpen;
+      if (!isOpen && menu.classList.contains("has-submenu")) {
+        closeToolsSubmenu();
+      }
+    };
     try {
       new MutationObserver(syncMenuInteractivity).observe(menu, { attributes: true, attributeFilter: ["class"] });
     } catch {
@@ -10309,6 +10318,7 @@
       els.reasoningPopover.hidden = true;
       els.reasoningBtn.setAttribute("aria-expanded", "false");
       if (els.composerSecondaryTools?.classList.contains("is-open") && els.composerPersonaSubmenu) {
+        closeToolsSubmenu();
         renderPersonaSubmenu();
         els.composerPersonaSubmenu.hidden = false;
         els.composerSecondaryTools.classList.add("has-submenu");
@@ -10511,11 +10521,16 @@
       els.composerSecondaryTools.style.maxHeight = `${Math.max(0, Math.min(640, opensBelow ? below : above))}px`;
     };
 
+    window.__aezPositionComposerToolsMenu = positionComposerToolsMenu;
+    window.__aezCloseComposerSubmenu = closeToolsSubmenu;
+    window.__aezCloseComposerToolsMenu = closeMobileToolsDrawer;
+
     els.mobileToolsBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       closeModelPopover();
       els.personaPopover.hidden = true;
       els.reasoningPopover.hidden = true;
+      closeToolsSubmenu();
       const open = els.composerSecondaryTools.classList.toggle("is-open");
       els.mobileToolsBtn.setAttribute("aria-expanded", String(open));
       syncMenuInteractivity();
@@ -10561,8 +10576,7 @@
         !els.composerSecondaryTools.contains(e.target) &&
         !els.mobileToolsBtn.contains(e.target)
       ) {
-        els.composerSecondaryTools.classList.remove("is-open");
-        els.mobileToolsBtn.setAttribute("aria-expanded", "false");
+        closeMobileToolsDrawer();
       }
     });
 

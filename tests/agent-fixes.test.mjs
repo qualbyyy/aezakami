@@ -357,3 +357,29 @@ test('replacement retries a mistaken root label only for a specific file and ski
   assert.match(result.message, /Совпадений не найдено/);
   assert.equal(h.invokeCalls.length, 2);
 });
+
+test('__AEZAKAMI_ANDROID_BACK__ steps back from open + submenu before closing + menu', () => {
+  const trustSub = makeEl('composerTrustSubmenu', ['composer-submenu-panel']);
+  trustSub.hidden = false;
+  const plusMenu = makeEl('composerSecondaryTools', ['is-open', 'has-submenu', 'has-wide-submenu']);
+  plusMenu.querySelectorAll = (sel) => (sel === '.composer-submenu-panel' ? [trustSub] : []);
+  const plusBtn = makeEl('mobileToolsBtn');
+  plusBtn.setAttribute('aria-expanded', 'true');
+
+  const h = createHarness({
+    overlays: [],
+    elements: { composerSecondaryTools: plusMenu, mobileToolsBtn: plusBtn },
+  });
+
+  // First back press exits the submenu back to the main + menu.
+  assert.equal(h.window.__AEZAKAMI_ANDROID_BACK__(), true);
+  assert.equal(plusMenu.classList.contains('has-submenu'), false);
+  assert.equal(plusMenu.classList.contains('has-wide-submenu'), false);
+  assert.equal(trustSub.hidden, true);
+  assert.equal(plusMenu.classList.contains('is-open'), true);
+
+  // Second back press closes the + menu itself.
+  assert.equal(h.window.__AEZAKAMI_ANDROID_BACK__(), true);
+  assert.equal(plusMenu.classList.contains('is-open'), false);
+  assert.equal(plusBtn.getAttribute('aria-expanded'), 'false');
+});

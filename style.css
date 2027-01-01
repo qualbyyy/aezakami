@@ -8519,6 +8519,14 @@ input[type="number"] {
   flex-shrink: 0;
 }
 
+.composer-menu-state + .composer-menu-chevron {
+  margin-left: 4px;
+}
+
+.composer-secondary-tools.has-wide-submenu {
+  width: min(316px, calc(100vw - 24px));
+}
+
 .composer-secondary-tools.has-submenu > :not(.composer-submenu-panel) {
   display: none !important;
 }

@@ -250,9 +250,25 @@
       }
       const secondaryTools = document.getElementById("composerSecondaryTools");
       if (secondaryTools && secondaryTools.classList.contains("is-open")) {
-        secondaryTools.classList.remove("is-open");
-        const plusBtn = document.getElementById("mobileToolsBtn");
-        if (plusBtn) plusBtn.setAttribute("aria-expanded", "false");
+        if (secondaryTools.classList.contains("has-submenu")) {
+          if (typeof window.__aezCloseComposerSubmenu === "function") {
+            window.__aezCloseComposerSubmenu();
+          } else {
+            secondaryTools.classList.remove("has-submenu", "has-wide-submenu");
+            secondaryTools.querySelectorAll?.(".composer-submenu-panel").forEach((panel) => {
+              panel.hidden = true;
+            });
+          }
+          window.__aezPositionComposerToolsMenu?.();
+          return true;
+        }
+        if (typeof window.__aezCloseComposerToolsMenu === "function") {
+          window.__aezCloseComposerToolsMenu();
+        } else {
+          secondaryTools.classList.remove("is-open", "has-submenu", "has-wide-submenu");
+          const plusBtn = document.getElementById("mobileToolsBtn");
+          if (plusBtn) plusBtn.setAttribute("aria-expanded", "false");
+        }
         return true;
       }
       const openSelect = document.querySelector(".m3-select.is-open");
@@ -1795,6 +1811,8 @@
   let emptyFolderBtn = null;
   let modeMenuRow = null;
   let trustMenuBtn = null;
+  let trustSubmenu = null;
+  let trustSubmenuList = null;
   let modeMenuActBtn = null;
   let modeMenuPlanBtn = null;
   let menuAgentDivider = null;
@@ -1802,6 +1820,8 @@
   let rulesMenuBtn = null;
   let skillsBtn = null;
   let skillsMenuBtn = null;
+  let skillsSubmenu = null;
+  let skillsSubmenuList = null;
   let skillsPopover = null;
   let settingsSkillsTabBtn = null;
   let settingsSkillsPane = null;
@@ -7190,6 +7210,9 @@
       if (menuAgentDivider) menuAgentDivider.hidden = true;
       if (trustPopover) trustPopover.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
+      if ((trustSubmenu && !trustSubmenu.hidden) || (skillsSubmenu && !skillsSubmenu.hidden)) {
+        closeComposerSubmenu();
+      }
       if (composerBox) composerBox.classList.remove("is-agent-mode");
       document.getElementById("composerMetaRow")?.classList.remove("is-agent-mode");
       if (promptInput && defaultPromptPlaceholder) {
@@ -7211,6 +7234,9 @@
       if (skillsBtn) skillsBtn.hidden = true;
       if (skillsMenuBtn) skillsMenuBtn.hidden = true;
       if (skillsPopover) skillsPopover.hidden = true;
+      if (skillsSubmenu && !skillsSubmenu.hidden) {
+        closeComposerSubmenu();
+      }
     }
 
     if (menuAgentDivider) {
@@ -7290,9 +7316,84 @@
     }
   }
 
-  function openTrustPopover(anchor = trustBtn) {
-    if (!trustPopover || !trustBtn) return;
-    trustPopover.innerHTML = "";
+  const MENU_CHEVRON_SVG =
+    `<svg class="composer-menu-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="m9 18 6-6-6-6"/></svg>`;
+
+  function closeComposerSubmenu() {
+    if (typeof window.__aezCloseComposerSubmenu === "function") {
+      window.__aezCloseComposerSubmenu();
+      return;
+    }
+    const menu = document.getElementById("composerSecondaryTools");
+    if (!menu) return;
+    menu.classList.remove("has-submenu", "has-wide-submenu");
+    menu.querySelectorAll?.(".composer-submenu-panel").forEach((panel) => {
+      panel.hidden = true;
+    });
+  }
+
+  function closeComposerToolsMenu() {
+    if (typeof window.__aezCloseComposerToolsMenu === "function") {
+      window.__aezCloseComposerToolsMenu();
+      return;
+    }
+    closeComposerSubmenu();
+    const menu = document.getElementById("composerSecondaryTools");
+    if (menu) menu.classList.remove("is-open");
+    const plus = document.getElementById("mobileToolsBtn");
+    if (plus) plus.setAttribute("aria-expanded", "false");
+  }
+
+  function openComposerSubmenu(panel, { wide = true } = {}) {
+    const menu = document.getElementById("composerSecondaryTools");
+    if (!menu || !panel) return false;
+    closeComposerSubmenu();
+    panel.hidden = false;
+    menu.classList.add("has-submenu");
+    if (wide) menu.classList.add("has-wide-submenu");
+    menu.scrollTop = 0;
+    window.__aezPositionComposerToolsMenu?.();
+    return true;
+  }
+
+  function createComposerSubmenuPanel(id, titleText) {
+    const panel = document.createElement("div");
+    panel.className = "composer-submenu-panel";
+    panel.id = id;
+    panel.hidden = true;
+
+    const head = document.createElement("div");
+    head.className = "composer-submenu-head";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "composer-submenu-back";
+    backBtn.setAttribute("aria-label", "Назад");
+    backBtn.innerHTML =
+      `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="m15 18-6-6 6-6"/></svg><span>Назад</span>`;
+    backBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeComposerSubmenu();
+      window.__aezPositionComposerToolsMenu?.();
+    });
+
+    const title = document.createElement("span");
+    title.className = "composer-submenu-title";
+    title.textContent = titleText;
+
+    const list = document.createElement("div");
+    list.className = "composer-submenu-list";
+
+    head.append(backBtn, title);
+    panel.append(head, list);
+    return { panel, list };
+  }
+
+  function renderTrustOptions(container, onSelect) {
+    if (!container) return;
+    container.innerHTML = "";
     for (const mode of TRUST_MODES) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -7300,17 +7401,33 @@
       btn.innerHTML =
         `<span class="desktop-trust-option-title">${escHtml(mode.label)}</span>` +
         `<span class="desktop-trust-option-desc">${escHtml(mode.desc)}</span>`;
-      onBusyClick(btn, async () => {
+      onBusyClick(btn, async (e) => {
+        e?.stopPropagation?.();
         await setTrustModeValue(mode.id);
-        trustPopover.hidden = true;
+        onSelect?.();
       });
-      trustPopover.appendChild(btn);
+      container.appendChild(btn);
     }
     const note = document.createElement("div");
     note.className = "desktop-trust-note";
     note.textContent =
       "Скрипты и команды запускаются с правами твоей учётной записи внутри выбранной папки.";
-    if (agentCapabilities.terminal || agentCapabilities.scripts) trustPopover.appendChild(note);
+    if (agentCapabilities.terminal || agentCapabilities.scripts) container.appendChild(note);
+  }
+
+  function openTrustSubmenu() {
+    if (!trustSubmenu || !trustSubmenuList) return false;
+    renderTrustOptions(trustSubmenuList, () => {
+      closeComposerToolsMenu();
+    });
+    return openComposerSubmenu(trustSubmenu, { wide: true });
+  }
+
+  function openTrustPopover(anchor = trustBtn) {
+    if (!trustPopover || !trustBtn) return;
+    renderTrustOptions(trustPopover, () => {
+      trustPopover.hidden = true;
+    });
     trustPopover.hidden = false;
     const rawRect = anchor && typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect() : null;
     const fallbackRect = trustBtn.getBoundingClientRect();
@@ -7589,9 +7706,9 @@
     });
   }
 
-  function openSkillsPopover(showAddForm = false) {
-    if (!skillsPopover || !skillsBtn) return;
-    skillsPopover.innerHTML = "";
+  function renderSkillsContent(container, { showAddForm = false, onRerender, onAfterRun, onOpenSettings }) {
+    if (!container) return;
+    container.innerHTML = "";
     const listWrap = document.createElement("div");
     listWrap.className = "desktop-skills-list";
     const prefs = loadSkillPrefs();
@@ -7617,7 +7734,11 @@
           (item.tag ? `<span class="desktop-skill-tag">${escHtml(item.tag)}</span>` : "") +
           `</span>` +
           `<span class="desktop-skill-desc">${escHtml(item.prompt)}</span>`;
-        btn.addEventListener("click", () => runSkill(item, false));
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          runSkill(item, false);
+          onAfterRun?.();
+        });
         row.appendChild(btn);
 
         const fillBtn = document.createElement("button");
@@ -7631,6 +7752,7 @@
         fillBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           runSkill(item, true);
+          onAfterRun?.();
         });
         row.appendChild(fillBtn);
 
@@ -7645,7 +7767,7 @@
             e.stopPropagation();
             const next = loadCustomSkills().filter((s) => s.id !== item.id);
             saveCustomSkills(next);
-            openSkillsPopover(false);
+            onRerender?.(false);
           });
           row.appendChild(del);
         }
@@ -7657,7 +7779,7 @@
     const enabledBuiltins = BUILTIN_SKILLS.filter((s) => !disabledSet.has(s.id));
     renderGroup("Мои навыки", custom, true);
     renderGroup("Встроенные навыки", enabledBuiltins, false);
-    skillsPopover.appendChild(listWrap);
+    container.appendChild(listWrap);
 
     if (showAddForm) {
       const form = document.createElement("div");
@@ -7682,13 +7804,17 @@
       cancelBtn.type = "button";
       cancelBtn.className = "btn-secondary";
       cancelBtn.textContent = "Отмена";
-      cancelBtn.addEventListener("click", () => openSkillsPopover(false));
+      cancelBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onRerender?.(false);
+      });
 
       const saveBtn = document.createElement("button");
       saveBtn.type = "button";
       saveBtn.className = "save-btn";
       saveBtn.textContent = "Сохранить";
-      saveBtn.addEventListener("click", () => {
+      saveBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
         const title = titleInput.value.trim();
         const prompt = promptArea.value.trim();
         if (!title || !prompt) return;
@@ -7697,7 +7823,7 @@
           ...loadCustomSkills(),
         ];
         saveCustomSkills(next);
-        openSkillsPopover(false);
+        onRerender?.(false);
       });
 
       formActions.append(cancelBtn, saveBtn);
@@ -7714,7 +7840,7 @@
       addBtn.textContent = "+ Создать навык";
       addBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        openSkillsPopover(true);
+        onRerender?.(true);
       });
 
       const manageBtn = document.createElement("button");
@@ -7723,12 +7849,38 @@
       manageBtn.textContent = "Настроить…";
       manageBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        openSettingsSkillsTab("skills");
+        onOpenSettings?.();
       });
 
       footer.append(addBtn, manageBtn);
-      skillsPopover.appendChild(footer);
+      container.appendChild(footer);
     }
+  }
+
+  function openSkillsSubmenu(showAddForm = false) {
+    if (!skillsSubmenu || !skillsSubmenuList) return false;
+    renderSkillsContent(skillsSubmenuList, {
+      showAddForm,
+      onRerender: (nextForm) => openSkillsSubmenu(nextForm),
+      onAfterRun: () => closeComposerToolsMenu(),
+      onOpenSettings: () => {
+        closeComposerToolsMenu();
+        openSettingsSkillsTab("skills");
+      },
+    });
+    return openComposerSubmenu(skillsSubmenu, { wide: true });
+  }
+
+  function openSkillsPopover(showAddForm = false) {
+    if (!skillsPopover || !skillsBtn) return;
+    renderSkillsContent(skillsPopover, {
+      showAddForm,
+      onRerender: (nextForm) => openSkillsPopover(nextForm),
+      onAfterRun: () => {
+        if (skillsPopover) skillsPopover.hidden = true;
+      },
+      onOpenSettings: () => openSettingsSkillsTab("skills"),
+    });
 
     skillsPopover.hidden = false;
     const rawRect = skillsBtn.getBoundingClientRect();
@@ -10052,16 +10204,19 @@
       skillsMenuBtn.className = "tool-chip composer-menu-item desktop-menu-only-mobile";
       skillsMenuBtn.hidden = true;
       skillsMenuBtn.title = "Быстрые навыки агента и свои сценарии";
+      skillsMenuBtn.setAttribute("aria-haspopup", "menu");
       skillsMenuBtn.innerHTML =
         `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
         `<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>` +
-        `<span class="tool-chip-label">Навыки</span>`;
+        `<span class="tool-chip-label">Навыки</span>` +
+        MENU_CHEVRON_SVG;
       skillsMenuBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        menu.classList.remove("is-open");
-        const plus = document.getElementById("mobileToolsBtn");
-        if (plus) plus.setAttribute("aria-expanded", "false");
         if (trustPopover) trustPopover.hidden = true;
+        if (menu.classList.contains("is-open") && openSkillsSubmenu(false)) {
+          return;
+        }
+        closeComposerToolsMenu();
         if (skillsPopover) openSkillsPopover(false);
       });
 
@@ -10083,17 +10238,33 @@
 
       trustMenuBtn = document.createElement("button");
       trustMenuBtn.type = "button";
+      trustMenuBtn.id = "desktopTrustMenuBtn";
       trustMenuBtn.className = "tool-chip composer-menu-item";
       trustMenuBtn.hidden = true;
-      trustMenuBtn.innerHTML = `${getTrustIconSvg("ask")}<span class="tool-chip-label">Разрешения</span><span class="composer-menu-state"></span>`;
+      trustMenuBtn.setAttribute("aria-haspopup", "menu");
+      trustMenuBtn.innerHTML =
+        `${getTrustIconSvg("ask")}<span class="tool-chip-label">Разрешения</span>` +
+        `<span class="composer-menu-state"></span>` +
+        MENU_CHEVRON_SVG;
       trustMenuBtn.addEventListener("click", (event) => {
         event.stopPropagation();
+        if (skillsPopover) skillsPopover.hidden = true;
+        if (menu.classList.contains("is-open") && openTrustSubmenu()) {
+          return;
+        }
         const plus = document.getElementById("mobileToolsBtn");
-        menu.classList.remove("is-open");
-        plus.setAttribute("aria-expanded", "false");
+        closeComposerToolsMenu();
         openTrustPopover(plus);
       });
       modeMenuRow.after(trustMenuBtn);
+
+      const trustSub = createComposerSubmenuPanel("composerTrustSubmenu", "Разрешения");
+      trustSubmenu = trustSub.panel;
+      trustSubmenuList = trustSub.list;
+      const skillsSub = createComposerSubmenuPanel("composerSkillsSubmenu", "Навыки");
+      skillsSubmenu = skillsSub.panel;
+      skillsSubmenuList = skillsSub.list;
+      menu.append(trustSubmenu, skillsSubmenu);
     }
 
     // 2. Add compact folder / GitHub chips + trust mode pill + skills button inside .composer-active-chips
