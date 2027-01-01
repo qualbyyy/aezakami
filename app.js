@@ -5346,6 +5346,11 @@
       }
     }
     els.tariffLinkSection.hidden = isTelegramMiniApp();
+    const perksEl = els.tariffPlusBanner?.querySelector?.(".tariff-plus-perks");
+    if (perksEl) {
+      const plusNotebooks = Number(webStatus?.projectLimits?.maxProjects) || 5;
+      perksEl.textContent = t("tier.plus_perks", "15/мин · 150 запросов и 15 картинок в день · 5 блокнотов · агент и файлы на встроенной модели").replace(/\b\d+(\s+(?:блокнот\w*|notebooks?|个笔记本|cuadernos|Notizbücher))/i, `${plusNotebooks}$1`);
+    }
     updateReasoningUI();
     if (els.tgOneClickBlock) {
       els.tgOneClickBlock.hidden = linked;
