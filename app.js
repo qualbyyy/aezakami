@@ -1602,7 +1602,7 @@
 
   function updateReasoningUI() {
     const allowed = canUseReasoningLevels();
-    if (els.reasoningBtn) els.reasoningBtn.hidden = !allowed;
+    if (els.reasoningBtn) els.reasoningBtn.hidden = true;
     if (els.reasoningMetaBtn) els.reasoningMetaBtn.hidden = !allowed;
     if (!allowed) {
       if (els.reasoningPopover) els.reasoningPopover.hidden = true;
@@ -6425,10 +6425,6 @@
   function positionPopoverToAnchor(popover, anchorEl, preferredAlign = "auto") {
     if (!popover || !anchorEl) return;
     lastPopoverAnchor = { el: anchorEl, popover, align: preferredAlign };
-    if (window.innerWidth <= 640) {
-      clearPopoverInlinePos(popover);
-      return;
-    }
 
     const margin = 10;
     const gap = 8;
@@ -10254,8 +10250,8 @@
       els.personaBtn.setAttribute("aria-expanded", String(willOpen));
       if (willOpen) {
         renderPersonaPopover();
-        const anchor = !els.personaStatusChip?.hidden ? els.personaStatusChip : els.mobileToolsBtn;
-        positionPopoverToAnchor(els.personaPopover, anchor, "start");
+        els.personaPopover.style.transformOrigin = "bottom left";
+        positionPopoverToAnchor(els.personaPopover, els.mobileToolsBtn || els.personaStatusChip, "start");
       }
     });
 
@@ -10287,6 +10283,7 @@
         els.reasoningBtn.setAttribute("aria-expanded", String(willOpen));
         if (willOpen) {
           renderReasoningPopover();
+          els.reasoningPopover.style.transformOrigin = "bottom right";
           positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn, "end");
           els.reasoningPopover._syncSlider?.();
         }

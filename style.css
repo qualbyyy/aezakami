@@ -6063,16 +6063,25 @@ button.badge {
   .model-popover,
   .persona-popover,
   .usage-popover {
-    position: fixed !important;
-    left: max(10px, var(--safe-left)) !important;
-    right: max(10px, var(--safe-right)) !important;
-    top: auto !important;
-    bottom: max(12px, var(--safe-bottom)) !important;
-    width: auto !important;
-    max-width: none !important;
-    max-height: min(68dvh, 440px);
-    z-index: 90 !important;
-    transform: none !important;
+    position: fixed;
+    margin: 0;
+    right: auto;
+    bottom: auto;
+    max-width: calc(100vw - 20px);
+    max-height: min(62dvh, 380px);
+    z-index: 90;
+  }
+
+  .model-popover {
+    width: min(340px, calc(100vw - 20px));
+  }
+
+  .persona-popover {
+    width: min(290px, calc(100vw - 20px));
+  }
+
+  .persona-popover.reasoning-slider-popover {
+    width: min(268px, calc(100vw - 24px));
   }
 
   /* M3 Bottom Sheet для модалок на телефоне */
