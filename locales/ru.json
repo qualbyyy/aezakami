@@ -845,5 +845,6 @@
   "conn.synced_base_url": "Base URL",
   "conn.synced_new_key": "Новый API-ключ",
   "conn.synced_new_key_ph": "Оставь пустым, чтобы не менять",
-  "conn.synced_delete_btn": "Удалить провайдера"
+  "conn.synced_delete_btn": "Удалить провайдера",
+  "common.back": "Назад"
 }

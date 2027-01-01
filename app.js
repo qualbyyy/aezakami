@@ -316,6 +316,9 @@
     attachBtn: $("attachBtn"),
     mobileToolsBtn: $("mobileToolsBtn"),
     composerSecondaryTools: $("composerSecondaryTools"),
+    composerPersonaSubmenu: $("composerPersonaSubmenu"),
+    composerPersonaSubmenuList: $("composerPersonaSubmenuList"),
+    composerSubmenuBackBtn: $("composerSubmenuBackBtn"),
     promptInput: $("promptInput"),
     webSearchToggleBtn: $("webSearchToggleBtn"),
     personaBtn: $("personaBtn"),
@@ -5206,7 +5209,9 @@
       els.modelPillText.textContent =
         formatModelName(activePremModel) || t("tier.premium", "Премиум");
     } else if (builtin) {
-      els.modelPillText.textContent = t("tier.builtin_short", "Встроенная");
+      const builtinModelId = webStatus?.model?.id || settings.model || "";
+      els.modelPillText.textContent =
+        formatModelName(builtinModelId) || t("tier.builtin_short", "Встроенная");
     } else if (isLocalProviderMode() && ready) {
       const localLabel =
         window.QChatLocalBridge?.formatModelLabel?.(settings.model) ||
@@ -10212,7 +10217,17 @@
     els.micBtn.addEventListener("click", toggleDictation);
     els.voiceCancelBtn.addEventListener("click", cancelDictation);
 
+    const closeToolsSubmenu = () => {
+      if (els.composerSecondaryTools) {
+        els.composerSecondaryTools.classList.remove("has-submenu");
+      }
+      if (els.composerPersonaSubmenu) {
+        els.composerPersonaSubmenu.hidden = true;
+      }
+    };
+
     const closeMobileToolsDrawer = () => {
+      closeToolsSubmenu();
       els.composerSecondaryTools.classList.remove("is-open");
       els.mobileToolsBtn.setAttribute("aria-expanded", "false");
     };
@@ -10239,12 +10254,70 @@
       }
     });
 
+    const renderPersonaSubmenu = () => {
+      if (!els.composerPersonaSubmenuList) return;
+      els.composerPersonaSubmenuList.innerHTML = "";
+      const list = getAvailablePersonas();
+      const active = getPersona(settings.personaId);
+      const editable = canEditPersonas();
+      for (const p of list) {
+        const row = document.createElement("div");
+        row.className = "persona-option-row";
+        const displayName = personaDisplayName(p);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `persona-option${p.id === active.id ? " active" : ""}`;
+        btn.innerHTML = `<span class="persona-option-name">${escapeHtml(displayName)}</span>`;
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          settings.personaId = p.id;
+          saveSettingsToStorage();
+          updatePersonaUI();
+          closeMobileToolsDrawer();
+        });
+        if (editable) {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "persona-edit-btn";
+          editBtn.title = "Редактировать";
+          editBtn.setAttribute("aria-label", `Редактировать ${displayName}`);
+          editBtn.innerHTML =
+            `<svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+            `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+          editBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            closeMobileToolsDrawer();
+            openPersonaModal(p);
+          });
+          row.append(btn, editBtn);
+        } else {
+          row.append(btn);
+        }
+        els.composerPersonaSubmenuList.appendChild(row);
+      }
+    };
+
+    if (els.composerSubmenuBackBtn) {
+      els.composerSubmenuBackBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeToolsSubmenu();
+        positionComposerToolsMenu();
+      });
+    }
+
     els.personaBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       closeModelPopover();
-      closeMobileToolsDrawer();
       els.reasoningPopover.hidden = true;
       els.reasoningBtn.setAttribute("aria-expanded", "false");
+      if (els.composerSecondaryTools?.classList.contains("is-open") && els.composerPersonaSubmenu) {
+        renderPersonaSubmenu();
+        els.composerPersonaSubmenu.hidden = false;
+        els.composerSecondaryTools.classList.add("has-submenu");
+        els.composerSecondaryTools.scrollTop = 0;
+        positionComposerToolsMenu();
+        return;
+      }
       const willOpen = els.personaPopover.hidden;
       els.personaPopover.hidden = !willOpen;
       els.personaBtn.setAttribute("aria-expanded", String(willOpen));
@@ -11388,6 +11461,11 @@
         return true;
       }
       if (els.composerSecondaryTools?.classList.contains("is-open")) {
+        if (els.composerSecondaryTools.classList.contains("has-submenu")) {
+          closeToolsSubmenu();
+          positionComposerToolsMenu();
+          return true;
+        }
         closeMobileToolsDrawer();
         return true;
       }

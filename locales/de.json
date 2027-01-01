@@ -1562,5 +1562,6 @@
   "conn.synced_base_url": "Base URL",
   "conn.synced_new_key": "Neuer API-Schlüssel",
   "conn.synced_new_key_ph": "Leer lassen, um nichts zu ändern",
-  "conn.synced_delete_btn": "Anbieter löschen"
+  "conn.synced_delete_btn": "Anbieter löschen",
+  "common.back": "Zurück"
 }

@@ -1562,5 +1562,6 @@
   "conn.synced_base_url": "Base URL",
   "conn.synced_new_key": "新 API 密钥",
   "conn.synced_new_key_ph": "留空以保持不变",
-  "conn.synced_delete_btn": "删除提供商"
+  "conn.synced_delete_btn": "删除提供商",
+  "common.back": "返回"
 }

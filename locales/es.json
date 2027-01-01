@@ -1562,5 +1562,6 @@
   "conn.synced_base_url": "Base URL",
   "conn.synced_new_key": "Nueva clave API",
   "conn.synced_new_key_ph": "Déjalo vacío para no cambiar",
-  "conn.synced_delete_btn": "Eliminar proveedor"
+  "conn.synced_delete_btn": "Eliminar proveedor",
+  "common.back": "Atrás"
 }
