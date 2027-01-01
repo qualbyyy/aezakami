@@ -8529,24 +8529,26 @@ input[type="number"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 6px;
+  padding: 0 4px 4px;
   border-bottom: 1px solid color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .composer-submenu-back {
-  height: 30px;
-  padding: 0 10px 0 6px;
+  flex: 1 1 auto;
+  min-height: 40px;
+  padding: 0 12px 0 6px;
   border: none;
   border-radius: var(--shape-pill);
   background: transparent;
   color: var(--md-on-surface);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  justify-content: flex-start;
+  gap: 4px;
   cursor: pointer;
 }
 
@@ -8558,7 +8560,8 @@ input[type="number"] {
   font-size: 12px;
   font-weight: 600;
   color: var(--md-on-surface-variant);
-  padding-right: 6px;
+  padding-right: 8px;
+  flex-shrink: 0;
 }
 
 .composer-submenu-list {
@@ -8566,6 +8569,7 @@ input[type="number"] {
   flex-direction: column;
   gap: 2px;
   max-height: 260px;
+  padding-right: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
