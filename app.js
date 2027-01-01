@@ -5209,9 +5209,7 @@
       els.modelPillText.textContent =
         formatModelName(activePremModel) || t("tier.premium", "Премиум");
     } else if (builtin) {
-      const builtinModelId = webStatus?.model?.id || settings.model || "";
-      els.modelPillText.textContent =
-        formatModelName(builtinModelId) || t("tier.builtin_short", "Встроенная");
+      els.modelPillText.textContent = t("tier.builtin_short", "Встроенная");
     } else if (isLocalProviderMode() && ready) {
       const localLabel =
         window.QChatLocalBridge?.formatModelLabel?.(settings.model) ||
