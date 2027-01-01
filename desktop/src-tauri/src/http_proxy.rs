@@ -36,6 +36,8 @@ const ALLOWED_WEB_PREFIXES: &[&str] = &[
     "/web/search",
     "/web/transcribe",
     "/web/models",
+    "/web/providers",
+    "/web/auth",
     "/web/personas",
     "/web/projects",
     "/web/live-voice",
@@ -730,6 +732,11 @@ mod tests {
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/live-voice").is_ok());
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/avatar").is_ok());
         assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/bot?start=web").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/models").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/auth/start").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/auth/poll").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/auth/cancel").is_ok());
+        assert!(validate_target_url("https://nethers-gemini.qualbyy.workers.dev/web/providers/abc-123").is_ok());
         assert!(validate_target_url("https://functions.yandexcloud.net/d4ejhdgq420dskr1gqff").is_ok());
     }
 

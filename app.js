@@ -10123,9 +10123,9 @@
       saveSettingsToStorage();
       saveCachedWebStatus(null);
       await refreshWebStatus({ silent: true, tokenOverride: "" });
-      els.tariffLinkStatus.textContent = "Аккаунт отвязан.";
+      els.tariffLinkStatus.textContent = "Вы вышли из аккаунта.";
       els.tariffLinkStatus.className = "health-status";
-      showToast("Аккаунт отвязан");
+      showToast("Вы вышли из аккаунта");
     });
 
     if (els.buyPlusStarsBtn) {
