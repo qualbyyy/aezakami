@@ -105,6 +105,7 @@ fn parse_openai_models_checked(body: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+#[cfg(test)]
 pub fn parse_openai_models_json(body: &str) -> Vec<String> {
     parse_openai_models_checked(body).unwrap_or_default()
 }
@@ -134,6 +135,7 @@ fn parse_ollama_tags_checked(body: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+#[cfg(test)]
 pub fn parse_ollama_tags_json(body: &str) -> Vec<String> {
     parse_ollama_tags_checked(body).unwrap_or_default()
 }

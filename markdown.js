@@ -608,10 +608,11 @@
     text = text.replace(/\s*\[(\d{1,2})\](\s*\[(\d{1,2})\])*(?=[\s.,;:!?)]|$)/g, "");
 
     // Жирный / курсив / зачеркнутый
-    text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
-    text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
-    text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    text = text.replace(/\*\*\*([^\s*](?:[^*\n]*?[^\s*])?)\*\*\*/g, "<strong><em>$1</em></strong>");
+    text = text.replace(/\*\*([^\s*](?:[^*]*?[^\s*])?)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/(?<![\p{L}\p{N}_])__([^\s_](?:[^_\n]*?[^\s_])?)__(?![\p{L}\p{N}_])/gu, "<strong>$1</strong>");
+    text = text.replace(/(^|[^*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)/g, "$1<em>$2</em>");
+    text = text.replace(/~~([^\s~](?:[^~\n]*?[^\s~])?)~~/g, "<del>$1</del>");
 
     // Возвращаем формулы, ссылки и inline code
     text = text.replace(/\u0000MATH(\d+)\u0000/g, (_, idx) => maths[Number(idx)] || "");
@@ -640,8 +641,16 @@
     `</svg>`;
 
   const SVG_OPEN =
-    `<svg class="code-action-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
-    `<polygon points="6 4 20 12 6 20 6 4"></polygon>` +
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<rect x="3" y="4" width="18" height="16" rx="3"></rect>` +
+    `<line x1="3" y1="9" x2="21" y2="9"></line>` +
+    `</svg>`;
+
+  const SVG_MORE =
+    `<svg class="code-action-svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">` +
+    `<circle cx="5.5" cy="12" r="1.65"></circle>` +
+    `<circle cx="12" cy="12" r="1.65"></circle>` +
+    `<circle cx="18.5" cy="12" r="1.65"></circle>` +
     `</svg>`;
 
   const SVG_WEB_ARTIFACT =
@@ -745,19 +754,20 @@
     const ext = LANG_EXT_MAP[lowerLang] || "txt";
     const explicitFile = tokens[1] && /^[\w.-]+\.[a-z0-9]{1,8}$/i.test(tokens[1]) ? tokens[1] : "";
 
-    let title = explicitFile;
-    if (!title && (lowerLang === "html" || lowerLang === "htm")) {
+    let humanTitle = "";
+    if (lowerLang === "html" || lowerLang === "htm") {
       const m = String(code || "").match(/<title[^>]*>([^<]{1,80})<\/title>/i);
       if (m && m[1]) {
-        title = m[1].replace(/\s+/g, " ").trim();
+        humanTitle = m[1].replace(/\s+/g, " ").trim();
       }
     }
-    if (!title && (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx" || lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx")) {
+    if (!humanTitle && (lowerLang === "md" || lowerLang === "markdown" || lowerLang === "doc" || lowerLang === "docx" || lowerLang === "slides" || lowerLang === "marp" || lowerLang === "deck" || lowerLang === "pptx")) {
       const hm = String(code || "").match(/^#\s+([^\n]{1,80})/m);
       if (hm && hm[1]) {
-        title = hm[1].replace(/[*_`#]+/g, "").trim();
+        humanTitle = hm[1].replace(/[*_`#]+/g, "").trim();
       }
     }
+    let title = humanTitle || explicitFile;
     if (!title) {
       if (lowerLang === "html" || lowerLang === "htm") title = t("artifact.kind_html", "Веб-страница");
       else if (lowerLang === "svg") title = t("artifact.kind_svg", "SVG-графика");
@@ -804,8 +814,12 @@
     if (isArtifact) {
       const isGenerating = Boolean(ctx && ctx.streaming && !ctx.closed);
       const isCodeOpen = Boolean(ctx && ctx.openCodeIndices && ctx.openCodeIndices.has(idx));
+      const isWebLive = !isGenerating && (lowerLang === "html" || lowerLang === "htm" || lowerLang === "svg");
       // Во время генерации не выводим счётчик строк — показываем его уже после завершения
-      let readyMeta = `${artifactInfo.label} · ${lines} стр. · ${sizeLabel}`;
+      let readyMeta =
+        isWebLive && meta.filename && meta.filename !== meta.title
+          ? `${meta.filename} · ${sizeLabel}`
+          : `${artifactInfo.label} · ${lines} стр. · ${sizeLabel}`;
       if (!isGenerating && artifactInfo.kind === "slides") {
         const slideCount = Math.max(
           1,
@@ -814,12 +828,23 @@
             .split(/\n\s*---+\s*\n/)
             .filter((s) => s.trim()).length
         );
-        readyMeta = `PPTX · ${slideCount} сл.`;
+        readyMeta =
+          meta.filename && meta.filename !== meta.title
+            ? `${meta.filename} · ${slideCount} сл.`
+            : `PPTX · ${slideCount} сл.`;
       }
-      const statusText = isGenerating ? artifactInfo.creating : readyMeta;
-      const badgeHtml = isGenerating
-        ? `<span class="artifact-icon-badge is-loading" aria-hidden="true"><span class="artifact-spinner"></span></span>`
-        : `<span class="artifact-icon-badge" aria-hidden="true">${artifactInfo.icon}</span>`;
+      const statusText = isGenerating ? `${meta.filename} · ${artifactInfo.creating}` : readyMeta;
+      const badgeHtml = isWebLive
+        ? ""
+        : isGenerating
+          ? `<span class="artifact-icon-badge is-loading" aria-hidden="true"><span class="artifact-spinner"></span></span>`
+          : `<span class="artifact-icon-badge" aria-hidden="true">${artifactInfo.icon}</span>`;
+      const liveThumbHtml = isWebLive
+        ? `<div class="artifact-live-thumb" role="button" tabindex="0" data-lang="${lowerLang}" data-title="${safeTitle}" data-filename="${safeFilename}" aria-label="${escapeHtml(t("common.open", "Открыть"))} ${safeTitle}">` +
+          `<iframe class="artifact-thumb-iframe" sandbox="" loading="lazy" tabindex="-1" aria-hidden="true"></iframe>` +
+          `<span class="artifact-live-badge">${escapeHtml(artifactInfo.label)}</span>` +
+          `</div>`
+        : "";
       const progressHtml = isGenerating
         ? `<div class="artifact-progress-track" aria-hidden="true"><div class="artifact-progress-bar"></div></div>`
         : "";
@@ -827,9 +852,13 @@
       const drawerHtml = shouldRenderPre
         ? `<div class="artifact-code-drawer"${isCodeOpen ? "" : " hidden"}><pre><code>${escapeHtml(code)}</code></pre></div>`
         : `<div class="artifact-code-drawer" hidden></div>`;
+      const codeToggleLabel = isCodeOpen
+        ? t("artifact.hide_code", "Скрыть код")
+        : t("artifact.show_code", "Показать код");
 
       return (
-        `<div class="code-block artifact-card${isGenerating ? " is-generating" : " is-ready"}" data-code-idx="${idx}" data-lang="${lowerLang}" data-filename="${safeFilename}" data-title="${safeTitle}">` +
+        `<div class="code-block artifact-card${isGenerating ? " is-generating" : " is-ready"}${isWebLive ? " is-web" : ""}" data-code-idx="${idx}" data-lang="${lowerLang}" data-filename="${safeFilename}" data-title="${safeTitle}">` +
+        liveThumbHtml +
         `<div class="artifact-card-head">` +
         `<div class="artifact-card-main">` +
         badgeHtml +
@@ -842,11 +871,20 @@
         `<button type="button" class="code-preview-btn" data-lang="${lowerLang}" data-title="${safeTitle}" data-filename="${safeFilename}"${isGenerating ? " disabled" : ""}>` +
         `${SVG_OPEN}<span>${escapeHtml(t("common.open", "Открыть"))}</span>` +
         `</button>` +
-        `<button type="button" class="artifact-code-toggle-btn${isCodeOpen ? " is-open" : ""}" data-code-idx="${idx}" aria-expanded="${isCodeOpen ? "true" : "false"}" title="${escapeHtml(isCodeOpen ? t("artifact.hide_code", "Скрыть код") : t("artifact.show_code", "Показать код"))}">` +
-        `${SVG_CODE}<span>${escapeHtml(t("artifact.code_btn", "Код"))}</span>` +
+        `<div class="artifact-more-wrap">` +
+        `<button type="button" class="artifact-more-btn" aria-haspopup="menu" aria-expanded="false" title="${escapeHtml(t("common.more", "Ещё"))}" aria-label="${escapeHtml(t("common.more", "Ещё"))}">${SVG_MORE}</button>` +
+        `<div class="artifact-more-menu" role="menu" hidden>` +
+        `<button type="button" class="artifact-menu-item artifact-code-toggle-btn${isCodeOpen ? " is-open" : ""}" role="menuitem" data-code-idx="${idx}" aria-expanded="${isCodeOpen ? "true" : "false"}">` +
+        `${SVG_CODE}<span>${escapeHtml(codeToggleLabel)}</span>` +
         `</button>` +
-        `<button type="button" class="code-icon-btn code-copy-btn" title="${escapeHtml(t("artifact.copy_code", "Копировать код"))}" aria-label="${escapeHtml(t("artifact.copy_code", "Копировать код"))}"${isGenerating ? " disabled" : ""}>${SVG_COPY}</button>` +
-        `<button type="button" class="code-icon-btn code-download-btn" data-filename="${safeFilename}" data-lang="${lowerLang}" title="${escapeHtml(t("artifact.download_file", "Скачать файл"))}" aria-label="${escapeHtml(t("artifact.download_file", "Скачать файл"))}"${isGenerating ? " disabled" : ""}>${SVG_DOWNLOAD}</button>` +
+        `<button type="button" class="artifact-menu-item code-copy-btn" role="menuitem"${isGenerating ? " disabled" : ""}>` +
+        `${SVG_COPY}<span>${escapeHtml(t("artifact.copy_code", "Копировать код"))}</span>` +
+        `</button>` +
+        `<button type="button" class="artifact-menu-item code-download-btn" role="menuitem" data-filename="${safeFilename}" data-lang="${lowerLang}"${isGenerating ? " disabled" : ""}>` +
+        `${SVG_DOWNLOAD}<span>${escapeHtml(t("artifact.download_file", "Скачать файл"))}</span>` +
+        `</button>` +
+        `</div>` +
+        `</div>` +
         `</div>` +
         `</div>` +
         progressHtml +

@@ -226,6 +226,17 @@
         folderPopover.hidden = true;
         return true;
       }
+      if (typeof sessionEditsUndoAllArmed !== "undefined" && sessionEditsUndoAllArmed) {
+        if (typeof disarmSessionEditsUndoAll === "function") disarmSessionEditsUndoAll();
+        if (typeof refreshSessionEditsBar === "function") refreshSessionEditsBar();
+        return true;
+      }
+      if (typeof sessionEditsDrawerOpen !== "undefined" && sessionEditsDrawerOpen) {
+        sessionEditsDrawerOpen = false;
+        if (typeof disarmSessionEditsUndoAll === "function") disarmSessionEditsUndoAll();
+        if (typeof refreshSessionEditsBar === "function") refreshSessionEditsBar();
+        return true;
+      }
       const cmdk = document.querySelector?.(".desktop-cmdk-overlay");
       if (cmdk) {
         cmdk.remove();
@@ -1589,6 +1600,7 @@
   function isAgentActive() {
     return agentEnabled && hasAgentSources();
   }
+  window.__aezIsAgentActive = () => isAgentActive();
 
   function buildMcpPromptSection(compact = false) {
     const connected = (mcpSnapshot?.servers || []).filter(canUseMcpServer);
@@ -2060,20 +2072,171 @@
       .replace(/"/g, "&quot;");
   }
 
-  function formatDiffHtml(diff) {
-    return String(diff || "")
-      .split("\n")
-      .map((line) => {
-        const safe = escHtml(line);
+  const ICON_OPEN_FILE_SVG =
+    `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
+  const ICON_REVERT_SVG =
+    `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`;
+  const ICON_CHECK_SVG =
+    `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+    `<polyline points="20 6 9 17 4 12"/></svg>`;
+
+  function splitDisplayPath(rawPath) {
+    const clean = String(rawPath || "").replace(/\\/g, "/");
+    const idx = clean.lastIndexOf("/");
+    if (idx < 0) return { dir: "", name: clean || "файл" };
+    return {
+      dir: clean.slice(0, idx + 1),
+      name: clean.slice(idx + 1) || clean,
+    };
+  }
+
+  function formatRussianFilesCount(n) {
+    const abs = Math.abs(Number(n) || 0);
+    const m10 = abs % 10;
+    const m100 = abs % 100;
+    if (m10 === 1 && m100 !== 11) return `${abs} файл`;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return `${abs} файла`;
+    return `${abs} файлов`;
+  }
+
+  function formatDiffHtml(diff, opts = {}) {
+    const normalized = String(diff || "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
+    if (!normalized) return "";
+    const rawLines = normalized.split("\n");
+    const hunkRe = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
+    const hasHunks = rawLines.some((line) => hunkRe.test(line));
+
+    let detectedPath = "";
+    let addCount = 0;
+    let delCount = 0;
+    let oldLn = null;
+    let newLn = null;
+    const rows = [];
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (line.startsWith("--- ") && i + 1 < rawLines.length && rawLines[i + 1].startsWith("+++ ")) {
+        const oldHdr = line.slice(4).trim();
+        const newHdr = rawLines[i + 1].slice(4).trim();
+        const pick = newHdr && newHdr !== "/dev/null" ? newHdr : oldHdr;
+        if (pick && pick !== "/dev/null") {
+          detectedPath = pick.replace(/^[ab]\//, "");
+        }
+        i += 1;
+        continue;
+      }
+      if (line.startsWith("diff --git ") || line.startsWith("index ")) {
+        continue;
+      }
+
+      if (hasHunks) {
+        const m = hunkRe.exec(line);
+        if (m) {
+          oldLn = parseInt(m[1], 10);
+          newLn = parseInt(m[3], 10);
+          const badge = `@@ -${m[1]}${m[2] ? `,${m[2]}` : ""} +${m[3]}${m[4] ? `,${m[4]}` : ""} @@`;
+          const ctx = (m[5] || "").trim();
+          rows.push(
+            `<div class="aez-diff-hunk">` +
+              `<span class="aez-diff-hunk-badge">${escHtml(badge)}</span>` +
+              (ctx ? `<span class="aez-diff-hunk-ctx">${escHtml(ctx)}</span>` : "") +
+            `</div>`
+          );
+          continue;
+        }
         if (line.startsWith("+") && !line.startsWith("+++")) {
-          return `<span class="agent-diff-line-add">${safe}</span>`;
+          addCount += 1;
+          const nStr = newLn !== null ? String(newLn++) : "";
+          const code = escHtml(line.slice(1));
+          rows.push(
+            `<div class="aez-diff-row is-add">` +
+              `<span class="aez-diff-ln is-old"></span><span class="aez-diff-ln is-new">${nStr}</span>` +
+              `<span class="aez-diff-sign">+</span><span class="aez-diff-code">${code || " "}</span>` +
+            `</div>`
+          );
+          continue;
         }
         if (line.startsWith("-") && !line.startsWith("---")) {
-          return `<span class="agent-diff-line-del">${safe}</span>`;
+          delCount += 1;
+          const oStr = oldLn !== null ? String(oldLn++) : "";
+          const code = escHtml(line.slice(1));
+          rows.push(
+            `<div class="aez-diff-row is-del">` +
+              `<span class="aez-diff-ln is-old">${oStr}</span><span class="aez-diff-ln is-new"></span>` +
+              `<span class="aez-diff-sign">-</span><span class="aez-diff-code">${code || " "}</span>` +
+            `</div>`
+          );
+          continue;
         }
-        return safe;
-      })
-      .join("\n");
+        if (line.startsWith("\\")) {
+          rows.push(
+            `<div class="aez-diff-row is-meta">` +
+              `<span class="aez-diff-ln is-old"></span><span class="aez-diff-ln is-new"></span>` +
+              `<span class="aez-diff-sign"></span><span class="aez-diff-code">${escHtml(line)}</span>` +
+            `</div>`
+          );
+          continue;
+        }
+        const oStr = oldLn !== null ? String(oldLn++) : "";
+        const nStr = newLn !== null ? String(newLn++) : "";
+        const ctxCode = escHtml(line.startsWith(" ") ? line.slice(1) : line);
+        rows.push(
+          `<div class="aez-diff-row is-ctx">` +
+            `<span class="aez-diff-ln is-old">${oStr}</span><span class="aez-diff-ln is-new">${nStr}</span>` +
+            `<span class="aez-diff-sign"> </span><span class="aez-diff-code">${ctxCode || " "}</span>` +
+          `</div>`
+        );
+      } else {
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          addCount += 1;
+          rows.push(
+            `<div class="aez-diff-row is-add">` +
+              `<span class="aez-diff-sign">+</span><span class="aez-diff-code">${escHtml(line.slice(1)) || " "}</span>` +
+            `</div>`
+          );
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          delCount += 1;
+          rows.push(
+            `<div class="aez-diff-row is-del">` +
+              `<span class="aez-diff-sign">-</span><span class="aez-diff-code">${escHtml(line.slice(1)) || " "}</span>` +
+            `</div>`
+          );
+        } else {
+          rows.push(
+            `<div class="aez-diff-row is-ctx">` +
+              `<span class="aez-diff-sign"> </span><span class="aez-diff-code">${escHtml(line.startsWith(" ") ? line.slice(1) : line) || " "}</span>` +
+            `</div>`
+          );
+        }
+      }
+    }
+
+    const displayPath = opts.hideFileBar ? "" : String(opts.filePath || detectedPath || "").trim();
+    let fileBarHtml = "";
+    if (displayPath) {
+      const parts = splitDisplayPath(displayPath);
+      const statHtml =
+        addCount || delCount
+          ? `<span class="agent-diff-stat">${addCount ? `<span class="agent-diff-line-add">+${addCount}</span>` : ""}${delCount ? `<span class="agent-diff-line-del">-${delCount}</span>` : ""}</span>`
+          : "";
+      fileBarHtml =
+        `<div class="aez-diff-filebar" title="${escHtml(displayPath)}">` +
+          `<span class="aez-diff-filebar-path">` +
+            (parts.dir ? `<span class="aez-file-dir">${escHtml(parts.dir)}</span>` : "") +
+            `<span class="aez-file-name">${escHtml(parts.name)}</span>` +
+          `</span>` +
+          statHtml +
+        `</div>`;
+    }
+
+    return (
+      `<div class="aez-diff${hasHunks ? "" : " aez-diff--plain"}" role="region" aria-label="Изменения в файле">` +
+        fileBarHtml +
+        `<div class="aez-diff-scroll"><div class="aez-diff-table">${rows.join("")}</div></div>` +
+      `</div>`
+    );
   }
 
   const GITHUB_ICON_SVG =
@@ -2289,11 +2452,17 @@
         rawDet.className = "aez-t-raw";
         const rawSum = document.createElement("summary");
         rawSum.textContent = step.isDiff ? "Показать правки" : "Детали";
-        const pre = document.createElement("pre");
-        pre.className = "agent-step-pre";
-        if (step.isDiff) pre.innerHTML = formatDiffHtml(step.detail);
-        else pre.textContent = step.detail;
-        rawDet.append(rawSum, pre);
+        if (step.isDiff) {
+          const diffEl = document.createElement("div");
+          diffEl.className = "agent-step-diff";
+          diffEl.innerHTML = formatDiffHtml(step.detail, { filePath: step.target || "" });
+          rawDet.append(rawSum, diffEl);
+        } else {
+          const pre = document.createElement("pre");
+          pre.className = "agent-step-pre";
+          pre.textContent = step.detail;
+          rawDet.append(rawSum, pre);
+        }
         body.appendChild(rawDet);
       }
 
@@ -2486,7 +2655,7 @@
         });
 
         const pre = document.createElement("div");
-        pre.className = "agent-confirm-preview";
+        pre.className = `agent-confirm-preview${isDiff ? " is-diff" : ""}`;
         if (isDiff) pre.innerHTML = formatDiffHtml(previewHtml);
         else pre.textContent = previewHtml;
 
@@ -3292,11 +3461,371 @@
     else el.prepend(wrap);
   }
 
+  function drainMidRunSteering(apiMessages, steps, msgId, runChatId = null) {
+    if (typeof window.__aezDrainSteeringForChat !== "function") return false;
+    const chatId =
+      runChatId ||
+      (typeof window.__aezGetActiveChatId === "function" ? window.__aezGetActiveChatId() : null);
+    const notes = window.__aezDrainSteeringForChat(chatId);
+    if (!Array.isArray(notes) || notes.length === 0) return false;
+    const combined = notes.join("\n");
+    steps.push({
+      kind: "steer",
+      desc: "Уточнение на лету",
+      target: notes.join(" · ").slice(0, 120),
+      detail: combined,
+    });
+    attachLiveSteps(steps, msgId);
+    apiMessages.push({
+      role: "user",
+      content: `[Уточнение пользователя во время выполнения задачи — учти это прямо сейчас, не сбрасывая уже сделанное:]\n${combined}`,
+    });
+    return true;
+  }
+
+  let sessionEditsBarEl = null;
+  let sessionEditsDrawerOpen = false;
+  let sessionEditsActivePath = null;
+  let sessionEditsUndoAllArmed = false;
+  let sessionEditsUndoAllTimer = null;
+  let sessionEditsInputFocusBound = false;
+
+  function disarmSessionEditsUndoAll() {
+    if (sessionEditsUndoAllTimer) {
+      clearTimeout(sessionEditsUndoAllTimer);
+      sessionEditsUndoAllTimer = null;
+    }
+    sessionEditsUndoAllArmed = false;
+  }
+
+  function ensureSessionEditsBar() {
+    if (!sessionEditsInputFocusBound) {
+      const chatInput = document.getElementById("chatInput");
+      if (chatInput) {
+        sessionEditsInputFocusBound = true;
+        chatInput.addEventListener("focus", () => {
+          if (sessionEditsDrawerOpen && (window.innerWidth <= 640 || window.innerHeight <= 560)) {
+            sessionEditsDrawerOpen = false;
+            disarmSessionEditsUndoAll();
+            refreshSessionEditsBar();
+          }
+        });
+      }
+    }
+    if (sessionEditsBarEl && sessionEditsBarEl.isConnected) return sessionEditsBarEl;
+    const queueTray = document.getElementById("queueTray");
+    const chipsBar = document.getElementById("composerChipsBar");
+    const anchor = queueTray || chipsBar;
+    if (!anchor || !anchor.parentElement) return null;
+
+    let bar = document.getElementById("agentSessionEditsBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "agentSessionEditsBar";
+      bar.className = "agent-session-edits-bar";
+      bar.hidden = true;
+      anchor.parentElement.insertBefore(bar, anchor);
+    }
+    sessionEditsBarEl = bar;
+    return bar;
+  }
+
+  function collectSessionEdits() {
+    const list = document.getElementById("messagesList");
+    if (!list) return { files: [], allSteps: [], activeCount: 0, totalAdd: 0, totalDel: 0 };
+
+    const byPath = new Map();
+    const allSteps = [];
+    for (const el of list.querySelectorAll(".msg-assistant[data-msg-id]")) {
+      const id = el.dataset.msgId;
+      const steps = stepsByMsgId.get(id);
+      if (!Array.isArray(steps)) continue;
+      for (const s of steps) {
+        if (!s || !s.snapshotId) continue;
+        allSteps.push(s);
+        const key = String(s.target || s.desc || s.snapshotId);
+        let entry = byPath.get(key);
+        if (!entry) {
+          entry = {
+            path: key,
+            fileName: key.split(/[\\/]/).pop() || s.desc || "файл",
+            steps: [],
+            added: 0,
+            deleted: 0,
+            latestDetail: "",
+            openable: false,
+          };
+          byPath.set(key, entry);
+        }
+        entry.steps.push(s);
+        if (!s.undone) {
+          const st = countDiffStats(s.detail);
+          entry.added += st.added;
+          entry.deleted += st.deleted;
+        }
+        if (s.detail) entry.latestDetail = String(s.detail);
+        if (s.openableFiles?.includes(key)) entry.openable = true;
+      }
+    }
+
+    const files = Array.from(byPath.values()).map((f) => ({
+      ...f,
+      allUndone: f.steps.every((s) => Boolean(s.undone)),
+    }));
+    const activeFiles = files.filter((f) => !f.allUndone);
+    const totalAdd = activeFiles.reduce((acc, f) => acc + f.added, 0);
+    const totalDel = activeFiles.reduce((acc, f) => acc + f.deleted, 0);
+    return {
+      files,
+      allSteps,
+      activeCount: activeFiles.length,
+      totalAdd,
+      totalDel,
+    };
+  }
+
+  function refreshSessionEditsBar() {
+    const bar = ensureSessionEditsBar();
+    if (!bar) return;
+    const summary = collectSessionEdits();
+    if (summary.files.length === 0) {
+      sessionEditsDrawerOpen = false;
+      sessionEditsActivePath = null;
+      disarmSessionEditsUndoAll();
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+
+    bar.hidden = false;
+    bar.dataset.open = String(sessionEditsDrawerOpen);
+    bar.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "agent-session-edits-head";
+
+    const infoBtn = document.createElement("button");
+    infoBtn.type = "button";
+    infoBtn.className = "agent-session-edits-toggle";
+    infoBtn.setAttribute("aria-expanded", String(sessionEditsDrawerOpen));
+    const countLabel =
+      summary.activeCount === 0
+        ? `Правки отменены (${summary.files.length})`
+        : `Изменено ${formatRussianFilesCount(summary.activeCount)}`;
+    const chevWrap = document.createElement("span");
+    chevWrap.innerHTML = `<svg class="agent-session-edits-chevron${sessionEditsDrawerOpen ? " is-open" : ""}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "agent-session-edits-label";
+    labelSpan.textContent = countLabel;
+    infoBtn.append(chevWrap.firstElementChild, labelSpan);
+    if (summary.totalAdd || summary.totalDel) {
+      const statWrap = document.createElement("span");
+      statWrap.className = "agent-diff-stat";
+      if (summary.totalAdd) {
+        const addSpan = document.createElement("span");
+        addSpan.className = "agent-diff-line-add";
+        addSpan.textContent = `+${summary.totalAdd}`;
+        statWrap.appendChild(addSpan);
+      }
+      if (summary.totalDel) {
+        const delSpan = document.createElement("span");
+        delSpan.className = "agent-diff-line-del";
+        delSpan.textContent = `-${summary.totalDel}`;
+        statWrap.appendChild(delSpan);
+      }
+      infoBtn.appendChild(statWrap);
+    }
+    infoBtn.addEventListener("click", () => {
+      sessionEditsDrawerOpen = !sessionEditsDrawerOpen;
+      if (sessionEditsDrawerOpen && !sessionEditsActivePath && summary.files[0]) {
+        sessionEditsActivePath = summary.files[0].path;
+      }
+      refreshSessionEditsBar();
+    });
+
+    const undoAllBtn = document.createElement("button");
+    undoAllBtn.type = "button";
+    const isArmed = sessionEditsUndoAllArmed && summary.activeCount > 0;
+    undoAllBtn.className = `agent-session-edits-revert-all${isArmed ? " is-armed" : ""}`;
+    const undoAllLabel =
+      summary.activeCount === 0 ? "Отменено" : isArmed ? "Точно откатить?" : "Откатить всё";
+    undoAllBtn.title =
+      summary.activeCount === 0
+        ? "Все правки отменены"
+        : isArmed
+          ? "Нажмите ещё раз, чтобы откатить все правки в чате"
+          : "Откатить все изменения";
+    undoAllBtn.setAttribute("aria-label", undoAllBtn.title);
+    undoAllBtn.innerHTML = `${summary.activeCount === 0 ? ICON_CHECK_SVG : ICON_REVERT_SVG}<span>${undoAllLabel}</span>`;
+    undoAllBtn.disabled = summary.activeCount === 0;
+    undoAllBtn.addEventListener("blur", () => {
+      if (sessionEditsUndoAllArmed) {
+        disarmSessionEditsUndoAll();
+        refreshSessionEditsBar();
+      }
+    });
+    onBusyClick(undoAllBtn, async (ev) => {
+      ev?.stopPropagation?.();
+      if (!sessionEditsUndoAllArmed) {
+        sessionEditsUndoAllArmed = true;
+        if (sessionEditsUndoAllTimer) clearTimeout(sessionEditsUndoAllTimer);
+        sessionEditsUndoAllTimer = setTimeout(() => {
+          sessionEditsUndoAllArmed = false;
+          sessionEditsUndoAllTimer = null;
+          refreshSessionEditsBar();
+        }, 3500);
+        refreshSessionEditsBar();
+        bar.querySelector(".agent-session-edits-revert-all")?.focus?.();
+        return;
+      }
+      disarmSessionEditsUndoAll();
+      const toUndo = summary.allSteps.filter((s) => !s.undone).reverse();
+      let failed = 0;
+      for (const s of toUndo) {
+        try {
+          await invoke("undo_snapshot", { id: s.snapshotId });
+          s.undone = true;
+        } catch {
+          failed++;
+        }
+      }
+      if (failed > 0) {
+        showAgentError(`Не удалось откатить часть правок (${failed}).`);
+      }
+      reattachStoredSteps();
+      refreshSessionEditsBar();
+    });
+
+    head.append(infoBtn, undoAllBtn);
+    bar.appendChild(head);
+
+    if (!sessionEditsDrawerOpen) return;
+
+    const drawer = document.createElement("div");
+    drawer.className = "agent-session-edits-drawer";
+
+    const listEl = document.createElement("div");
+    listEl.className = "agent-session-edits-list";
+    listEl.setAttribute("role", "listbox");
+    listEl.setAttribute("aria-label", "Изменённые файлы");
+
+    const selectedEntry = summary.files.find((f) => f.path === sessionEditsActivePath) || summary.files[0];
+    sessionEditsActivePath = selectedEntry?.path || null;
+
+    for (const file of summary.files) {
+      const isSelected = file.path === sessionEditsActivePath;
+      const row = document.createElement("div");
+      row.className = `agent-session-edit-row${isSelected ? " is-selected" : ""}${file.allUndone ? " is-undone" : ""}`;
+
+      const nameBtn = document.createElement("button");
+      nameBtn.type = "button";
+      nameBtn.className = "agent-session-edit-file";
+      nameBtn.setAttribute("role", "option");
+      nameBtn.setAttribute("aria-selected", String(isSelected));
+      nameBtn.title = file.path;
+
+      const parts = splitDisplayPath(file.path);
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "aez-file-path";
+      if (parts.dir) {
+        const dirSpan = document.createElement("span");
+        dirSpan.className = "aez-file-dir";
+        dirSpan.textContent = parts.dir;
+        pathSpan.appendChild(dirSpan);
+      }
+      const fileSpan = document.createElement("span");
+      fileSpan.className = "aez-file-name";
+      fileSpan.textContent = parts.name;
+      pathSpan.appendChild(fileSpan);
+      nameBtn.appendChild(pathSpan);
+
+      if (!file.allUndone && (file.added || file.deleted)) {
+        const stat = document.createElement("span");
+        stat.className = "agent-diff-stat";
+        if (file.added) {
+          const a = document.createElement("span");
+          a.className = "agent-diff-line-add";
+          a.textContent = `+${file.added}`;
+          stat.appendChild(a);
+        }
+        if (file.deleted) {
+          const d = document.createElement("span");
+          d.className = "agent-diff-line-del";
+          d.textContent = `-${file.deleted}`;
+          stat.appendChild(d);
+        }
+        nameBtn.appendChild(stat);
+      }
+
+      nameBtn.addEventListener("click", () => {
+        sessionEditsActivePath = file.path;
+        refreshSessionEditsBar();
+      });
+
+      const rowActions = document.createElement("div");
+      rowActions.className = "agent-session-edit-row-actions";
+
+      if (!androidBridge && agentCapabilities.openInOs && file.path && !file.path.includes("→")) {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "aez-icon-btn";
+        openBtn.title = `Открыть ${file.fileName}`;
+        openBtn.setAttribute("aria-label", `Открыть ${file.fileName}`);
+        openBtn.innerHTML = ICON_OPEN_FILE_SVG;
+        onBusyClick(openBtn, () => invoke("open_in_os", { path: file.path, reveal: false }));
+        rowActions.appendChild(openBtn);
+      }
+
+      const undoFileBtn = document.createElement("button");
+      undoFileBtn.type = "button";
+      undoFileBtn.className = "aez-icon-btn is-danger";
+      undoFileBtn.title = file.allUndone ? "Изменения отменены" : `Откатить ${file.fileName}`;
+      undoFileBtn.setAttribute("aria-label", undoFileBtn.title);
+      undoFileBtn.innerHTML = file.allUndone ? ICON_CHECK_SVG : ICON_REVERT_SVG;
+      undoFileBtn.disabled = file.allUndone;
+      onBusyClick(undoFileBtn, async () => {
+        const fileSnaps = file.steps.filter((s) => !s.undone).reverse();
+        let failed = 0;
+        for (const s of fileSnaps) {
+          try {
+            await invoke("undo_snapshot", { id: s.snapshotId });
+            s.undone = true;
+          } catch {
+            failed++;
+          }
+        }
+        if (failed > 0) {
+          showAgentError(`Не удалось откатить ${file.fileName}.`);
+        }
+        reattachStoredSteps();
+        refreshSessionEditsBar();
+      });
+      rowActions.appendChild(undoFileBtn);
+
+      row.append(nameBtn, rowActions);
+      listEl.appendChild(row);
+    }
+
+    drawer.appendChild(listEl);
+
+    if (selectedEntry?.latestDetail) {
+      const diffWrap = document.createElement("div");
+      diffWrap.className = "agent-session-edit-diff";
+      diffWrap.innerHTML = formatDiffHtml(selectedEntry.latestDetail.slice(0, 8000), {
+        filePath: selectedEntry.path,
+      });
+      drawer.appendChild(diffWrap);
+    }
+
+    bar.appendChild(drawer);
+  }
+
   function attachStepsToMsgId(msgId, steps) {
     if (!msgId || !Array.isArray(steps) || steps.length === 0) return;
     stepsByMsgId.set(msgId, steps);
     const el = findAssistantElByMsgId(msgId);
     if (el) renderStepsIntoAssistantEl(el, steps);
+    refreshSessionEditsBar();
   }
 
   function attachLiveSteps(steps, msgId = activeAgentMsgId) {
@@ -3390,19 +3919,22 @@
         undoAllBtn.textContent = "Изменения отменены";
         card.querySelectorAll(".agent-checkpoint-file-undo").forEach((b) => {
           b.disabled = true;
-          b.textContent = "Отменено";
+          b.title = "Изменения отменены";
+          b.setAttribute("aria-label", "Изменения отменены");
+          b.innerHTML = ICON_CHECK_SVG;
         });
       } else {
         undoAllBtn.textContent = `Повторить отмену (${failed})`;
         showAgentError(`Не удалось отменить правки. Осталось: ${failed}.`);
       }
+      refreshSessionEditsBar();
     });
 
     head.append(meta, undoAllBtn);
 
     const filesRow = document.createElement("div");
     filesRow.className = "agent-checkpoint-files";
-    const diffBox = document.createElement("pre");
+    const diffBox = document.createElement("div");
     diffBox.className = "agent-checkpoint-diff";
     diffBox.hidden = true;
 
@@ -3439,11 +3971,10 @@
         activeDiffTarget = s;
         chip.classList.add("is-active");
         chip.setAttribute("aria-expanded", "true");
-        diffBox.textContent = path;
         if (s.detail) {
-          const diff = document.createElement("div");
-          diff.innerHTML = formatDiffHtml(String(s.detail).slice(0, 8000));
-          diffBox.appendChild(diff);
+          diffBox.innerHTML = formatDiffHtml(String(s.detail).slice(0, 8000), { filePath: path });
+        } else {
+          diffBox.textContent = path;
         }
         diffBox.hidden = false;
       });
@@ -3465,7 +3996,9 @@
         const openMini = document.createElement("button");
         openMini.type = "button";
         openMini.className = "agent-checkpoint-file-mini";
-        openMini.textContent = "Открыть";
+        openMini.title = `Открыть ${fileName}`;
+        openMini.setAttribute("aria-label", openMini.title);
+        openMini.innerHTML = ICON_OPEN_FILE_SVG;
         onBusyClick(openMini, () => invoke("open_in_os", { path: String(s.target), reveal: false }));
         wrap.appendChild(openMini);
       }
@@ -3474,17 +4007,22 @@
         const undoOne = document.createElement("button");
         undoOne.type = "button";
         undoOne.className = "agent-checkpoint-file-mini agent-checkpoint-file-undo";
-        undoOne.textContent = s.undone ? "Отменено" : "Откатить";
+        undoOne.title = s.undone ? "Изменения отменены" : `Откатить ${fileName}`;
+        undoOne.setAttribute("aria-label", undoOne.title);
+        undoOne.innerHTML = s.undone ? ICON_CHECK_SVG : ICON_REVERT_SVG;
         undoOne.disabled = Boolean(s.undone);
         onBusyClick(undoOne, async () => {
           await invoke("undo_snapshot", { id: s.snapshotId });
           s.undone = true;
           undoOne.dataset.completed = "true";
-          undoOne.textContent = "Отменено";
+          undoOne.title = "Изменения отменены";
+          undoOne.setAttribute("aria-label", "Изменения отменены");
+          undoOne.innerHTML = ICON_CHECK_SVG;
           if (mutating.every((m) => m.undone)) {
             undoAllBtn.disabled = true;
             undoAllBtn.textContent = "Изменения отменены";
           }
+          refreshSessionEditsBar();
         });
         wrap.appendChild(undoOne);
       }
@@ -3590,6 +4128,7 @@
       if (planMsgIds.has(id)) renderPlanBarIntoAssistantEl(el, id);
       if (continueMsgIds.has(id)) renderContinueBarIntoAssistantEl(el, id);
     }
+    refreshSessionEditsBar();
   }
 
   function scheduleReattachStoredSteps() {
@@ -5974,6 +6513,8 @@
   }
 
   async function runOpenAIAgentLoop({ settings, messages, signal, onDelta, webSearch = false }) {
+    const runChatId =
+      typeof window.__aezGetActiveChatId === "function" ? window.__aezGetActiveChatId() : null;
     const P = window.QChatProviders || {};
     const normalizeBaseUrl =
       typeof P.normalizeBaseUrl === "function"
@@ -6423,6 +6964,7 @@
             ],
           });
         }
+        drainMidRunSteering(apiMessages, steps, activeAgentMsgId, runChatId);
         continue;
       }
 
@@ -6481,6 +7023,7 @@
         } else {
           apiMessages.push({ role: "user", content: combinedResults });
         }
+        drainMidRunSteering(apiMessages, steps, activeAgentMsgId, runChatId);
         continue;
       }
 
@@ -6495,6 +7038,12 @@
           content:
             "[Не выводи сырые XML/DSML-теги. Если нужен инструмент — выведи один корректный тег <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>. Если данных уже достаточно — дай итоговый ответ пользователю обычным текстом.]",
         });
+        continue;
+      }
+      if (round < maxRounds - 1 && drainMidRunSteering(apiMessages, steps, activeAgentMsgId, runChatId)) {
+        if (cleanedAnswer) {
+          apiMessages.splice(apiMessages.length - 1, 0, { role: "assistant", content: cleanedAnswer });
+        }
         continue;
       }
       finalAnswer = cleanedAnswer;
@@ -6598,6 +7147,8 @@
   }
 
   async function runAnthropicAgentLoop({ settings, messages, signal, onDelta, webSearch = false, origSendChat }) {
+    const runChatId =
+      typeof window.__aezGetActiveChatId === "function" ? window.__aezGetActiveChatId() : null;
     const steps = [];
     lastTurnSteps = steps;
     activeAgentMsgId = getActiveAssistantMsgId();
@@ -6716,6 +7267,7 @@
           attachments: pendingImages.slice(0, 2).map((img) => ({ kind: "image", name: img.label, dataUrl: img.dataUrl })),
         });
         compactOldToolMessages(apiMessages);
+        drainMidRunSteering(apiMessages, steps, activeAgentMsgId, runChatId);
         continue;
       }
 
@@ -6727,6 +7279,12 @@
         pushUserNudge(
           "[Не выводи сырые XML/DSML-теги. Если нужен инструмент — выведи один корректный тег <tool_call>{\"name\":\"...\",\"arguments\":{...}}</tool_call>. Если данных уже достаточно — дай итоговый ответ пользователю обычным текстом.]"
         );
+        continue;
+      }
+      if (round < maxRounds - 1 && drainMidRunSteering(apiMessages, steps, activeAgentMsgId, runChatId)) {
+        if (cleanedAnswer) {
+          apiMessages.splice(apiMessages.length - 1, 0, { role: "assistant", content: cleanedAnswer });
+        }
         continue;
       }
       finalAnswer = cleanedAnswer;

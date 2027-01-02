@@ -1280,6 +1280,9 @@
       return { res, viaYandex: true };
     };
 
+    const isCallerAbort = (err) =>
+      err?.name === "AbortError" || err?.name === "TimeoutError" || Boolean(init?.signal?.aborted);
+
     const doYandex = async () => {
       try {
         const out = await doYandexOnce();
@@ -1289,7 +1292,7 @@
         }
         return out;
       } catch (err) {
-        if (err?.name === "AbortError" || !isNetworkLikeError(err)) throw err;
+        if (isCallerAbort(err) || !isNetworkLikeError(err)) throw err;
         await delayAbortable(550);
         return await doYandexOnce();
       }
@@ -1307,7 +1310,7 @@
         }
         return { res, viaYandex: false };
       } catch (err) {
-        if (err?.name === "AbortError" || !canUseYandex || !isNetworkLikeError(err)) {
+        if (isCallerAbort(err) || !canUseYandex || !isNetworkLikeError(err)) {
           throw err;
         }
         return doYandex();
@@ -1322,14 +1325,14 @@
           return out;
         }
       } catch (err) {
-        if (err?.name === "AbortError") throw err;
+        if (isCallerAbort(err)) throw err;
       }
       preferYandexForWeb = false;
       try {
         const res = await doDirect(targetUrl, { ...init, headers });
         return { res, viaYandex: false };
       } catch (err) {
-        if (err?.name === "AbortError" || !isNetworkLikeError(err)) throw err;
+        if (isCallerAbort(err) || !isNetworkLikeError(err)) throw err;
         await delayAbortable(550);
         return await doYandexOnce();
       }
@@ -1342,7 +1345,7 @@
       });
       return { res, viaYandex: false };
     } catch (err) {
-      if (err?.name === "AbortError" || !canUseYandex || !isNetworkLikeError(err)) {
+      if (isCallerAbort(err) || !canUseYandex || !isNetworkLikeError(err)) {
         throw err;
       }
       preferYandexForWeb = true;
@@ -1493,45 +1496,77 @@
     return fetchWebJson(settings, "/revoke", { method: "POST", body: "{}" }, true);
   }
 
+  function createRequestTimeout(ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new DOMException("Превышено время ожидания ответа сервера.", "AbortError"));
+    }, ms);
+    return {
+      signal: controller.signal,
+      clear: () => clearTimeout(timer),
+    };
+  }
+
   async function startTelegramLogin(settings, siteLabel = "") {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) throw new Error("Не задан URL сервера");
-    const { res } = await fetchWebRaw(
-      webApiUrl,
-      "/auth/start",
-      {
-        method: "POST",
-        body: JSON.stringify(siteLabel ? { site: String(siteLabel).slice(0, 48) } : {}),
-      },
-      null,
-      15_000,
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error || `Ошибка сервера (${res.status})`);
-    return data;
+    const timeout = createRequestTimeout(15_000);
+    try {
+      const { res } = await fetchWebRaw(
+        webApiUrl,
+        "/auth/start",
+        {
+          method: "POST",
+          body: JSON.stringify(siteLabel ? { site: String(siteLabel).slice(0, 48) } : {}),
+          signal: timeout.signal,
+        },
+        { "Content-Type": "application/json" },
+        { settings }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data?.error || `Ошибка сервера (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      timeout.clear();
+    }
   }
 
   async function pollTelegramLogin(settings, code, pollSecret) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl) throw new Error("Не задан URL сервера");
-    const { res } = await fetchWebRaw(
-      webApiUrl,
-      "/auth/poll",
-      {
-        method: "POST",
-        body: JSON.stringify({ code, pollSecret }),
-      },
-      null,
-      15_000,
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.error || `Ошибка проверки входа (${res.status})`);
-    return data;
+    const timeout = createRequestTimeout(15_000);
+    try {
+      const { res } = await fetchWebRaw(
+        webApiUrl,
+        "/auth/poll",
+        {
+          method: "POST",
+          body: JSON.stringify({ code, pollSecret }),
+          signal: timeout.signal,
+        },
+        { "Content-Type": "application/json" },
+        { settings }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data?.error || `Ошибка проверки входа (${res.status})`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      timeout.clear();
+    }
   }
 
   async function cancelTelegramLogin(settings, code, pollSecret) {
     const webApiUrl = getWebApiUrl(settings);
     if (!webApiUrl || !code || !pollSecret) return null;
+    const timeout = createRequestTimeout(10_000);
     try {
       const { res } = await fetchWebRaw(
         webApiUrl,
@@ -1539,13 +1574,16 @@
         {
           method: "POST",
           body: JSON.stringify({ code, pollSecret }),
+          signal: timeout.signal,
         },
-        null,
-        10_000,
+        { "Content-Type": "application/json" },
+        { settings }
       );
       return await res.json().catch(() => null);
     } catch {
       return null;
+    } finally {
+      timeout.clear();
     }
   }
 

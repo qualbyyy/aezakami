@@ -442,3 +442,151 @@ test('Live Mode uses unified M3 Expressive scallop overlay, streaming TTS, and s
   assert.match(appSrc, /bridge\.enqueueSpeech\(/);
   assert.match(speechKt, /fun enqueue\(/);
 });
+
+test('markdown.js preserves multiplication, snake_case, and repeated delimiters while rendering bold-italic', () => {
+  const markdownSrc = readFileSync(new URL('../markdown.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({ window: {}, document: {} });
+  vm.runInContext(markdownSrc, ctx);
+  const render = ctx.window.QChatMarkdown.renderMarkdown;
+
+  const out = render('2 * 3 * 4 = 24, my__var__name, ***жирный курсив***, *курсив*, __жирный__, см. *** и ***** и _____ и ~~~~~');
+  assert.match(out, /2 \* 3 \* 4 = 24/);
+  assert.match(out, /my__var__name/);
+  assert.match(out, /<strong><em>жирный курсив<\/em><\/strong>/);
+  assert.match(out, /<em>курсив<\/em>/);
+  assert.match(out, /<strong>жирный<\/strong>/);
+  assert.match(out, /см\. \*\*\* и \*\*\*\*\* и _____ и ~~~~~/);
+  assert.doesNotMatch(out, /<em>\*<\/em>|<strong>\*<\/strong>|<strong>_<\/strong>|<del>~<\/del>/);
+});
+
+test('one-click Telegram login passes JSON headers, abortable timeout signal, settings options, and HTTP status on 403', async () => {
+  const providersSrc = readFileSync(new URL('../providers.js', import.meta.url), 'utf8');
+  const seenCalls = [];
+  const ctx = vm.createContext({
+    window: { QCHAT_DEFAULT_CONFIG: { webApiUrl: 'https://nethers-gemini.qualbyy.workers.dev/web', yandexProxyUrl: 'https://functions.yandexcloud.net/relay' } },
+    URL,
+    URLSearchParams,
+    AbortSignal,
+    AbortController,
+    DOMException,
+    setTimeout,
+    clearTimeout,
+    fetch: async (url, init) => {
+      seenCalls.push({ url: String(url), init });
+      if (String(init?.body || '').includes('banned_code')) {
+        return {
+          ok: false,
+          status: 403,
+          json: async () => ({ error: 'Доступ ограничен администратором.' }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ code: 'abcdefghijkl1234', pollSecret: 'secret_0123456789abcdef0123456789abcdef', botUrl: 'https://t.me/bot?start=login_x' }),
+      };
+    },
+  });
+  vm.runInContext(providersSrc, ctx);
+  const settings = {
+    webApiUrl: 'https://nethers-gemini.qualbyy.workers.dev/web',
+    proxyMode: 'custom',
+    customProxyUrl: 'https://proxy.example.com/relay',
+    useCustomProxyForBuiltin: true,
+  };
+  await ctx.window.QChatProviders.startTelegramLogin(settings, 'chat.qualby.ru');
+  assert.equal(seenCalls.length, 1);
+  assert.equal(seenCalls[0].url, 'https://proxy.example.com/relay');
+  assert.equal(seenCalls[0].init.headers['Content-Type'], 'application/json');
+  assert.ok(seenCalls[0].init.signal instanceof AbortSignal);
+
+  await assert.rejects(
+    () => ctx.window.QChatProviders.pollTelegramLogin(settings, 'banned_code1234', 'secret_0123456789abcdef0123456789abcdef'),
+    (err) => err?.status === 403 && /Доступ ограничен/.test(err?.message || '')
+  );
+});
+
+test('all locale files include persona.mode_* keys and contain no em-dashes', () => {
+  for (const lang of ['ru', 'en', 'de', 'es', 'zh']) {
+    const raw = readFileSync(new URL(`../locales/${lang}.json`, import.meta.url), 'utf8');
+    const json = JSON.parse(raw);
+    for (const key of ['persona.mode_aria', 'persona.mode_active_tip', 'persona.mode_choose', 'persona.mode_active_aria']) {
+      assert.ok(typeof json[key] === 'string' && json[key].length > 0, `${lang}.json missing ${key}`);
+    }
+    const withEmDash = Object.entries(json).filter(([, v]) => typeof v === 'string' && v.includes('—')).map(([k]) => k);
+    assert.deepEqual(withEmDash, [], `${lang}.json has em-dashes in: ${withEmDash.join(', ')}`);
+  }
+});
+
+test('markdown.js renders Live Window HTML artifact card with live thumbnail, human title, and overflow menu', () => {
+  const markdownSrc = readFileSync(new URL('../markdown.js', import.meta.url), 'utf8');
+  const ctx = vm.createContext({ window: {}, document: {} });
+  vm.runInContext(markdownSrc, ctx);
+  const render = ctx.window.QChatMarkdown.renderMarkdown;
+
+  const html = render('```html landing.html\n<!doctype html><html><head><title>Кофейня Смена</title></head><body><h1>Привет</h1></body></html>\n```');
+  assert.match(html, /class="code-block artifact-card is-ready is-web"/);
+  assert.match(html, /class="artifact-live-thumb"/);
+  assert.match(html, /class="artifact-thumb-iframe" sandbox=""/);
+  assert.match(html, /<div class="artifact-card-title">Кофейня Смена<\/div>/);
+  assert.match(html, /<div class="artifact-card-meta">landing\.html · /);
+  assert.match(html, /class="artifact-more-btn"/);
+  assert.match(html, /class="artifact-more-menu" role="menu" hidden/);
+
+  // Streaming HTML block must NOT render live thumbnail yet
+  const streamingHtml = render('```html landing.html\n<!doctype html><html><body><h1>Пишу', { streaming: true });
+  assert.match(streamingHtml, /artifact-card is-generating/);
+  assert.doesNotMatch(streamingHtml, /artifact-live-thumb/);
+});
+
+test('desktop-agent mid-run steering drains text notes for active chat and exposes session edits bar helpers', () => {
+  const appSrc = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const agentSrc = readFileSync(new URL('../desktop/src/desktop-agent.js', import.meta.url), 'utf8');
+  assert.match(appSrc, /window\.__aezDrainSteeringForChat\s*=/);
+  assert.match(appSrc, /Подруливание · подхватит на следующем шаге/);
+  assert.match(appSrc, /aria-label", "Отправить сейчас"/);
+  assert.doesNotMatch(appSrc, /nowBtn\.textContent\s*=\s*"Сейчас"/);
+  assert.match(agentSrc, /function drainMidRunSteering\(apiMessages, steps, msgId, runChatId = null\)/);
+  assert.match(agentSrc, /function collectSessionEdits\(\)/);
+  assert.match(agentSrc, /function refreshSessionEditsBar\(\)/);
+  assert.match(agentSrc, /agent-session-edits-bar/);
+  assert.match(agentSrc, /aez-icon-btn/);
+  assert.doesNotMatch(agentSrc, /openBtn\.textContent\s*=\s*"Открыть"/);
+});
+
+test('formatDiffHtml parses unified hunks, dual line numbers, strips headers, falls back cleanly, and escapes HTML', () => {
+  const agentSrc = readFileSync(new URL('../desktop/src/desktop-agent.js', import.meta.url), 'utf8');
+  const escMatch = agentSrc.match(/function escHtml\(str\)[\s\S]*?\n  \}/);
+  const splitMatch = agentSrc.match(/function splitDisplayPath\(rawPath\)[\s\S]*?\n  \}/);
+  const diffMatch = agentSrc.match(/function formatDiffHtml\(diff, opts = \{\}\)[\s\S]*?\n  \}/);
+  assert.ok(escMatch && splitMatch && diffMatch, 'expected diff helpers to exist');
+
+  const ctx = vm.createContext({});
+  vm.runInContext(`${escMatch[0]}\n${splitMatch[0]}\n${diffMatch[0]}`, ctx);
+
+  const unified = [
+    '--- a/src/ui/composer.js',
+    '+++ b/src/ui/composer.js',
+    '@@ -12,3 +12,4 @@ function renderComposer()',
+    ' const height = 36;',
+    '-const label = "<script>";',
+    '+const label = "safe";',
+    '+const icon = true;',
+  ].join('\n');
+
+  const html = ctx.formatDiffHtml(unified);
+  assert.match(html, /class="aez-diff" role="region"/);
+  assert.match(html, /class="aez-file-dir">src\/ui\/<\/span><span class="aez-file-name">composer\.js<\/span>/);
+  assert.match(html, /class="agent-diff-line-add">\+2<\/span><span class="agent-diff-line-del">-1<\/span>/);
+  assert.match(html, /class="aez-diff-hunk-badge">@@ -12,3 \+12,4 @@<\/span>/);
+  assert.match(html, /class="aez-diff-hunk-ctx">function renderComposer\(\)<\/span>/);
+  assert.match(html, /<span class="aez-diff-ln is-old">12<\/span><span class="aez-diff-ln is-new">12<\/span>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /--- a\/src/);
+  assert.doesNotMatch(html, /\+\+\+ b\/src/);
+
+  const plainHtml = ctx.formatDiffHtml('-old line\n+new line');
+  assert.match(plainHtml, /class="aez-diff aez-diff--plain"/);
+  assert.match(plainHtml, /class="aez-diff-row is-del"/);
+  assert.match(plainHtml, /class="aez-diff-row is-add"/);
+});

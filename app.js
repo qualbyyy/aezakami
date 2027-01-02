@@ -503,6 +503,9 @@
     artifactTypeBadge: $("artifactTypeBadge"),
     artifactModalTitle: $("artifactModalTitle"),
     artifactModalSubtitle: $("artifactModalSubtitle"),
+    artifactModeToggle: $("artifactModeToggle"),
+    artifactModePreviewBtn: $("artifactModePreviewBtn"),
+    artifactModeCodeBtn: $("artifactModeCodeBtn"),
     artifactViewportToggle: $("artifactViewportToggle"),
     artifactFrameWrap: $("artifactFrameWrap"),
     artifactVpDesktopBtn: $("artifactVpDesktopBtn"),
@@ -514,6 +517,7 @@
     closeArtifactDesktopBtn: $("closeArtifactDesktopBtn"),
     artifactFrame: $("artifactFrame"),
     artifactRichView: $("artifactRichView"),
+    artifactCodeView: $("artifactCodeView"),
 
     // Lightbox
     lightboxModal: $("lightboxModal"),
@@ -2042,6 +2046,104 @@
     return raw;
   }
 
+  function buildThumbnailDocument(code, lang) {
+    const doc = buildArtifactDocument(code, lang);
+    const thumbStyle = "<style>html,body{overflow:hidden !important;scrollbar-width:none !important;}</style>";
+    if (/<\/head>/i.test(doc)) {
+      return doc.replace(/<\/head>/i, `${thumbStyle}</head>`);
+    }
+    return `${thumbStyle}${doc}`;
+  }
+
+  function hydrateArtifactThumbnails(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    root.querySelectorAll(".artifact-card.is-ready.is-web .artifact-thumb-iframe:not([data-hydrated='1'])").forEach((iframe) => {
+      const card = iframe.closest(".artifact-card");
+      const codeEl = card?.querySelector("pre code");
+      const raw = codeEl ? codeEl.textContent || "" : "";
+      if (!raw.trim()) return;
+      const lang = card?.dataset.lang || "html";
+      iframe.srcdoc = buildThumbnailDocument(raw, lang);
+      iframe.dataset.hydrated = "1";
+    });
+  }
+
+  function closeAllArtifactMenus(exceptMenu = null) {
+    document.querySelectorAll(".artifact-more-menu:not([hidden])").forEach((menu) => {
+      if (menu === exceptMenu) return;
+      menu.hidden = true;
+      menu.classList.remove("open-up");
+      const btn = menu.parentElement?.querySelector(".artifact-more-btn");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  let activeArtifactMode = "preview";
+  let renderedArtifactCodeSource = null;
+
+  function renderArtifactCodeInspector(code) {
+    if (!els.artifactCodeView) return;
+    if (renderedArtifactCodeSource === code) return;
+    renderedArtifactCodeSource = code;
+    const lines = String(code || "").replace(/\r\n/g, "\n").split("\n");
+    const pre = document.createElement("pre");
+    pre.className = "artifact-code-pre";
+    const codeEl = document.createElement("code");
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const row = document.createElement("span");
+      row.className = "artifact-code-line";
+      const ln = document.createElement("span");
+      ln.className = "artifact-code-ln";
+      ln.textContent = String(i + 1);
+      const txt = document.createElement("span");
+      txt.className = "artifact-code-text";
+      txt.textContent = lines[i] || " ";
+      row.append(ln, txt);
+      frag.appendChild(row);
+    }
+    codeEl.appendChild(frag);
+    pre.appendChild(codeEl);
+    els.artifactCodeView.replaceChildren(pre);
+  }
+
+  function setArtifactMode(mode) {
+    const isCode = mode === "code" && Boolean(activeArtifactCode.trim());
+    activeArtifactMode = isCode ? "code" : "preview";
+    const isWeb = activeArtifactMeta.previewKind === "html" || activeArtifactMeta.previewKind === "svg";
+
+    if (els.artifactModePreviewBtn) {
+      els.artifactModePreviewBtn.classList.toggle("active", !isCode);
+      els.artifactModePreviewBtn.setAttribute("aria-pressed", String(!isCode));
+    }
+    if (els.artifactModeCodeBtn) {
+      els.artifactModeCodeBtn.classList.toggle("active", isCode);
+      els.artifactModeCodeBtn.setAttribute("aria-pressed", String(isCode));
+    }
+    if (els.artifactViewportToggle) {
+      els.artifactViewportToggle.hidden = isCode || !isWeb;
+    }
+    if (els.artifactFrameWrap) {
+      els.artifactFrameWrap.classList.toggle("is-code", isCode);
+      if (isCode) {
+        els.artifactFrameWrap.classList.remove("is-mobile");
+      } else {
+        const mobileActive = Boolean(els.artifactVpMobileBtn?.classList.contains("active"));
+        els.artifactFrameWrap.classList.toggle("is-mobile", isWeb && mobileActive);
+      }
+    }
+    if (isCode) {
+      renderArtifactCodeInspector(activeArtifactCode);
+      if (els.artifactFrame) els.artifactFrame.hidden = true;
+      if (els.artifactRichView) els.artifactRichView.hidden = true;
+      if (els.artifactCodeView) els.artifactCodeView.hidden = false;
+    } else {
+      if (els.artifactCodeView) els.artifactCodeView.hidden = true;
+      if (els.artifactFrame) els.artifactFrame.hidden = !isWeb;
+      if (els.artifactRichView) els.artifactRichView.hidden = isWeb;
+    }
+  }
+
   function setArtifactViewport(mode) {
     const isMobile = mode === "mobile";
     if (els.artifactFrameWrap) {
@@ -2192,16 +2294,20 @@
     els.artifactModalTitle.textContent = activeArtifactMeta.title;
     if (els.artifactModalSubtitle) {
       const formatLabel = kindLabelMap[previewKind] || lowerLang.toUpperCase();
-      els.artifactModalSubtitle.textContent =
-        activeArtifactMeta.filename && activeArtifactMeta.filename !== activeArtifactMeta.title
-          ? `${formatLabel} · ${activeArtifactMeta.filename}`
-          : formatLabel;
+      els.artifactModalSubtitle.textContent = activeArtifactMeta.filename || formatLabel;
+      els.artifactModalSubtitle.hidden = !els.artifactModalSubtitle.textContent;
     }
     if (els.artifactTypeBadge) {
       els.artifactTypeBadge.innerHTML = PREVIEW_TYPE_ICONS[previewKind] || PREVIEW_TYPE_ICONS.html;
+      els.artifactTypeBadge.hidden = previewKind === "html" || previewKind === "svg";
     }
 
     const isWeb = previewKind === "html" || previewKind === "svg";
+    const hasSourceCode = activeArtifactCode.trim().length > 0 && previewKind !== "pdf" && previewKind !== "video";
+    renderedArtifactCodeSource = null;
+    if (els.artifactModeToggle) {
+      els.artifactModeToggle.hidden = !hasSourceCode;
+    }
     if (els.artifactViewportToggle) {
       els.artifactViewportToggle.hidden = !isWeb;
     }
@@ -2213,6 +2319,7 @@
     }
 
     setArtifactViewport("desktop");
+    setArtifactMode("preview");
     if (els.artifactFrameWrap) {
       els.artifactFrameWrap.classList.toggle("is-rich", !isWeb);
     }
@@ -2310,6 +2417,12 @@
       els.artifactRichView.innerHTML = "";
       els.artifactRichView.hidden = true;
     }
+    if (els.artifactCodeView) {
+      els.artifactCodeView.replaceChildren();
+      els.artifactCodeView.hidden = true;
+    }
+    renderedArtifactCodeSource = null;
+    els.artifactFrameWrap?.classList.remove("is-code");
     els.artifactFrame.hidden = false;
   }
 
@@ -5719,12 +5832,38 @@
 
     const head = document.createElement("div");
     head.className = "queue-tray-head";
-    head.textContent = `В очереди: ${messageQueue.length}`;
+    const isAgentSteering =
+      typeof window.__aezIsAgentActive === "function" &&
+      window.__aezIsAgentActive() &&
+      isChatRunning(activeChatId);
+    const headText = document.createElement("span");
+    headText.className = "queue-tray-title";
+    headText.textContent = isAgentSteering
+      ? `Подруливание · подхватит на следующем шаге (${messageQueue.length})`
+      : `В очереди: ${messageQueue.length}`;
+    head.append(headText);
     els.queueTray.appendChild(head);
+
+    const listEl = document.createElement("div");
+    listEl.className = "queue-list";
+
+    const leadSvg =
+      `<svg class="queue-item-lead" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></svg>`;
+    const sendNowSvg =
+      `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="m18 9-6-6-6 6"/><path d="M12 3v14"/><path d="M5 21h14"/></svg>`;
+    const removeSvg =
+      `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 
     for (const item of messageQueue) {
       const row = document.createElement("div");
       row.className = "queue-item";
+
+      const leadWrap = document.createElement("span");
+      leadWrap.className = "queue-item-lead-wrap";
+      leadWrap.innerHTML = leadSvg;
 
       const label = document.createElement("span");
       label.className = "queue-item-text";
@@ -5738,9 +5877,10 @@
 
       const nowBtn = document.createElement("button");
       nowBtn.type = "button";
-      nowBtn.className = "queue-mini-btn";
-      nowBtn.textContent = "Сейчас";
-      nowBtn.title = "Остановить текущий ответ и отправить это сообщение";
+      nowBtn.className = "queue-mini-btn is-primary";
+      nowBtn.innerHTML = sendNowSvg;
+      nowBtn.title = "Отправить сейчас (остановить текущий ответ)";
+      nowBtn.setAttribute("aria-label", "Отправить сейчас");
       nowBtn.addEventListener("click", () => {
         messageQueue = [item, ...messageQueue.filter((q) => q.id !== item.id)];
         renderQueueTray();
@@ -5755,7 +5895,7 @@
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "queue-mini-btn danger";
-      delBtn.textContent = "×";
+      delBtn.innerHTML = removeSvg;
       delBtn.title = "Убрать из очереди";
       delBtn.setAttribute("aria-label", "Убрать из очереди");
       delBtn.addEventListener("click", () => {
@@ -5764,9 +5904,11 @@
       });
 
       actions.append(nowBtn, delBtn);
-      row.append(label, actions);
-      els.queueTray.appendChild(row);
+      row.append(leadWrap.firstElementChild, label, actions);
+      listEl.appendChild(row);
     }
+
+    els.queueTray.appendChild(listEl);
   }
 
   function drainMessageQueue(forChatId = null) {
@@ -6495,7 +6637,7 @@
     els.modelPopoverList.scrollTop = 0;
     els.modelPopoverSearch.value = "";
     renderModelPopoverList();
-    positionPopoverToAnchor(els.modelPopover, anchorEl || els.modelPillBtn, "end");
+    positionPopoverToAnchor(els.modelPopover, anchorEl || els.modelPillBtn, "start");
     const syncedProviders = Array.isArray(webStatus?.syncedProviders) ? webStatus.syncedProviders : [];
     const needsFetch =
       syncedProviders.some((p) => !Array.isArray(modelsCache[`tg:${p.id}`])) ||
@@ -6504,7 +6646,7 @@
       refreshAllModelsLists()
         .then(() => {
           if (!els.modelPopover.hidden) {
-            positionPopoverToAnchor(els.modelPopover, anchorEl || els.modelPillBtn, "end");
+            positionPopoverToAnchor(els.modelPopover, anchorEl || els.modelPillBtn, "start");
           }
         })
         .catch(() => {});
@@ -7353,6 +7495,9 @@
         ? stripTrailingRawSources(msg.content || "", msg.sources)
         : (msg.content || "");
       bubble.innerHTML = renderMarkdown(displayContent, { streaming });
+      if (!streaming) {
+        hydrateArtifactThumbnails(bubble);
+      }
     }
 
     wrap.appendChild(bubble);
@@ -7647,8 +7792,26 @@
         return;
       }
     }
+    const moreBtn = e.target.closest(".artifact-more-btn");
+    if (moreBtn) {
+      e.stopPropagation();
+      if (moreBtn.disabled) return;
+      const menu = moreBtn.parentElement?.querySelector(".artifact-more-menu");
+      if (!menu) return;
+      const willOpen = menu.hidden;
+      closeAllArtifactMenus(willOpen ? menu : null);
+      menu.hidden = !willOpen;
+      moreBtn.setAttribute("aria-expanded", String(willOpen));
+      if (willOpen) {
+        const rect = moreBtn.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        menu.classList.toggle("open-up", spaceBelow < 165 && rect.top > 165);
+      }
+      return;
+    }
     const toggleCodeBtn = e.target.closest(".artifact-code-toggle-btn");
     if (toggleCodeBtn) {
+      closeAllArtifactMenus();
       const card = toggleCodeBtn.closest(".artifact-card");
       const drawer = card?.querySelector(".artifact-code-drawer");
       const codeIdx = Number(toggleCodeBtn.dataset.codeIdx);
@@ -7656,7 +7819,10 @@
       if (drawer) drawer.hidden = !isNowOpen;
       toggleCodeBtn.classList.toggle("is-open", isNowOpen);
       toggleCodeBtn.setAttribute("aria-expanded", String(isNowOpen));
-      toggleCodeBtn.title = isNowOpen ? "Скрыть код" : "Показать код";
+      const labelText = isNowOpen ? "Скрыть код" : "Показать код";
+      toggleCodeBtn.title = labelText;
+      const span = toggleCodeBtn.querySelector("span");
+      if (span) span.textContent = labelText;
       const activeRun = runningChats.get(activeChatId);
       if (activeRun && Number.isFinite(codeIdx)) {
         if (isNowOpen) activeRun.openCodeIndices.add(codeIdx);
@@ -7667,8 +7833,22 @@
       }
       return;
     }
+    const liveThumb = e.target.closest(".artifact-live-thumb");
+    if (liveThumb) {
+      closeAllArtifactMenus();
+      const block = liveThumb.closest(".code-block");
+      const pre = block?.querySelector("pre code");
+      if (pre) {
+        openArtifactPreview(pre.textContent || "", liveThumb.dataset.lang || block?.dataset.lang || "html", {
+          title: liveThumb.dataset.title || block?.dataset.title || "",
+          filename: liveThumb.dataset.filename || block?.dataset.filename || "",
+        });
+      }
+      return;
+    }
     const previewBtn = e.target.closest(".code-preview-btn");
     if (previewBtn) {
+      closeAllArtifactMenus();
       if (previewBtn.disabled) return;
       const block = previewBtn.closest(".code-block");
       const pre = block?.querySelector("pre code");
@@ -7682,6 +7862,7 @@
     }
     const dlBtn = e.target.closest(".code-download-btn");
     if (dlBtn) {
+      closeAllArtifactMenus();
       if (dlBtn.disabled) return;
       const block = dlBtn.closest(".code-block");
       const pre = block?.querySelector("pre code");
@@ -7694,9 +7875,14 @@
     }
     const btn = e.target.closest(".code-copy-btn");
     if (!btn || btn.disabled) return;
+    const isMenuCopy = btn.classList.contains("artifact-menu-item");
     const pre = btn.closest(".code-block")?.querySelector("pre code");
     if (!pre) return;
     copyText(pre.textContent || "", "Код скопирован");
+    if (isMenuCopy) {
+      closeAllArtifactMenus();
+      return;
+    }
     if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
     btn.classList.add("is-copied");
     btn.innerHTML =
@@ -8664,9 +8850,11 @@
       const ctrl = createM3Select(host, {
         onChange(val) {
           void i18n.setLanguage(val).then(() => {
-            ctrl.setOptions(buildLangOpts());
-            ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
-            refreshAllLocalizedUI();
+            if (typeof i18n.onChange !== "function") {
+              ctrl.setOptions(buildLangOpts());
+              ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
+              refreshAllLocalizedUI();
+            }
           });
         },
       });
@@ -8680,6 +8868,7 @@
             ctrl.setOptions(buildLangOpts());
             ctrl.setValue(i18n.getPreferredLanguage(), { silent: true });
           }
+          refreshAllLocalizedUI();
         });
       }
     }
@@ -9926,6 +10115,10 @@
       if (!url) return;
       if (window.AndroidAgentBridge && typeof window.AndroidAgentBridge.openExternalUrl === "function") {
         window.AndroidAgentBridge.openExternalUrl(url);
+      } else if (typeof window.__TAURI__?.core?.invoke === "function") {
+        window.__TAURI__.core.invoke("open_external_url", { url }).catch(() => {
+          window.open(url, "_blank", "noopener,noreferrer");
+        });
       } else {
         window.open(url, "_blank", "noopener,noreferrer");
       }
@@ -10002,6 +10195,7 @@
                   }
                   saveSettingsToStorage();
                   saveCachedWebStatus(data);
+                  populateProviderSelect();
                   renderTariffUI();
                   updatePersonaUI();
                   renderProjectsUI();
@@ -10013,6 +10207,9 @@
                     : "Вход выполнен! Аккаунт Telegram подключен.";
                   els.tariffLinkStatus.className = "health-status success";
                   showToast(data.isPro ? "Тариф Plus активирован!" : "Вход через Telegram выполнен");
+                } else {
+                  els.tariffLinkStatus.textContent = "Вход подтвержден, но не удалось загрузить профиль. Нажми \"Привязать\" или обнови статус.";
+                  els.tariffLinkStatus.className = "health-status error";
                 }
                 return;
               }
@@ -10028,7 +10225,13 @@
                 els.tariffLinkStatus.className = "health-status error";
                 return;
               }
-            } catch {
+            } catch (err) {
+              if (err?.status >= 400 && err?.status < 500) {
+                stopTgOneClickLogin(false);
+                els.tariffLinkStatus.textContent = err.message || "Вход недоступен.";
+                els.tariffLinkStatus.className = "health-status error";
+                return;
+              }
               // Keep polling gently on transient network errors
             }
             if (runId === tgLoginPollRunId) {
@@ -10072,6 +10275,7 @@
           }
           saveSettingsToStorage();
           saveCachedWebStatus(data);
+          populateProviderSelect();
           renderTariffUI();
           updatePersonaUI();
           renderProjectsUI();
@@ -10388,7 +10592,8 @@
       els.reasoningBtn.setAttribute("aria-expanded", String(willOpen));
       if (willOpen) {
         renderReasoningPopover();
-        positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn || els.mobileToolsBtn, "end");
+        els.reasoningPopover.style.transformOrigin = "bottom left";
+        positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn || els.mobileToolsBtn, "start");
         els.reasoningPopover._syncSlider?.();
       }
     });
@@ -10405,8 +10610,8 @@
         els.reasoningBtn.setAttribute("aria-expanded", String(willOpen));
         if (willOpen) {
           renderReasoningPopover();
-          els.reasoningPopover.style.transformOrigin = "bottom right";
-          positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn, "end");
+          els.reasoningPopover.style.transformOrigin = "bottom left";
+          positionPopoverToAnchor(els.reasoningPopover, els.reasoningMetaBtn, "start");
           els.reasoningPopover._syncSlider?.();
         }
       });
@@ -10485,12 +10690,33 @@
     if (els.artifactNewTabBtn) {
       els.artifactNewTabBtn.addEventListener("click", openArtifactInNewTab);
     }
+    if (els.artifactModePreviewBtn) {
+      els.artifactModePreviewBtn.addEventListener("click", () => setArtifactMode("preview"));
+    }
+    if (els.artifactModeCodeBtn) {
+      els.artifactModeCodeBtn.addEventListener("click", () => setArtifactMode("code"));
+    }
     if (els.artifactVpDesktopBtn) {
       els.artifactVpDesktopBtn.addEventListener("click", () => setArtifactViewport("desktop"));
     }
     if (els.artifactVpMobileBtn) {
       els.artifactVpMobileBtn.addEventListener("click", () => setArtifactViewport("mobile"));
     }
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".artifact-more-wrap")) {
+        closeAllArtifactMenus();
+      }
+    });
+    els.messagesList?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const thumb = e.target.closest(".artifact-live-thumb");
+      if (!thumb) return;
+      e.preventDefault();
+      thumb.click();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAllArtifactMenus();
+    });
     els.artifactModal.addEventListener("click", (e) => {
       if (e.target === els.artifactModal) closeArtifactPreview();
     });
@@ -10512,7 +10738,7 @@
     els.modelPopoverSearch.addEventListener("input", () => {
       renderModelPopoverList();
       if (!els.modelPopover.hidden) {
-        positionPopoverToAnchor(els.modelPopover, els.modelPillBtn, "end");
+        positionPopoverToAnchor(els.modelPopover, els.modelPillBtn, "start");
       }
     });
     els.modelPopoverSearch.addEventListener("keydown", (e) => {
@@ -11429,6 +11655,26 @@
       safeStorageSet(localStorage, "aezakami_local_search_enabled", localSearchEnabled ? "1" : "0");
     };
     window.__aezGetLocalSearchEnabled = () => localSearchEnabled;
+    window.__aezGetActiveChatId = () => activeChatId;
+    window.__aezDrainSteeringForChat = (targetChatId) => {
+      const chatKey = targetChatId || activeChatId;
+      const drained = [];
+      const remaining = [];
+      for (const item of messageQueue) {
+        const itemChat = item.chatId || activeChatId;
+        const hasAttachments = Array.isArray(item.attachments) && item.attachments.length > 0;
+        if (itemChat === chatKey && !hasAttachments && String(item.text || "").trim()) {
+          drained.push(String(item.text).trim());
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (drained.length > 0) {
+        messageQueue = remaining;
+        renderQueueTray();
+      }
+      return drained;
+    };
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) stopLiveVoice();
     });
@@ -11688,10 +11934,10 @@
     const isLinked = Boolean(webStatus?.linked);
     const q = webStatus?.quota || {};
     const dayUsed = Number(q.dayUsed ?? 0);
-    const dayLimit = Math.max(1, Number(q.dailyLimit ?? (isPlus ? 300 : isLinked ? 50 : 25)));
+    const dayLimit = Math.max(1, Number(q.dailyLimit ?? (isPlus ? 150 : isLinked ? 40 : 15)));
     const imgUsed = Number(q.imageDayUsed ?? 0);
-    const imgLimit = Math.max(1, Number(q.imageDailyLimit ?? (isPlus ? 20 : isLinked ? 5 : 2)));
-    const rpmLimit = Math.max(1, Number(q.rpmLimit ?? (isPlus ? 20 : 5)));
+    const imgLimit = Math.max(0, Number(q.imageDailyLimit ?? (isPlus ? 15 : isLinked ? 3 : 0)));
+    const rpmLimit = Math.max(1, Number(q.rpmLimit ?? (isPlus ? 15 : isLinked ? 5 : 3)));
     const minUsed = Number(q.minUsed ?? 0);
     const resetText = formatTimeToMidnightUtc();
 
@@ -11700,7 +11946,7 @@
     const validCount = chat ? getValidContextIndices(chat.messages).length : 0;
 
     const msgLeftRatio = Math.max(0, 1 - dayUsed / dayLimit);
-    const imgLeftRatio = Math.max(0, 1 - imgUsed / imgLimit);
+    const imgLeftRatio = imgLimit > 0 ? Math.max(0, 1 - imgUsed / imgLimit) : 0;
     const rpmLeftRatio = Math.max(0, 1 - minUsed / rpmLimit);
     const ctxUsedCount = maxCtx ? Math.min(validCount, maxCtx) : validCount;
     const ctxUsedPct = maxCtx ? Math.min(100, Math.round((ctxUsedCount / maxCtx) * 100)) : 0;
@@ -12020,15 +12266,26 @@
       return;
     }
 
+    const isLinkedAccount = Boolean(webStatus?.linked);
+    const tierBadgeLabel = isPlus
+      ? "Plus"
+      : isLinkedAccount
+        ? t("tier.standard", "Стандарт")
+        : t("tier.guest", "Гость");
     els.usagePopover.innerHTML =
       contextHtml +
       `<div class="usage-pop-head">` +
       `<span class="usage-pop-title">Лимиты</span>` +
-      `<span class="usage-pop-tier${isPlus ? " is-plus" : ""}">${isPlus ? "Plus" : "Стандарт"}</span>` +
+      `<span class="usage-pop-tier${isPlus ? " is-plus" : ""}">${escapeHtml(tierBadgeLabel)}</span>` +
       `</div>` +
       `<div class="usage-pop-group">` +
       row("Сообщения (день)", `${dayUsed} из ${dayLimit} · ${resetText}`, `${Math.round(msgLeftRatio * 100)}%`, msgLeftRatio) +
-      row("Картинки (день)", `${imgUsed} из ${imgLimit} · ${resetText}`, `${Math.round(imgLeftRatio * 100)}%`, imgLeftRatio) +
+      row(
+        "Картинки (день)",
+        imgLimit > 0 ? `${imgUsed} из ${imgLimit} · ${resetText}` : "Доступны после входа через Telegram",
+        imgLimit > 0 ? `${Math.round(imgLeftRatio * 100)}%` : "0 / 0",
+        imgLeftRatio
+      ) +
       row("Запросы в минуту", `${minUsed} из ${rpmLimit} за минуту`, `${Math.round(rpmLeftRatio * 100)}%`, rpmLeftRatio) +
       `</div>` +
       `<div class="usage-pop-footer"><button type="button" class="usage-pop-link" id="usageOpenTariffBtn">Тариф и привязка</button></div>`;
