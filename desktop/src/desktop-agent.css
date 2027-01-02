@@ -135,7 +135,7 @@ body,
   width: 34px;
   height: 34px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
+  border: none;
   outline: none;
   border-radius: 50%;
   background: var(--md-surface-container-high);
@@ -190,12 +190,14 @@ body,
   position: fixed;
   min-width: 244px;
   max-width: min(320px, calc(100vw - 20px));
-  max-height: min(65dvh, 340px);
+  max-height: min(82dvh, 560px);
+  overflow-x: hidden;
   overflow-y: auto;
+  clip-path: inset(0 round var(--shape-lg));
   padding: 6px;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   box-shadow: var(--md-elev-3);
   display: flex;
   flex-direction: column;
@@ -920,7 +922,7 @@ details[open] > summary .agent-steps-chevron {
   height: 26px;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   color: var(--md-on-surface);
   font-size: 11.5px;
   overflow: hidden;
@@ -979,7 +981,7 @@ details[open] > summary .agent-steps-chevron {
   gap: 5px;
   height: var(--meta-pill-h, 28px);
   padding: 0 11px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
+  border: none;
   outline: none;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
@@ -1002,12 +1004,13 @@ details[open] > summary .agent-steps-chevron {
   position: fixed;
   width: 316px;
   max-width: calc(100vw - 20px);
-  max-height: min(70dvh, 460px);
+  max-height: min(82dvh, 560px);
   overflow: hidden;
+  clip-path: inset(0 round var(--shape-lg));
   padding: 0;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   box-shadow: var(--md-elev-3);
   display: flex;
   flex-direction: column;
@@ -1138,7 +1141,7 @@ details[open] > summary .agent-steps-chevron {
   width: 100%;
   box-sizing: border-box;
   border-radius: var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  border: none;
   background: var(--md-surface-container-lowest);
   color: var(--md-on-surface);
   font-family: inherit;
@@ -1412,8 +1415,8 @@ details[open] > summary .agent-steps-chevron {
 }
 
 .agent-step-undo-btn {
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
-  background: transparent;
+  border: none;
+  background: var(--md-surface-container-high);
   color: var(--md-on-surface-variant);
   border-radius: var(--shape-pill);
   font-family: inherit;
@@ -1751,7 +1754,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 2px;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 80%, transparent);
+  border: none;
   gap: 2px;
   box-sizing: border-box;
 }
@@ -1974,7 +1977,7 @@ details[open] > summary .agent-steps-chevron {
 }
 
 .agent-checkpoint-file-chip {
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   background: var(--md-surface-container-low);
   color: var(--md-on-surface-variant);
   border-radius: var(--shape-pill);
@@ -2010,7 +2013,7 @@ details[open] > summary .agent-steps-chevron {
   padding: 11px 14px;
   border-radius: 18px;
   background: color-mix(in srgb, var(--md-primary) 10%, var(--md-surface-container));
-  border: 1px solid color-mix(in srgb, var(--md-primary) 30%, transparent);
+  border: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2039,12 +2042,14 @@ details[open] > summary .agent-steps-chevron {
 .desktop-mention-popover {
   position: fixed;
   z-index: 1200;
-  max-height: 260px;
+  max-height: min(56dvh, 340px);
+  overflow-x: hidden;
   overflow-y: auto;
+  clip-path: inset(0 round 18px);
   padding: 6px;
   border-radius: 18px;
   background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   display: flex;
   flex-direction: column;
@@ -2265,7 +2270,7 @@ details[open] > summary .agent-steps-chevron {
   width: 100%;
   padding: 9px 12px;
   border-radius: 11px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+  border: none;
   background: var(--md-surface-container-low);
   color: var(--md-on-surface);
   font-family: inherit;
@@ -2576,7 +2581,7 @@ body.is-android-app .modal-inner {
   padding: 2px;
   border-radius: var(--shape-pill);
   background: var(--md-surface-container);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 55%, transparent);
+  border: none;
   gap: 2px;
   flex-shrink: 0;
 }
@@ -2975,7 +2980,7 @@ button.agent-busy::after {
   margin-top: 14px;
   padding: 0 16px;
   border-radius: var(--shape-pill);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  border: none;
   background: var(--md-surface-container);
   color: var(--md-on-surface);
   font-size: 13.5px;
@@ -3197,7 +3202,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   padding: 8px 10px;
   border-radius: var(--shape-md);
   background: var(--md-surface-container-lowest);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 45%, transparent);
+  border: none;
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.42;
@@ -3244,7 +3249,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   min-height: 34px;
   padding: 6px 13px;
   border-radius: var(--shape-pill, 999px);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  border: none;
   background: var(--md-surface-container-high);
   color: var(--md-on-surface);
   font-family: inherit;
@@ -3357,12 +3362,14 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
 .desktop-folder-popover {
   position: fixed;
   width: min(320px, calc(100vw - 20px));
-  max-height: min(68dvh, 420px);
+  max-height: min(82dvh, 560px);
+  overflow-x: hidden;
   overflow-y: auto;
+  clip-path: inset(0 round var(--shape-lg));
   padding: 8px;
   border-radius: var(--shape-lg);
   background: var(--md-surface-container-high);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   box-shadow: var(--md-elev-3);
   display: flex;
   flex-direction: column;
@@ -3595,7 +3602,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   border-radius: var(--shape-pill, 999px);
   padding: 0 14px;
   background: var(--md-surface-container-highest);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 75%, transparent);
+  border: none;
   color: var(--md-on-surface);
 }
 
@@ -3604,7 +3611,7 @@ body:not(.has-custom-titlebar) .desktop-resize-handles {
   height: 38px;
   border-radius: 50%;
   background: var(--md-surface-container-highest);
-  border: 1px solid color-mix(in srgb, var(--md-outline-variant) 65%, transparent);
+  border: none;
   color: var(--md-on-surface);
   display: inline-flex;
   align-items: center;

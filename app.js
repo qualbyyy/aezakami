@@ -653,11 +653,17 @@
 
       const spaceBelow = Math.max(0, vh - rect.bottom - 14);
       const spaceAbove = Math.max(0, rect.top - 14);
-      const naturalHeight = Math.min(menuEl.scrollHeight || 220, 320, Math.floor(vh * 0.46));
-      const openAbove = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
-      const avail = Math.max(0, Math.min(320, Math.floor(vh * 0.46), openAbove ? spaceAbove : spaceBelow));
-      menuEl.style.maxHeight = `${avail}px`;
-      const clampedHeight = Math.min(naturalHeight, avail);
+      menuEl.style.maxHeight = "none";
+      const fullHeight = Math.ceil(menuEl.scrollHeight || 220);
+      const softCap = Math.min(420, Math.floor(vh * 0.56));
+      const openAbove = spaceBelow < Math.min(fullHeight, softCap) && spaceAbove > spaceBelow;
+      const openSpace = Math.floor(openAbove ? spaceAbove : spaceBelow);
+      const targetCap = fullHeight <= openSpace && fullHeight > softCap && fullHeight - softCap < 96 ? openSpace : softCap;
+      const avail = Math.max(0, Math.min(targetCap, openSpace));
+      const needsScroll = fullHeight > avail + 1;
+      menuEl.style.maxHeight = needsScroll ? `${avail}px` : "none";
+      menuEl.style.overflowY = needsScroll ? "auto" : "hidden";
+      const clampedHeight = needsScroll ? avail : fullHeight;
       menuEl.classList.toggle("is-above", openAbove);
       if (openAbove) {
         menuEl.style.top = `${Math.max(12, rect.top - clampedHeight - 6)}px`;
@@ -6584,12 +6590,13 @@
     const anchorRect = anchorEl.getBoundingClientRect();
     // Сбрасываем только ограничение высоты перед замером, не прыгая в (0, 0)
     const prevMaxHeight = popover.style.maxHeight;
-    popover.style.maxHeight = "";
+    popover.style.maxHeight = "none";
+    popover.style.overflowY = "hidden";
     popover.style.right = "auto";
     popover.style.bottom = "auto";
 
     const popW = popover.offsetWidth || 290;
-    const popH = Math.max(popover.scrollHeight, popover.offsetHeight) || 220;
+    const popH = Math.ceil(Math.max(popover.scrollHeight, popover.offsetHeight)) || 220;
     if (prevMaxHeight) popover.style.maxHeight = prevMaxHeight;
 
     const align =
@@ -6613,9 +6620,12 @@
     const openBelow = preferAbove
       ? spaceAbove < popH && spaceBelow > spaceAbove
       : spaceBelow >= popH || spaceBelow >= spaceAbove;
-    const avail = Math.max(150, openBelow ? spaceBelow : spaceAbove);
-    const maxH = Math.min(360, avail);
-    const effectiveH = Math.min(popH, maxH);
+    const avail = Math.max(150, Math.floor(openBelow ? spaceBelow : spaceAbove));
+    const isCardPopover = popover === els.usagePopover;
+    const softCap = isCardPopover ? avail : Math.min(520, avail);
+    const maxH = popH <= avail && popH > softCap && popH - softCap < 96 ? avail : Math.min(softCap, avail);
+    const needsScroll = popH > maxH + 1;
+    const effectiveH = needsScroll ? maxH : popH;
 
     const top = openBelow
       ? Math.min(window.innerHeight - effectiveH - margin, anchorRect.bottom + gap)
@@ -6623,7 +6633,8 @@
 
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(top)}px`;
-    popover.style.maxHeight = `${Math.round(maxH)}px`;
+    popover.style.maxHeight = needsScroll ? `${Math.floor(maxH)}px` : "none";
+    popover.style.overflowY = needsScroll ? "auto" : "hidden";
   }
 
   let modelPopoverExit = null;
